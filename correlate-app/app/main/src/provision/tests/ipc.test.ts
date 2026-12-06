@@ -3,6 +3,8 @@ import { Lifecycle } from "../../catalog/lifecycle.js";
 import { SessionTokens } from "../../sump/tokens.js";
 import {
   AUDIT_CHANNEL,
+  CHOOSE_FILE_CHANNEL,
+  IDENTITY_KEY_CHANNEL,
   LIST_CHANNEL,
   PLAN_CHANNEL,
   PROVISION_LOCAL_CHANNEL,
@@ -71,8 +73,20 @@ describe("REQ-000014-sJpO9KMY: provisioning over the bridge", () => {
         SWITCH_CHANNEL,
         UNINSTALL_CHANNEL,
         AUDIT_CHANNEL,
+        IDENTITY_KEY_CHANNEL,
+        CHOOSE_FILE_CHANNEL,
       ].sort(),
     );
+  });
+
+  it("refuses a bad image choice as a result, and chooses only keys and images", async () => {
+    expect(
+      await setup(true).call(PROVISION_REMOTE_CHANNEL, {
+        sshTarget: "ops@box",
+        image: { kind: "registry", ref: "x; reboot" },
+      }),
+    ).toMatchObject({ ok: false, step: "check" });
+    expect(await setup(true).call(CHOOSE_FILE_CHANNEL, "anything")).toBeNull();
   });
 
   it("plans", async () => {

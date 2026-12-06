@@ -46,6 +46,8 @@ const SUMP_STATE_EVENT = "sump:state";
 const PLAN_CHANNEL = "sump:plan";
 const PROVISION_LOCAL_CHANNEL = "sump:provisionLocal";
 const PROVISION_REMOTE_CHANNEL = "sump:provisionRemote";
+const IDENTITY_KEY_CHANNEL = "sump:identityKey";
+const CHOOSE_FILE_CHANNEL = "sump:chooseFile";
 const LIST_CHANNEL = "sump:list";
 const RENAME_CHANNEL = "sump:rename";
 const REPLACE_KEY_CHANNEL = "sump:replaceKey";
@@ -159,8 +161,15 @@ contextBridge.exposeInMainWorld("correlate", {
     plan: () => ipcRenderer.invoke(PLAN_CHANNEL),
     /** Provision a Sump here; `{ switchTo: true }` moves this window to it once connected. */
     provisionLocal: (options) => ipcRenderer.invoke(PROVISION_LOCAL_CHANNEL, options),
-    /** Provision a Sump on a host over SSH: `{ sshTarget, sshPort, sumpPort, name, keyPem }`. */
+    /**
+     * Provision a Sump on a host over SSH: `{ sshTarget, sshPort, sumpPort, name, keyPem | keyFile,
+     * image: { kind: "default" | "registry" | "file", ref, path }, switchTo }`.
+     */
     provisionRemote: (details) => ipcRenderer.invoke(PROVISION_REMOTE_CHANNEL, details),
+    /** The app's own public key, for a host's authorized_keys: `{ ok, publicKey }`. */
+    identityKey: () => ipcRenderer.invoke(IDENTITY_KEY_CHANNEL),
+    /** A file chosen with the system's dialog: "key" or "image"; its path, or null. */
+    chooseFile: (kind) => ipcRenderer.invoke(CHOOSE_FILE_CHANNEL, kind),
     /** The live Sumps, with their state and whether this window is on one. */
     list: () => ipcRenderer.invoke(LIST_CHANNEL),
     /** Rename a Sump: `{ id, name }`. */

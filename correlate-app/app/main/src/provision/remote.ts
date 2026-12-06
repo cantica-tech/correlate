@@ -20,6 +20,7 @@
 
 import { spawn } from "node:child_process";
 import { type KeyObject, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { userInfo } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { userName } from "../identity/identity.js";
@@ -74,6 +75,8 @@ export interface RemoteContext extends ProvisionContext {
   pending: Map<string, PendingSump>;
   /** Streams the image to the host when it cannot pull it. */
   streamImage?: (shell: RemoteShell, image: string) => Promise<void>;
+  /** Loads a local image file on the host; its image's name (FEAT-000060). */
+  loadImage?: (shell: RemoteShell, file: string) => Promise<string>;
   /** Pause between health checks on the host; 2 s. */
   pollMs?: number;
 }
@@ -110,6 +113,74 @@ export function sshKeyIdFor(sumpId: string): string {
   return `ssh:${sumpId}`;
 }
 
+/**
+ * The server image a new Sump runs (FEAT-000060-sJpO9KMY, cttc's New Gateway
+ * "Server image"): the default (this version's, `sumpImage`), a registry
+ * reference, or a local image file (`.tar`, `.tar.gz`, `.tgz`: `docker save`
+ * output, gzipped or not) copied to the host over SSH and loaded there.
+ */
+export type ImageChoice =
+  | { kind: "default" }
+  | { kind: "registry"; ref: string }
+  | { kind: "file"; path: string };
+
+/** An image reference: no character a shell would read. */
+const IMAGE_REF = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
+/** A local image file's name. */
+const IMAGE_FILE = /\.(tar|tar\.gz|tgz)$/i;
+
+/** The image choice the window sent; `DetailsError`-like `ProvisionError("check")` if bad. */
+export function checkImageChoice(raw: unknown, exists: (file: string) => boolean): ImageChoice {
+  const m = (raw ?? { kind: "default" }) as Record<string, unknown>;
+  if (m.kind === undefined || m.kind === "default") return { kind: "default" };
+  if (m.kind === "registry") {
+    const ref = typeof m.ref === "string" ? m.ref.trim() : "";
+    if (!IMAGE_REF.test(ref)) {
+      throw new ProvisionError(
+        "check",
+        "The image reference has letters, digits, and . _ / : @ - only.",
+      );
+    }
+    return { kind: "registry", ref };
+  }
+  if (m.kind === "file") {
+    const file = typeof m.path === "string" ? m.path : "";
+    if (!IMAGE_FILE.test(file)) {
+      throw new ProvisionError("check", "The image file is a .tar or .tar.gz file (docker save).");
+    }
+    if (!exists(file)) throw new ProvisionError("check", `There is no file ${file}.`);
+    return { kind: "file", path: file };
+  }
+  throw new ProvisionError("check", "Choose the default image, a registry reference or a file.");
+}
+
+/**
+ * Load a local image file into Docker on the host, streamed over SSH (`docker
+ * load` reads it plain or gzipped); the image it holds, by its name.
+ */
+export async function loadImageFile(shell: RemoteShell, file: string): Promise<string> {
+  const loaded = await shell.exec("docker load", {
+    input: createReadStream(file),
+    timeoutMs: 30 * 60_000,
+  });
+  if (loaded.code !== 0) {
+    throw new ProvisionError(
+      "load the image file on the host",
+      loaded.stderr.trim() || "docker load failed",
+    );
+  }
+  const names = [...loaded.stdout.matchAll(/^Loaded image: (\S+)$/gm)].map((m) => m[1] as string);
+  if (names.length !== 1 || !IMAGE_REF.test(names[0] as string)) {
+    throw new ProvisionError(
+      "load the image file on the host",
+      names.length === 0
+        ? "the file holds no named image (save it with its name: docker save <name>:<tag>)"
+        : `the file holds ${names.length} images; it must hold the Sump's only`,
+    );
+  }
+  return names[0] as string;
+}
+
 /** Stream `docker save <image>` from here into `docker load` on the host. */
 export async function streamImageOverSsh(shell: RemoteShell, image: string): Promise<void> {
   const save = spawn("docker", ["save", image], { shell: false, windowsHide: true });
@@ -140,7 +211,14 @@ async function must(shell: RemoteShell, step: string, command: string, options =
 export async function provisionRemote(
   ctx: RemoteContext,
   details: RemoteDetails,
-  options: { keyPem?: string; windowId?: number; switchTo?: boolean; confirmed?: boolean } = {},
+  options: {
+    keyPem?: string;
+    windowId?: number;
+    switchTo?: boolean;
+    confirmed?: boolean;
+    /** The server image (FEAT-000060-sJpO9KMY); the default when left out. */
+    image?: ImageChoice;
+  } = {},
 ): Promise<ProvisionResult> {
   const log = ctx.logger ?? console;
   if (options.switchTo) {
@@ -164,7 +242,8 @@ export async function provisionRemote(
     "",
   );
   const username = at === -1 ? userInfo().username : details.sshTarget.slice(0, at);
-  const image = sumpImage(ctx.env, ctx.appVersion);
+  const choice = options.image ?? { kind: "default" };
+  let image = choice.kind === "registry" ? choice.ref : sumpImage(ctx.env, ctx.appVersion);
   const composeCommand = `docker compose -f ${REMOTE_DIR}/docker-compose.yml -p ${REMOTE_PROJECT}`;
   ctx.lifecycle.provision(id, `provisioning on ${details.sshTarget}`);
   let imported = false;
@@ -191,6 +270,12 @@ export async function provisionRemote(
     });
     await must(shell, "prepare the host", `mkdir -p ${REMOTE_DIR} && chmod 700 ${REMOTE_DIR}`);
     // The image first: the socket's group is read with it (REQ-000024-sJpO9KMY).
+    // A local image file is loaded on the host, and its image is the one run
+    // (FEAT-000060-sJpO9KMY); otherwise the host has it or pulls it.
+    if (choice.kind === "file") {
+      log.info(`loading ${choice.path} on ${details.sshTarget}`);
+      image = await (ctx.loadImage ?? loadImageFile)(shell, choice.path);
+    }
     const quoted = shellQuote(image);
     const have = await shell.exec(
       `docker image inspect ${quoted} >/dev/null 2>&1 || docker pull ${quoted}`,
@@ -198,6 +283,12 @@ export async function provisionRemote(
         timeoutMs: 10 * 60_000,
       },
     );
+    if (have.code !== 0 && choice.kind === "registry") {
+      throw new ProvisionError(
+        "get the Sump's image",
+        `the host could not pull ${image}: ${have.stderr.trim() || "docker pull failed"}`,
+      );
+    }
     if (have.code !== 0) {
       log.warn(`the host could not pull the image (${have.stderr.trim()}); copying it over SSH`);
       await (ctx.streamImage ?? streamImageOverSsh)(shell, image);

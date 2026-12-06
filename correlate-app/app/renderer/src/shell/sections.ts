@@ -37,7 +37,7 @@ export const SECTIONS: readonly SidebarSection[] = [
         action: "new-sump",
         label: "New Sump…",
         icon: "new",
-        title: "Provision a Sump here or on a host over SSH",
+        title: "Install a Sump on a host over SSH, from this version's image or a local image file",
       },
       {
         action: "edit-sump",
@@ -136,6 +136,8 @@ export const SECTIONS: readonly SidebarSection[] = [
 
 /** The entries that work so far; every other one is disabled. */
 export const AVAILABLE: ReadonlySet<string> = new Set([
+  // New Sump (REQ-000058-sJpO9KMY): a Sump on a host over SSH.
+  "new-sump",
   "new-data-stream",
   "edit-data-streams",
   "close-data-streams",

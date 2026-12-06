@@ -25,6 +25,7 @@ export const SOURCES = [
   "components/components.css",
   "shell/shell.css",
   "shell/preferences.css",
+  "shell/newsump.css",
   "statusbar/statusbar.css",
   "menubar/menubar.css",
   "streams/streams.css",

@@ -39,6 +39,7 @@ import {
 import { cttcLivePrefs } from "./cttcLive.js";
 import { cttcLanesHead, cttcPanels, cttcRowsScript } from "./cttcLogs.js";
 import { cttcMenuBar } from "./cttcMenuBar.js";
+import { cttcNewSumpDialog, OWN_KEY } from "./cttcNewSump.js";
 import { cttcSidebar, cttcWidthScript } from "./cttcSidebar.js";
 import { cttcPillMenu, cttcStatusBar } from "./cttcStatusBar.js";
 import { cttcRemoveDialog, cttcStreamsDialog } from "./cttcStreams.js";
@@ -89,6 +90,7 @@ async function buildOurs(): Promise<void> {
       path.join(here, "page/ours-menubar.tsx"),
       path.join(here, "page/ours-streams.tsx"),
       path.join(here, "page/ours-remove.tsx"),
+      path.join(here, "page/ours-newsump.tsx"),
       path.join(here, "page/ours-charts.tsx"),
       path.join(here, "page/ours-logs.tsx"),
     ],
@@ -314,6 +316,27 @@ async function captureRemove(side: "cttc" | "ours", pictures: Map<string, Buffer
     await page.mouse.move(1, 1);
     await page.evaluate("document.fonts.ready.then(() => true)");
     pictures.set(`remove-dialog-${theme}`, await shoot("#dlg-remove-daemon"));
+  }
+}
+
+/** The New Sump dialog, open, nothing filled in (REQ-000058-sJpO9KMY). */
+async function captureNewSump(side: "cttc" | "ours", pictures: Map<string, Buffer>): Promise<void> {
+  for (const theme of THEMES) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(pathToFileURL(path.join(here, `page/${side}-newsump.html`)).href);
+    if (side === "cttc") {
+      await page.evaluate(
+        `(() => { document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(cttcNewSumpDialog())}); document.getElementById("dlg-gateway-setup").showModal(); })()`,
+      );
+    }
+    // Ours shows the app's key once the bridge gives it.
+    await page.waitForFunction(
+      `document.querySelector("#dlg-gateway-setup[open] #gw-own-key")?.value === ${JSON.stringify(OWN_KEY)}`,
+    );
+    await page.evaluate("document.activeElement?.blur()");
+    await page.mouse.move(1, 1);
+    await page.evaluate("document.fonts.ready.then(() => true)");
+    pictures.set(`newsump-dialog-${theme}`, await shoot("#dlg-gateway-setup"));
   }
 }
 
@@ -605,6 +628,8 @@ describe.skipIf(process.platform !== "darwin")(
       await captureStreams("ours", ours);
       await captureRemove("cttc", cttc);
       await captureRemove("ours", ours);
+      await captureNewSump("cttc", cttc);
+      await captureNewSump("ours", ours);
       await captureCharts("cttc", cttc);
       await captureCharts("ours", ours);
       await captureLogs("cttc", cttc);
@@ -624,6 +649,7 @@ describe.skipIf(process.platform !== "darwin")(
       ...MENUBAR_CASES.map((c) => `menubar-${c}`),
       "streams-dialog",
       "remove-dialog",
+      "newsump-dialog",
       "charts-head",
       "charts-legend",
       "charts-nav",

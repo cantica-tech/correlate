@@ -43,6 +43,7 @@ import type {
   ThemeMode,
 } from "./bridge.js";
 import { DelayDialog } from "./DelayDialog.js";
+import { NewSumpDialog } from "./NewSumpDialog.js";
 import { PreferencesDialog } from "./PreferencesDialog.js";
 import { ProjectTree, type TreeChange } from "./ProjectTree.js";
 import { Sidebar } from "./Sidebar.js";
@@ -83,6 +84,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [streams, setStreams] = useState<"new" | "edit" | null>(null);
   const [removing, setRemoving] = useState(false);
   const [promoting, setPromoting] = useState(false);
+  const [newSump, setNewSump] = useState(false);
   // Events (REQ-000046-sJpO9KMY): the form (creating, or the event edited),
   // the list, and a version bumped by each firing or save.
   const [eventForm, setEventForm] = useState<{ editing: SumpEvent | null } | null>(null);
@@ -401,6 +403,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "new-data-stream") setStreams("new");
       if (name === "edit-data-streams") setStreams("edit");
       if (name === "remove-data-stream") setRemoving(true);
+      if (name === "new-sump") setNewSump(true);
       if (name === "create-event" || name === "edit-events") {
         void bridge.stream?.active().then(setActiveStream);
         if (name === "create-event") setEventForm({ editing: null });
@@ -816,6 +819,12 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         open={removing}
         onClose={() => setRemoving(false)}
         onRemoved={streamsChanged}
+      />
+      <NewSumpDialog
+        bridge={bridge}
+        open={newSump}
+        onClose={() => setNewSump(false)}
+        onAdded={streamsChanged}
       />
       <PromoteDialog
         bridge={bridge}

@@ -692,7 +692,28 @@ app.whenReady().then(() => {
     audit: auditor ? () => auditor.run() : undefined,
     guard: recordingGuard,
   };
-  registerProvisionIpc(ipcMain, remoteCtx);
+  // The New Sump dialog's file choosers (REQ-058): an SSH key, or a Sump image file.
+  registerProvisionIpc(ipcMain, remoteCtx, {
+    chooseFile: async (event, kind) => {
+      const options =
+        kind === "image"
+          ? {
+              title: "Sump image file",
+              properties: ["openFile"],
+              filters: [{ name: "Docker image (docker save)", extensions: ["tar", "gz", "tgz"] }],
+            }
+          : {
+              title: "SSH private key",
+              properties: ["openFile", "showHiddenFiles"],
+              defaultPath: path.join(app.getPath("home"), ".ssh"),
+            };
+      const window = windowOfEvent(event);
+      const r = window
+        ? await dialog.showOpenDialog(window, options)
+        : await dialog.showOpenDialog(options);
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+  });
   // Promote… (REQ-052): the window's Sump promotes a stream; the secondary
   // joins the catalog through this app's own first connect.
   registerPromoteIpc(ipcMain, (event) => ({

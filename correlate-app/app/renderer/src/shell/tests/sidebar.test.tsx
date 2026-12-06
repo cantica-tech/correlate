@@ -71,8 +71,10 @@ describe("br-STYLE-000001-sJpO9KMY: the sidebar", () => {
   it("disables what is not built yet, saying so, and leaves Preferences, About and Quit working", () => {
     const out = html(base);
     expect(out).toContain(
-      '<button type="button" data-action="new-sump" disabled="" title="Provision a Sump here or on a host over SSH (Not available yet)">',
+      '<button type="button" data-action="edit-sump" disabled="" title="Rename a Sump or replace its SSH key (Not available yet)">',
     );
+    // New Sump is built (REQ-000058-sJpO9KMY).
+    expect(out).toMatch(/<button type="button" data-action="new-sump" title="Install a Sump/);
     for (const a of ["preferences", "about", "quit"]) {
       expect(out).toMatch(new RegExp(`<button type="button" data-action="${a}">`));
     }

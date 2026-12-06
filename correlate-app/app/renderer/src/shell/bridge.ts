@@ -73,6 +73,31 @@ export type PromoteResult =
     }
   | { ok: false; message: string };
 
+/** The server image a new Sump runs (REQ-000058-sJpO9KMY). */
+export type ImageChoice =
+  | { kind: "default" }
+  | { kind: "registry"; ref: string }
+  | { kind: "file"; path: string };
+
+/** What New Sump sends to provision a Sump over SSH. */
+export interface RemoteProvision {
+  sshTarget: string;
+  sshPort: number;
+  sumpPort?: number;
+  name?: string;
+  /** A key file (read by the main process) or a pasted key; neither: the app's own key. */
+  keyFile?: string;
+  keyPem?: string;
+  image: ImageChoice;
+  switchTo?: boolean;
+  confirmed?: boolean;
+}
+
+/** What provisioning answers: done (the new Sump's id), or the step that failed and why. */
+export type ProvisionAnswer =
+  | { ok: true; id: string; switched?: boolean }
+  | { ok: false; step: string; message: string };
+
 /** One notification. */
 export interface Notice {
   at: string;
@@ -360,6 +385,12 @@ export interface ShellBridge {
     onState(listener: (record: StateRecord) => void): () => void;
     list(): Promise<ListedSump[]>;
     switchTo(target: { id: string; confirmed?: boolean }): Promise<SwitchResult>;
+    /** Provision a Sump on a host over SSH (REQ-000058-sJpO9KMY). */
+    provisionRemote?(details: RemoteProvision): Promise<ProvisionAnswer>;
+    /** The app's own public key, for a host's authorized_keys. */
+    identityKey?(): Promise<{ ok: true; publicKey: string } | { ok: false; message: string }>;
+    /** A file chosen with the system's dialog; null when cancelled. */
+    chooseFile?(kind: "key" | "image"): Promise<string | null>;
     request: SumpRequester;
   };
   status: {

@@ -1,0 +1,49 @@
+/**
+ * cttc's New Gateway dialog (`#dlg-gateway-setup`, `index.html:667-729`) as New Sump
+ * (REQ-000058-sJpO9KMY): its radio rows, key and text fields, and its wait spinner,
+ * block for block from cttc's style.css.
+ */
+
+/* cttc style.css:1810-1811 */
+.keys-box .radio-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin: 4px 0;
+}
+.keys-box .radio-row input {
+  width: auto;
+}
+
+/* cttc style.css:1821-1827 */
+.keys-box input[type="text"] {
+  flex: 1;
+  min-width: 200px;
+}
+.keys-box textarea {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  margin: 6px 0;
+}
+
+/* cttc style.css:1878-1885 */
+.wait {
+  text-align: center;
+  margin-top: 40px;
+}
+.spinner {
+  width: 32px;
+  height: 32px;
+  margin: 0 auto 12px;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

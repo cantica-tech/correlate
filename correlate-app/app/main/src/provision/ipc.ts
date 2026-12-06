@@ -3,16 +3,22 @@
  * `sump:provisionLocal`, `sump:provisionRemote` (REQ-000014-sJpO9KMY), and
  * `sump:list`, `sump:rename`, `sump:replaceKey`, `sump:switch`,
  * `sump:uninstall` (REQ-000015-sJpO9KMY), and `sump:audit`
- * (REQ-000017-sJpO9KMY).
+ * (REQ-000017-sJpO9KMY); `sump:identityKey` (the app's own public key, for a
+ * host's `authorized_keys`) and `sump:chooseFile` (an SSH key or an image
+ * file, by the system's dialog) for the New Sump dialog (REQ-000058-sJpO9KMY).
  * Each answers with a result object and never throws; the calling window is
  * the one a new Sump may become active in, and only when the call asks for
  * it (`switchTo`), once the Sump is connected (cttc BUG-000006-uKKrzikI).
  */
+
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { identityPublicKey } from "../identity/identity.js";
 import type { IpcEventLike, IpcMainLike } from "../sump/ipc.js";
 import { provisionLocal } from "./local.js";
 import { renameSump, replaceSshKey, switchSump, uninstallSump } from "./manage.js";
 import { checkRemoteDetails, DetailsError, startupPlan } from "./plan.js";
-import { provisionRemote, type RemoteContext } from "./remote.js";
+import { checkImageChoice, provisionRemote, type RemoteContext } from "./remote.js";
+import { ProvisionError } from "./runner.js";
 
 export const PLAN_CHANNEL = "sump:plan";
 export const PROVISION_LOCAL_CHANNEL = "sump:provisionLocal";
@@ -23,9 +29,36 @@ export const REPLACE_KEY_CHANNEL = "sump:replaceKey";
 export const SWITCH_CHANNEL = "sump:switch";
 export const UNINSTALL_CHANNEL = "sump:uninstall";
 export const AUDIT_CHANNEL = "sump:audit";
+export const IDENTITY_KEY_CHANNEL = "sump:identityKey";
+export const CHOOSE_FILE_CHANNEL = "sump:chooseFile";
+
+/** The most an SSH key file may hold. */
+const KEY_FILE_MAX = 64 * 1024;
+
+/** What the New Sump dialog's file choosers ask the system's dialog for. */
+export type FileKind = "key" | "image";
+
+/** The provisioning calls' extra needs: the system's file dialog. */
+export interface ProvisionIpcExtras {
+  /** The system's open dialog for `kind`: the path, or null when cancelled. */
+  chooseFile?: (event: IpcEventLike, kind: FileKind) => Promise<string | null>;
+}
+
+/** An SSH key file's contents, read here (the window never reads files). */
+export function readKeyFile(file: string): string {
+  if (!existsSync(file)) throw new ProvisionError("check", `There is no file ${file}.`);
+  if (statSync(file).size > KEY_FILE_MAX) {
+    throw new ProvisionError("check", "That file is too large to be an SSH private key.");
+  }
+  return readFileSync(file, "utf8");
+}
 
 /** Answer the provisioning calls with `ctx`. */
-export function registerProvisionIpc(ipcMain: IpcMainLike, ctx: RemoteContext): void {
+export function registerProvisionIpc(
+  ipcMain: IpcMainLike,
+  ctx: RemoteContext,
+  extras: ProvisionIpcExtras = {},
+): void {
   const windowOf = (event: IpcEventLike) => event?.sender?.id;
   ipcMain.handle(PLAN_CHANNEL, () => startupPlan(ctx.catalog, ctx.run));
   /** After a new Sump's first connect, audit the others (br-SUMP-000005-sJpO9KMY). */
@@ -84,14 +117,42 @@ export function registerProvisionIpc(ipcMain: IpcMainLike, ctx: RemoteContext): 
     const m = (message ?? {}) as { id?: unknown; confirmed?: unknown };
     return uninstallSump(ctx, String(m.id ?? ""), { confirmed: m.confirmed === true });
   });
+  ipcMain.handle(IDENTITY_KEY_CHANNEL, () => {
+    const vault = ctx.vault;
+    if (!vault) return { ok: false, message: "the key vault is not available" };
+    try {
+      if (vault.state === "none" && !vault.needsPassphrase()) vault.create();
+      if (vault.state !== "unlocked") return { ok: false, message: "the key vault is locked" };
+      return { ok: true, publicKey: identityPublicKey(vault) };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  });
+  ipcMain.handle(CHOOSE_FILE_CHANNEL, async (event, kind) => {
+    if (kind !== "key" && kind !== "image") return null;
+    return (await extras.chooseFile?.(event, kind)) ?? null;
+  });
   ipcMain.handle(PROVISION_REMOTE_CHANNEL, async (event, message) => {
-    const m = (message ?? {}) as { keyPem?: unknown; switchTo?: unknown; confirmed?: unknown };
+    const m = (message ?? {}) as {
+      keyPem?: unknown;
+      keyFile?: unknown;
+      image?: unknown;
+      switchTo?: unknown;
+      confirmed?: unknown;
+    };
     try {
       const details = checkRemoteDetails(message);
-      const keyPem = typeof m.keyPem === "string" && m.keyPem.trim() ? m.keyPem : undefined;
+      const image = checkImageChoice(m.image, existsSync);
+      const keyPem =
+        typeof m.keyFile === "string" && m.keyFile
+          ? readKeyFile(m.keyFile)
+          : typeof m.keyPem === "string" && m.keyPem.trim()
+            ? m.keyPem
+            : undefined;
       return audited(
         await provisionRemote(ctx, details, {
           keyPem,
+          image,
           windowId: windowOf(event),
           switchTo: m.switchTo === true,
           confirmed: m.confirmed === true,
@@ -100,6 +161,8 @@ export function registerProvisionIpc(ipcMain: IpcMainLike, ctx: RemoteContext): 
     } catch (error) {
       if (error instanceof DetailsError)
         return { ok: false, step: "check", message: error.message };
+      if (error instanceof ProvisionError)
+        return { ok: false, step: error.step, message: error.reason };
       return { ok: false, step: "provision", message: (error as Error).message };
     }
   });
