@@ -175,6 +175,102 @@ def _zip_row(a: dict[str, object]) -> str:
     return f"| `{a['of']}` | {links} |"
 
 
+#: The first version whose app installs a Sump from a local image file (REQ-000058-sJpO9KMY).
+SUMP_GUIDE_SINCE = (0, 1, 2)
+#: The heading of that guide, and its anchor on GitHub.
+SUMP_GUIDE_TITLE = "Install a Sump on a remote host over SSH"
+SUMP_GUIDE_ANCHOR = "install-a-sump-on-a-remote-host-over-ssh"
+
+
+def _version_key(version: object) -> tuple[int, ...]:
+    """A version's numbers, to order and compare versions."""
+    return tuple(int(p) for p in str(version).split("."))
+
+
+def has_sump_guide(m: dict[str, object]) -> bool:
+    """Whether a version's README carries the remote Sump guide: its app has New Sump with an
+    image file (from SUMP_GUIDE_SINCE), and the version ships the image files."""
+    files = cast("list[dict[str, object]]", m.get("files", []))
+    images = any(f["kind"] == "sump-image" for f in files)
+    return images and _version_key(m["version"]) >= SUMP_GUIDE_SINCE
+
+
+def sump_guide(m: dict[str, object]) -> str:
+    """How to install a Sump on a remote host over SSH from this version's image file, with
+    the app's New Sump dialog (REQ-000058-sJpO9KMY); empty for a version without it."""
+    if not has_sump_guide(m):
+        return ""
+    version = m["version"]
+    amd64 = f"correlate-sump-{version}-linux-amd64.tar"
+    arm64 = f"correlate-sump-{version}-linux-arm64.tar"
+    return f"""
+## {SUMP_GUIDE_TITLE}
+
+correlate-app's **New Sump…** installs a Sump on a Docker host over SSH. With
+an image file, it streams the file over SSH into `docker load` on the host and
+runs the image the file holds: the host never needs the registry.
+
+```mermaid
+flowchart LR
+    app["correlate-app<br/>New Sump…"] -- "image file, over SSH" --> load["docker load"]
+    subgraph host["Remote host"]
+        load --> image["correlate-sump:{version}"] --> sump["Sump on 127.0.0.1"]
+    end
+    sump -. "the app's SSH forward" .-> app
+```
+
+1. **Get the image file for the host's architecture.** On the host,
+   `uname -m` says which: `x86_64` takes `{amd64}`, `aarch64` takes
+   `{arm64}`. Download it from this release, or join and unzip its pieces
+   here (see below). Gzipping it is optional (`gzip {amd64}`): `docker load`
+   reads `.tar` and `.tar.gz` alike. A file you make yourself must hold
+   exactly one named image: `docker save {m["sumpImage"]} | gzip >
+   correlate-sump-{version}.tar.gz`, from the image's name, not its ID.
+
+2. **Make the host ready.** The app runs `docker` as the SSH user, without
+   `sudo`:
+
+   ```sh
+   docker version                  # Docker is running
+   docker compose version          # with the Compose plugin
+   id -nG | grep -w docker         # the user is in the docker group
+   ```
+
+   The user's `~/.ssh/authorized_keys` must hold the key you will use. With
+   correlate-app's own key, copy it from the dialog (step 4) and add it
+   there first. The app keeps its files in `~/.correlate-sump` on the host.
+
+3. **Open New Sump…** in the Sump section of the app's sidebar.
+
+4. **Fill in the dialog**, then press **Connect**:
+   - *SSH username*, *Remote SSH host*, *SSH port*: as for
+     `ssh -p 22 deploy@docker-host.example.com`.
+   - *SSH private key*: correlate-app's own key, a key file on this machine
+     (Browse…), or the key pasted.
+   - *Server image*: **Local .tar or .tar.gz file**, then Browse… to the file
+     of step 1 (`.tar`, `.tar.gz` or `.tgz`).
+
+5. **Wait.** The app connects over SSH, checks Docker, loads the image file
+   (the longest step: the file goes over SSH, for up to 30 minutes), writes
+   the compose file, starts the Sump, waits for its health check, makes you
+   its owner with the app's own identity key, then opens its SSH forward and
+   switches the window to it (asking first if a recording is live). The Sump
+   listens only on `127.0.0.1` on the host: no port opens to the network.
+
+6. **If it stops**, the dialog names the step and the reason, and nothing is
+   left running on the host:
+
+   | Step | Usual cause | What to do |
+   | ---- | ----------- | ---------- |
+   | check | The file is not a `.tar`, `.tar.gz` or `.tgz` file, or is gone | Choose it again with Browse… |
+   | connect over SSH | The key is not authorized, or the host, port or user is wrong | Try `ssh -p <port> <user>@<host>` with the key |
+   | check Docker on the host | Docker is not running, or the user is not in the `docker` group | Run the step 2 checks |
+   | load the image file on the host | No named image or several in the file, a damaged file, or a full disk | Save it again by name; `df -h` on the host |
+   | start the Sump | No Compose plugin, or the other architecture's image | `docker compose version`; `uname -m` |
+   | wait for the Sump | The container started but is not healthy | `docker compose -p correlate-sump logs` on the host |
+"""
+
+
 def version_readme(m: dict[str, object]) -> str:
     """How to install one version."""
     version = m["version"]
@@ -227,7 +323,7 @@ The installers may be unsigned; the system then asks before opening them.
 On macOS, right-click the app and choose Open (or allow it in System
 Settings, Privacy & Security). On Windows, choose More info, then Run anyway.
 On Linux, make the AppImage executable (`chmod +x`) and run it.
-{zip_part}"""
+{sump_guide(m)}{zip_part}"""
 
 
 def index_readme(folder: Path) -> str:
@@ -236,7 +332,14 @@ def index_readme(folder: Path) -> str:
     for path in folder.glob("v*/manifest.json"):
         m = json.loads(path.read_text(encoding="utf-8"))
         found.append(m)
-    found.sort(key=lambda m: [int(p) for p in str(m["version"]).split(".")], reverse=True)
+    found.sort(key=lambda m: _version_key(m["version"]), reverse=True)
+    guided = next((m for m in found if has_sump_guide(m)), None)
+    guide_line = (
+        f"\nTo install a Sump on a remote host over SSH from an image file, see"
+        f" [{SUMP_GUIDE_TITLE}](v{guided['version']}/README.md#{SUMP_GUIDE_ANCHOR}).\n"
+        if guided
+        else ""
+    )
     rows = "\n".join(
         f"| `v{m['version']}` | [`v{m['version']}/README.md`](v{m['version']}/README.md)"
         f" | [`v{m['version']}/manifest.json`](v{m['version']}/manifest.json)"
@@ -250,7 +353,7 @@ Installers of correlate-app, one folder per version. Each folder's
 link; the installers themselves are the assets of the release
 `{FOLDER}-v<version>` of this repository (GitHub keeps no file over 100 MB
 in git).
-
+{guide_line}
 | Version | Install | Manifest | Sump image |
 | ------- | ------- | -------- | ---------- |
 {rows}

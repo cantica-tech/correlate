@@ -126,3 +126,24 @@ def test_zips_a_file_into_pieces_that_join_back_to_it(tmp_path: Path, monkeypatc
     )
     readme = publish.version_readme(m)
     assert "docker load -i" in readme and "cat <name>.zip.0*" in readme and names[0] in readme
+
+
+def test_guides_a_remote_sump_install_from_the_image_file(tmp_path: Path) -> None:
+    """From 0.1.2, with image files: the README guides New Sump with its file, the index
+    links the newest such guide; 0.1.1, or a version without images, has none."""
+    folder = tmp_path / "correlate"
+    for version, with_image in (("0.1.1", True), ("0.1.2", True), ("0.1.3", False)):
+        image = tmp_path / f"correlate-sump-{version}-linux-amd64.tar"
+        image.write_bytes(b"0" * 10)
+        files = [publish.describe(image, version)] if with_image else []
+        m = publish.manifest(version, files)
+        (folder / f"v{version}").mkdir(parents=True)
+        (folder / f"v{version}" / "manifest.json").write_text(json.dumps(m))
+        readme = publish.version_readme(m)
+        guided = version == "0.1.2"
+        assert (f"## {publish.SUMP_GUIDE_TITLE}" in readme) is guided
+        if guided:
+            assert "Local .tar or .tar.gz file" in readme and "```mermaid" in readme
+            assert "correlate-sump-0.1.2-linux-arm64.tar" in readme
+    index = publish.index_readme(folder)
+    assert f"(v0.1.2/README.md#{publish.SUMP_GUIDE_ANCHOR})" in index
