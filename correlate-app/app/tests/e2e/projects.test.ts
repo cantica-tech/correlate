@@ -9,7 +9,7 @@
  * and settings are never read or written. Skipped on Linux without a display.
  */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -36,6 +36,9 @@ async function start(): Promise<{ app: ElectronApplication; main: Page }> {
   if (process.platform === "win32") {
     env.APPDATA = path.join(home, "AppData", "Roaming");
     env.LOCALAPPDATA = path.join(home, "AppData", "Local");
+    // Chromium will not start on Windows when these are missing.
+    mkdirSync(env.APPDATA, { recursive: true });
+    mkdirSync(env.LOCALAPPDATA, { recursive: true });
   }
   delete env.ELECTRON_RUN_AS_NODE;
   const args = process.platform === "linux" ? ["--no-sandbox", APP] : [APP];
