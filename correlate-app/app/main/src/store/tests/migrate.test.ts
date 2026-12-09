@@ -108,7 +108,8 @@ describe("br-PROJ-000003-sJpO9KMY: migrating .correlator projects", () => {
     expect(store.list()[0]).toMatchObject({
       id,
       name: "Work",
-      external: [{ path: path.resolve("/abs/x.recording") }],
+      // Kept as the .correlator loader resolves it (absolutePath): drive-less on Windows.
+      external: [{ path: path.normalize("/abs/x.recording") }],
     });
   });
 
