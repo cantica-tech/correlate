@@ -34,6 +34,7 @@ export {
   registerAnalysisIpc,
 } from "./analysis/ipc.js";
 export { APPEARANCE_CHANGED_EVENT, registerAppearanceIpc } from "./appearance.js";
+export { writeAtomic } from "./atomic.js";
 export { Auditor } from "./catalog/audit.js";
 export { FiringsFollower } from "./events/firings.js";
 export { EVENTS_FIRED_EVENT, registerEventsIpc } from "./events/ipc.js";
@@ -51,9 +52,6 @@ export { besideTheApp, OwnLog, parseOwnLogSettings } from "./ownlog/ownlog.js";
 export { fetchSumpLog, registerShipIpc } from "./ownlog/ship.js";
 export { registerPickerIpc } from "./picker.js";
 export { registerPreferencesIpc } from "./preferences.js";
-export { registerProjectIpc, shownTracks } from "./projects/ipc.js";
-export { addFiles } from "./projects/project.js";
-export { Projects, writeAtomic } from "./projects/store.js";
 export { registerProvisionIpc } from "./provision/ipc.js";
 export { runCommand } from "./provision/runner.js";
 export { connectSsh } from "./provision/ssh.js";
@@ -72,7 +70,10 @@ export {
   SIDEBAR_RUN_EVENT,
   SidebarHost,
 } from "./sidebar.js";
+export { registerStoreIpc, STORE_CHANGED_EVENT, shownTracks } from "./store/ipc.js";
+export { migrate } from "./store/migrate.js";
 export { startStore } from "./store/start.js";
+export { Workspace } from "./store/workspace.js";
 export { ActiveStreams, registerStreamIpc } from "./streams.js";
 export { download, logout, request, stream } from "./sump/client.js";
 export { handleSumpRequest, registerSumpIpc, SUMP_STATE_EVENT } from "./sump/ipc.js";

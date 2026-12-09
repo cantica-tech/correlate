@@ -20,6 +20,10 @@ export type MenuEntry =
       title?: string;
       /** The current choice of several, marked as cttc's (`data-active`). */
       active?: boolean;
+      /** A destructive entry, drawn red (correlate-sidebar design section 3). */
+      danger?: boolean;
+      /** Its shortcut, shown at the right ("F2"). */
+      acc?: string;
     }
   | "separator";
 
@@ -94,6 +98,7 @@ export function ContextMenu({ x, y, entries, onClose, label }: ContextMenuProps)
             disabled={entry.disabled}
             title={entry.title}
             data-active={entry.active ? "true" : undefined}
+            data-danger={entry.danger ? "true" : undefined}
             onClick={() => {
               onClose();
               entry.onSelect();
@@ -101,6 +106,7 @@ export function ContextMenu({ x, y, entries, onClose, label }: ContextMenuProps)
           >
             {entry.icon ? <Icon name={entry.icon} className="ctxmenu-icon" /> : null}
             <span>{entry.label}</span>
+            {entry.acc ? <span className="ctxmenu-acc">{entry.acc}</span> : null}
           </button>
         ),
       )}

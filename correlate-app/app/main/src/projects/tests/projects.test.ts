@@ -1,8 +1,7 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Settings } from "../../theme.js";
 import {
   absolutePath,
   addFiles,
@@ -16,17 +15,15 @@ import {
   storedPath,
   writeProject,
 } from "../project.js";
-import { DEFAULT_PROJECT, Projects, RECENT_MAX } from "../store.js";
 
-// REQ-000035-sJpO9KMY Requirements 1 and 2: the project file, and each window's project.
+// REQ-000035-sJpO9KMY Requirement 1: the `.correlator` file, read by the store's migration
+// (br-PROJ-000003-sJpO9KMY); each window's project gave way to the store in Phase 2.
 
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "projects-test-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
-const quiet = { warn: () => {} };
-const settings = () => new Settings(path.join(dir, "settings.json"), quiet);
 
 describe("REQ-000035-sJpO9KMY: paths in a project", () => {
   it("are relative to the project on the same disk, absolute otherwise", () => {
@@ -112,62 +109,5 @@ describe("REQ-000035-sJpO9KMY: changing a project", () => {
     p = remove(p, "f1");
     expect(p.items.map((i) => i.id)).toEqual(["f2"]);
     expect(p.tracks.f1).toBeUndefined();
-  });
-});
-
-describe("REQ-000035-sJpO9KMY: each window's project", () => {
-  it("starts on the default, created and saved on every change", () => {
-    const projects = new Projects(dir, settings());
-    const view = projects.view(1);
-    expect(view).toMatchObject({ isDefault: true, name: "Default", dirty: false });
-    expect(existsSync(path.join(dir, DEFAULT_PROJECT))).toBe(true);
-    projects.change(1, (p) => addFolder(p, "Runs"));
-    expect(projects.dirty(1)).toBe(false);
-    expect(readFileSync(path.join(dir, DEFAULT_PROJECT), "utf8")).toContain('"Runs"');
-    // No temporary file is left behind.
-    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
-  });
-
-  it("sets a damaged default aside instead of overwriting it", () => {
-    writeFileSync(path.join(dir, DEFAULT_PROJECT), "{ damaged");
-    const projects = new Projects(dir, settings());
-    expect(projects.view(1).isDefault).toBe(true);
-    expect(readdirSync(dir).some((f) => f.startsWith(`${DEFAULT_PROJECT}.damaged-`))).toBe(true);
-  });
-
-  it("marks another project unsaved until saved; Save As from the default leaves it", () => {
-    const projects = new Projects(dir, settings());
-    projects.change(1, (p) => addFolder(p, "Kept"));
-    const lab = path.join(dir, "lab.correlator");
-    const saved = projects.saveAs(1, lab);
-    expect(saved).toMatchObject({ file: lab, name: "lab", isDefault: false, dirty: false });
-    expect(readFileSync(path.join(dir, DEFAULT_PROJECT), "utf8")).toContain('"Kept"');
-    projects.change(1, (p) => addFolder(p, "New"));
-    expect(projects.dirty(1)).toBe(true);
-    expect(projects.save(1)).toBe(true);
-    expect(projects.dirty(1)).toBe(false);
-    expect(() => projects.saveAs(1, path.join(dir, DEFAULT_PROJECT))).toThrow("saved on its own");
-  });
-
-  it("opens a project, refuses one that is not, and keeps the last ten as Recent", () => {
-    const projects = new Projects(dir, settings());
-    const files = Array.from({ length: RECENT_MAX + 2 }, (_, n) =>
-      path.join(dir, `p${n}.correlator`),
-    );
-    for (const f of files) writeFileSync(f, writeProject(emptyProject(path.basename(f)), f));
-    for (const f of files) projects.open(1, f);
-    expect(projects.recent()).toEqual([...files].reverse().slice(0, RECENT_MAX));
-    writeFileSync(path.join(dir, "bad.correlator"), "nope");
-    expect(() => projects.open(1, path.join(dir, "bad.correlator"))).toThrow("not JSON");
-    const fresh = projects.newProject(1);
-    expect(fresh).toMatchObject({ file: null, dirty: true, name: "Untitled" });
-    expect(projects.save(1)).toBe(false);
-  });
-
-  it("lists a file not on disk as missing, and keeps it", () => {
-    const projects = new Projects(dir, settings());
-    const view = projects.change(1, (p) => addFiles(p, [path.join(dir, "gone.cttc-record")]));
-    expect(view.missing).toEqual([path.join(dir, "gone.cttc-record")]);
-    expect(view.project.items).toHaveLength(1);
   });
 });

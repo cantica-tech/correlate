@@ -154,7 +154,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "picker",
       "stream",
       "analysis",
-      "project",
+      "store",
       "exports",
       "events",
       "recording",
@@ -177,34 +177,42 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["analysis:request", { method: "GET", path: "/streams" }],
       ["analysis:close"],
     ]);
-    // The window's project: only its own channels (REQ-000035-sJpO9KMY).
-    const project = (exposed.correlate as { project: Record<string, (m?: unknown) => unknown> })
-      .project;
-    expect(Object.keys(project)).toEqual([
+    // The projects the sidebar shows: only the store's channels (correlate-sidebar Phase 2).
+    const store = (exposed.correlate as { store: Record<string, (...m: unknown[]) => unknown> })
+      .store;
+    expect(Object.keys(store)).toEqual([
       "get",
-      "newProject",
-      "open",
-      "openFile",
+      "create",
+      "load",
+      "close",
+      "select",
+      "rename",
+      "remove",
       "save",
-      "saveAs",
-      "addFiles",
+      "refresh",
+      "resolve",
+      "open",
       "addPaths",
       "importCttc",
-      "show",
-      "change",
+      "adopt",
       "tracks",
+      "setTrack",
+      "onChanged",
+      "onShown",
     ]);
-    await project.get?.();
-    await project.openFile?.("/p.correlator");
-    await project.change?.({ op: "unbind" });
-    await project.addPaths?.(["/r.recording"]);
-    await project.importCttc?.();
+    await store.get?.();
+    await store.create?.("Payments");
+    await store.select?.("prj-1", "s1");
+    await store.open?.("m:prj-1:a.recording");
+    await store.addPaths?.(["/r.recording"]);
+    await store.adopt?.(["/p.correlator"]);
     expect(invoked.splice(0)).toEqual([
-      ["project:get"],
-      ["project:openFile", "/p.correlator"],
-      ["project:change", { op: "unbind" }],
-      ["project:addPaths", ["/r.recording"]],
-      ["project:importCttc"],
+      ["store:get"],
+      ["store:create", { name: "Payments" }],
+      ["store:select", { id: "prj-1", sump: "s1" }],
+      ["store:open", { id: "m:prj-1:a.recording" }],
+      ["store:addPaths", ["/r.recording"]],
+      ["store:adopt", ["/p.correlator"]],
     ]);
     // The recording session: only its own channels (REQ-000037-sJpO9KMY).
     const rec = (exposed.correlate as { recording: Record<string, (m?: unknown) => unknown> })
@@ -365,7 +373,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
         sidebar: Record<string, (m?: unknown) => unknown>;
       }
     ).sidebar;
-    expect(Object.keys(sidebar)).toEqual(["get", "set", "action", "onLayout", "onRun"]);
+    expect(Object.keys(sidebar)).toEqual(["get", "set", "action", "onLayout", "onRun", "onAsk"]);
     await sidebar.get?.();
     await sidebar.set?.({ width: 300 });
     await sidebar.action?.("about");

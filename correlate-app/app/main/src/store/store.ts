@@ -29,6 +29,7 @@ import {
   type StoreData,
   type StoreFormatError,
   type StoreProject,
+  type StoreSession,
   type StoreSump,
   writeStore,
 } from "./schema.js";
@@ -49,6 +50,8 @@ export type StoreMode = "writable" | "read-only" | "unavailable";
 export interface StoreProblem {
   kind: "damaged" | "newer" | "read-only" | "replayed" | "write-failed" | "conflict";
   text: string;
+  /** The project a conflict is about. */
+  project?: string;
 }
 
 /** A change was refused: the reason is for the user. */
@@ -375,12 +378,37 @@ export class ProjectStore {
       if (JSON.stringify(theirs) !== JSON.stringify(ours))
         problems.push({
           kind: "conflict",
+          project: id,
           text: `${w.name} changed on disk while it has unsaved changes here: keep yours (Save) or take the disk's (discard).`,
         });
     }
     this.committed = disk;
     this.lastText = text;
     return problems;
+  }
+
+  /** What was open (the panels and the selection), as last kept. */
+  session(): StoreSession {
+    return clone(this.committed.session);
+  }
+
+  /**
+   * Keep what is open; committed at once (it is not a project's content).
+   * Read-only, it is kept in memory only.
+   */
+  setSession(session: StoreSession): void {
+    const known = new Set(this.committed.projects.map((p) => p.id));
+    const next: StoreSession = {
+      panels: session.panels.filter((id) => known.has(id)),
+      tabs: session.tabs.filter((t) => t.kind !== "project" || known.has(t.id)),
+      active: session.active,
+    };
+    if (this.modeValue !== "writable") {
+      this.committed = { ...this.committed, session: next };
+      return;
+    }
+    if (JSON.stringify(next) === JSON.stringify(this.committed.session)) return;
+    this.commit({ ...this.committed, session: next });
   }
 
   /** Discard a project's unsaved changes. */

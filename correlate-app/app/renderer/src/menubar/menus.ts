@@ -33,16 +33,15 @@ export interface Menu {
 }
 
 /**
- * The File menu's project (REQ-000035-sJpO9KMY), recording
- * (REQ-000037-sJpO9KMY) and export (REQ-000042-sJpO9KMY) entries, run by the
- * window, not the main process.
+ * The File menu's project (REQ-000035-sJpO9KMY; since correlate-sidebar
+ * Phase 2, the selected project's, the `.correlator` commands gone),
+ * recording (REQ-000037-sJpO9KMY) and export (REQ-000042-sJpO9KMY) entries,
+ * run by the window, not the main process.
  */
 export const PROJECT_ACTIONS: readonly string[] = [
   "new-project",
-  "open-project",
+  "load-project",
   "save-project",
-  "save-project-as",
-  "add-files",
   "import-cttc",
   "start-recording",
   "pause-recording",
@@ -63,29 +62,17 @@ export const MENUS: readonly Menu[] = [
         title: "Start a correlation project",
       },
       {
-        action: "open-project",
-        label: "Open Project…",
+        action: "load-project",
+        label: "Load Project…",
         acc: "Ctrl+O",
         icon: "load-data",
-        title: "Open a saved project",
+        title: "Show a project of the project store in the sidebar",
       },
       {
         action: "save-project",
         label: "Save Project",
         acc: "Ctrl+S",
-        title: "Save the project to its file",
-      },
-      {
-        action: "save-project-as",
-        label: "Save Project As…",
-        acc: "Ctrl+Shift+S",
-        title: "Save the project as a new file",
-      },
-      {
-        action: "add-files",
-        label: "Add Files…",
-        icon: "opened-data",
-        title: "Add cttc recordings or metrics to the project",
+        title: "Save the selected project to the project store",
       },
       {
         action: "import-cttc",
@@ -185,6 +172,9 @@ export function accText(acc: string, mac: boolean): string {
  * are the field's (and, on macOS, the native Edit menu's).
  */
 export const SHORTCUTS: Readonly<Record<string, string>> = {
+  // The selected project's (correlate-sidebar Phase 2, decision 11).
+  "mod+s": "save-project",
+  "mod+o": "load-project",
   "mod+r": "reload",
   f12: "toggle-devtools",
   "mod+=": "zoom-in",

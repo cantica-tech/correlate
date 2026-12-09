@@ -2,7 +2,10 @@
  * cttc's sidebar (REQ-000021-sJpO9KMY Requirements 1 to 3), in cttc's markup
  * (`index.html:75-149`, `action-bar.html` for the detached one) so cttc's
  * rules in `shell.css` style it. It draws a layout and reports what the user
- * asks for; the main process keeps the layout.
+ * asks for; the main process keeps the layout. Under the dock controls, the
+ * project panels and their toolbar (correlate-sidebar Phase 2,
+ * REQ-000064-sJpO9KMY), then the Sump and Events sections until Phase 3
+ * moves their entries to the tree.
  */
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "../icons/Icon.js";
@@ -21,8 +24,8 @@ export interface SidebarProps {
   onAction: (action: string) => void;
   /** The actions that work; the others are disabled. */
   available?: ReadonlySet<string>;
-  /** The window's project, under the Projects section's entries (REQ-000035-sJpO9KMY). */
-  projectTree?: ReactNode;
+  /** The toolbar and the project panels (correlate-sidebar Phase 2), under the dock controls. */
+  projects?: ReactNode;
 }
 
 const DOCKS = [
@@ -37,7 +40,7 @@ export function Sidebar({
   onChange,
   onAction,
   available = AVAILABLE,
-  projectTree,
+  projects,
 }: SidebarProps) {
   const entry = (e: Entry) => {
     const works = available.has(e.action);
@@ -116,6 +119,7 @@ export function Sidebar({
           </>
         )}
       </div>
+      {projects}
       {SECTIONS.map((section) => {
         const open = layout.expanded[section.id];
         return (
@@ -140,29 +144,10 @@ export function Sidebar({
                 // biome-ignore lint/suspicious/noArrayIndexKey: separators have no identity but their place.
                 e === SEPARATOR ? <div className="ab-sep" key={`sep-${i}`} /> : entry(e),
               )}
-              {section.id === "projects" ? projectTree : null}
             </div>
           </div>
         );
       })}
-      <div className="ab-group ab-group-flat">
-        <button type="button" data-action="preferences" onClick={() => onAction("preferences")}>
-          <Icon name="preferences-window" className="ab-icon" />
-          <span className="ab-group-title">Preferences</span>
-        </button>
-      </div>
-      <div className="ab-group ab-group-flat ab-group-bottom">
-        <button type="button" data-action="about" onClick={() => onAction("about")}>
-          <span className="ab-icon">ⓘ</span>
-          About correlate-app
-        </button>
-      </div>
-      <div className="ab-group ab-group-flat">
-        <button type="button" data-action="quit" onClick={() => onAction("quit")}>
-          <span className="ab-icon">⏻</span>
-          Quit
-        </button>
-      </div>
     </aside>
   );
 }

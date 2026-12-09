@@ -10,6 +10,7 @@ import {
   registerSidebarIpc,
   SIDEBAR_ACTION_CHANNEL,
   SIDEBAR_ACTIONS,
+  SIDEBAR_ASK_EVENT,
   SIDEBAR_GET_CHANNEL,
   SIDEBAR_LAYOUT_EVENT,
   SIDEBAR_RUN_EVENT,
@@ -77,7 +78,7 @@ describe("REQ-000021-sJpO9KMY: the layout", () => {
       lastDock: "left",
       width: 210,
       collapsed: false,
-      expanded: { sump: false, projects: false, events: false },
+      expanded: { sump: false, events: false },
     });
   });
 
@@ -106,7 +107,7 @@ describe("REQ-000021-sJpO9KMY: the layout", () => {
       dock: "right",
       lastDock: "right",
       width: 300,
-      expanded: { sump: false, projects: false, events: true },
+      expanded: { sump: false, events: true },
     });
     expect(JSON.parse(readFileSync(file, "utf8")).themeMode).toBe("dark");
   });
@@ -216,5 +217,26 @@ describe("REQ-000021-sJpO9KMY: the bridge", () => {
     });
     expect(await call(SIDEBAR_ACTION_CHANNEL, "preferences")).toEqual({ ok: true });
     expect(await call(SIDEBAR_ACTION_CHANNEL, "nope")).toMatchObject({ ok: false });
+  });
+});
+
+describe("correlate-sidebar Phase 2: the sidebar after the Projects section", () => {
+  it("reads a saved layout naming the retired Projects section without a warning", () => {
+    const warnings: string[] = [];
+    const settings = { part: () => ({ expanded: { sump: true, projects: true, events: false } }) };
+    const layout = readLayout(settings as never, { warn: (m) => warnings.push(m) });
+    expect(layout.expanded).toEqual({ sump: true, events: false });
+    expect(warnings).toEqual([]);
+  });
+
+  it("asks the window showing the sidebar to start New Project, opening a rail and raising a detached one", () => {
+    const { host: h, windows } = host();
+    h.set({ dock: "detached", collapsed: true });
+    windows.sent.length = 0;
+    h.action("ask-new-project");
+    expect(h.layout().collapsed).toBe(false);
+    expect(windows.opened[0]?.focused).toBeGreaterThan(0);
+    expect(windows.sent.at(-1)).toEqual(["all", SIDEBAR_ASK_EVENT, "new-project"]);
+    expect(() => h.action("ask-anything")).toThrow(/no sidebar action/);
   });
 });

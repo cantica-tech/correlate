@@ -27,7 +27,6 @@ const {
 const path = require("node:path");
 const {
   ActiveStreams,
-  addFiles,
   ActiveSumps,
   Auditor,
   connectSsh,
@@ -48,9 +47,8 @@ const {
   SUMP_STATE_EVENT,
   configuredSumps,
   OPEN_FILES_EVENT,
-  OPENED_EXTENSIONS,
   OpenFiles,
-  Projects,
+  migrate,
   startStore,
   RECORDING_CHANGED_EVENT,
   RecordingSession,
@@ -65,7 +63,9 @@ const {
   registerPickerIpc,
   registerExportIpc,
   registerRecordingIpc,
-  registerProjectIpc,
+  registerStoreIpc,
+  STORE_CHANGED_EVENT,
+  Workspace,
   registerSeriesIpc,
   registerProvisionIpc,
   registerSidebarIpc,
@@ -115,8 +115,8 @@ let activeSumps;
 const activeStreams = new ActiveStreams();
 /** Each window's open file, in the analysis view (REQ-033). */
 const openFiles = new OpenFiles();
-/** Each window's project (REQ-035); set once the app is ready. */
-let projectsReady = null;
+/** The projects the sidebar shows (correlate-sidebar Phase 2); set once the app is ready. */
+let workspace = null;
 
 // Files the OS hands the app (REQ-036): the app runs once; a second launch
 // passes its files here and quits; macOS sends them as `open-file`, even
@@ -242,41 +242,10 @@ function createWindow() {
   // Each window has its own active Sump, starting on the last one used.
   const id = window.webContents.id;
   activeSumps?.open(id);
-  // A project with unsaved changes is asked about before the window goes (REQ-035).
-  let closing = false;
-  window.on("close", (event) => {
-    if (closing || !projectsReady?.dirty(id)) return;
-    event.preventDefault();
-    const name = projectsReady.view(id).name;
-    void dialog
-      .showMessageBox(window, {
-        type: "question",
-        buttons: ["Save", "Discard", "Cancel"],
-        defaultId: 0,
-        cancelId: 2,
-        message: `Save the changes to the project ${name}?`,
-        detail: "Discarded changes are lost.",
-      })
-      .then(async ({ response }) => {
-        if (response === 2) return;
-        if (response === 0 && !projectsReady.save(id)) {
-          const r = await dialog.showSaveDialog(window, {
-            title: "Save Project As",
-            defaultPath: `${name}.correlator`,
-            filters: [{ name: "Projects", extensions: ["correlator"] }],
-          });
-          if (r.canceled || !r.filePath) return;
-          projectsReady.saveAs(id, r.filePath);
-        }
-        closing = true;
-        window.close();
-      });
-  });
   window.on("closed", () => {
     activeSumps?.close(id);
     activeStreams.close(id);
     openFiles.close(id);
-    projectsReady?.close(id);
     if (mainWindow === window) {
       mainWindow = null;
       // The detached sidebar goes with the main window, and stays detached.
@@ -434,41 +403,56 @@ app.whenReady().then(() => {
           ),
   });
   // The analysis view: a cttc file opened read-only, its data answered here,
-  // never sent to a Sump (REQ-033).
-  // Projects (REQ-035): each window's, the default beside the settings; its
-  // files shown through the analysis view's open files (REQ-033, REQ-034),
-  // read by this process and never sent to a Sump.
-  const projects = new Projects(path.dirname(defaultSettingsPath(process.env)), settings);
+  // never sent to a Sump (REQ-033); the shown file's tracks' delays are its
+  // project's (correlate-sidebar Phase 2).
   registerAnalysisIpc(ipcMain, openFiles, (window) => {
-    const { tracks } = shownTracks(projects, openFiles, window);
+    if (!workspace) return {};
+    const { tracks } = shownTracks(workspace, openFiles, window);
     return Object.fromEntries(Object.entries(tracks).map(([name, t]) => [name, t.delaySecs]));
   });
   const windowOfEvent = (event) => BrowserWindow.fromWebContents(event.sender) ?? undefined;
-  registerProjectIpc(ipcMain, projects, openFiles, {
-    askProject: async (event) => {
-      const options = {
-        title: "Open Project",
-        properties: ["openFile"],
-        filters: [{ name: "Projects", extensions: ["correlator"] }],
-      };
-      const window = windowOfEvent(event);
-      const r = window
-        ? await dialog.showOpenDialog(window, options)
-        : await dialog.showOpenDialog(options);
-      return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+  // Notifications and their History, one feed for every window; a Sump a
+  // window is on that is lost or comes back is notified (REQ-000022).
+  const notifications = new Notifications();
+  notifyLifecycle(
+    lifecycle,
+    notifications,
+    (id) => activeSumps.windowsOn(id).length > 0,
+    (id) => catalog?.get(id)?.name ?? id,
+  );
+  registerStatusIpc(ipcMain, notifications, settings, broadcast);
+  // The project store (correlate-sidebar Phases 1 and 2): its lock, the store
+  // opened (read-only if another process has it), the `.correlator` projects
+  // not migrated yet migrated once each, every problem and migration told in
+  // the status bar; then the panels the sidebar shows, over it.
+  const storeDir = path.dirname(defaultSettingsPath(process.env));
+  const sumpLabel = (id) => {
+    const entry = catalog?.get(id);
+    return entry ? (entry.sshTarget ?? entry.name) : undefined;
+  };
+  const legacy = settings.part("projects");
+  const projectStore = startStore({
+    dataDir: storeDir,
+    defaultProject: path.join(storeDir, "default.correlator"),
+    recent: Array.isArray(legacy?.recent) ? legacy.recent.filter((f) => typeof f === "string") : [],
+    labelOf: sumpLabel,
+    notify: (text) => notifications.add(text),
+    log: (text) => console.info(text),
+  });
+  workspace = new Workspace(projectStore.store, {
+    // A project is not deleted while a recording runs on one of its Sumps.
+    recordingOn: (ids) => {
+      const state = recording.state();
+      const sump = state.target?.sump;
+      if (!sump || state.status === "idle" || !ids.includes(sump)) return null;
+      return sumpLabel(sump) ?? sump;
     },
-    askSaveAs: async (event, suggested) => {
-      const options = {
-        title: "Save Project As",
-        defaultPath: suggested,
-        filters: [{ name: "Projects", extensions: ["correlator"] }],
-      };
-      const window = windowOfEvent(event);
-      const r = window
-        ? await dialog.showSaveDialog(window, options)
-        : await dialog.showSaveDialog(options);
-      return r.canceled || !r.filePath ? null : r.filePath;
-    },
+  });
+  const storeChanged = () => broadcast(STORE_CHANGED_EVENT, workspace.view());
+  registerStoreIpc(ipcMain, workspace, openFiles, {
+    mainWindow: () => mainWindow?.webContents.id ?? null,
+    broadcast,
+    toMain: (channel, value) => mainWindow?.webContents.send(channel, value),
     // cttc import (REQ-055): files, and folders where the dialog allows both (macOS).
     askImport: async (event) => {
       const options = {
@@ -491,44 +475,13 @@ app.whenReady().then(() => {
     },
     // Written beside each original, never over a file, the original only read.
     importCttc: (chosen) => importCttc(chosen),
-    askFiles: async (event) => {
-      const options = {
-        title: "Add Files",
-        properties: ["openFile", "multiSelections"],
-        filters: [{ name: "cttc recordings and metrics", extensions: OPENED_EXTENSIONS }],
-      };
-      const window = windowOfEvent(event);
-      const r = window
-        ? await dialog.showOpenDialog(window, options)
-        : await dialog.showOpenDialog(options);
-      return r.canceled ? [] : r.filePaths;
-    },
-  });
-  projectsReady = projects;
-  // Notifications and their History, one feed for every window; a Sump a
-  // window is on that is lost or comes back is notified (REQ-000022).
-  const notifications = new Notifications();
-  notifyLifecycle(
-    lifecycle,
-    notifications,
-    (id) => activeSumps.windowsOn(id).length > 0,
-    (id) => catalog?.get(id)?.name ?? id,
-  );
-  registerStatusIpc(ipcMain, notifications, settings, broadcast);
-  // The project store (correlate-sidebar Phase 1): its lock, the store opened
-  // (read-only if another process has it), the `.correlator` projects migrated,
-  // every problem and migration told in the status bar. Until Phase 2 the
-  // sidebar still uses `.correlator` projects; the store follows them.
-  const projectStore = startStore({
-    dataDir: path.dirname(defaultSettingsPath(process.env)),
-    defaultProject: projects.defaultFile,
-    recent: projects.recent(),
-    labelOf: (id) => {
-      const entry = catalog?.get(id);
-      return entry ? (entry.sshTarget ?? entry.name) : undefined;
-    },
-    notify: (text) => notifications.add(text),
-    log: (text) => console.info(text),
+    // `.correlator` files the OS hands the app: migrated once each (br-PROJ-000003).
+    migrate: (files) =>
+      migrate(
+        projectStore.store,
+        files.map((file) => ({ file, isDefault: false })),
+        { labelOf: sumpLabel },
+      ),
   });
   // The live view's settings, every window told of a change (REQ-000031).
   registerLiveIpc(ipcMain, settings, broadcast);
@@ -590,11 +543,10 @@ app.whenReady().then(() => {
     // The marker follows the session for crash recovery (REQ-038).
     ...markerDeps(path.join(dataDir, "recording-marker.json")),
     askSave: async (suggested) => {
-      const id = mainWindow?.webContents.id;
-      const file = id === undefined ? null : projects.view(id).file;
+      // Into the selected project's folder by default (correlate-sidebar Phase 2).
       const options = {
         title: "Save Recording",
-        defaultPath: path.join(file ? path.dirname(file) : dataDir, suggested),
+        defaultPath: path.join(workspace?.metricsDir() ?? dataDir, suggested),
         filters: [{ name: "Recordings", extensions: ["recording"] }],
       };
       const r = mainWindow
@@ -602,8 +554,10 @@ app.whenReady().then(() => {
         : await dialog.showSaveDialog(options);
       return r.canceled || !r.filePath ? null : r.filePath;
     },
+    // A saved recording joins the selected project (shown in its tree).
     addToProject: (file) => {
-      if (mainWindow) projects.change(mainWindow.webContents.id, (p) => addFiles(p, [file]));
+      workspace?.addFile(file);
+      storeChanged();
     },
     notify: (text) => notifications.add(text),
     changed: (state) => broadcast(RECORDING_CHANGED_EVENT, state),
@@ -613,8 +567,7 @@ app.whenReady().then(() => {
   // window's Sump or its shown file read, written atomically.
   const askSaveIn = async (event, options) => {
     const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
-    const file = projects.view(event.sender.id).file;
-    const defaultPath = path.join(file ? path.dirname(file) : dataDir, options.name);
+    const defaultPath = path.join(workspace?.metricsDir() ?? dataDir, options.name);
     const r = owner
       ? await dialog.showSaveDialog(owner, { ...options, defaultPath })
       : await dialog.showSaveDialog({ ...options, defaultPath });
@@ -651,7 +604,7 @@ app.whenReady().then(() => {
         const window = event.sender.id;
         const file = openFiles.get(window);
         if (!file) return undefined;
-        const { tracks } = shownTracks(projects, openFiles, window);
+        const { tracks } = shownTracks(workspace, openFiles, window);
         return {
           file,
           containers: file.containers.filter((name) => !tracks[name]?.hidden),
@@ -737,6 +690,23 @@ app.whenReady().then(() => {
         ? await dialog.showOpenDialog(window, options)
         : await dialog.showOpenDialog(options);
       return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+    // A Sump of another project is never offered; one chosen or made joins,
+    // or is selected in, the selected project (br-PROJ-000004, br-SUMP-000010).
+    projects: {
+      check: (id) => {
+        if (workspace.allowedSump(id) !== "other") return { ok: true };
+        const owner = projectStore.store.ownerOfSump(id);
+        return {
+          ok: false,
+          message: `That Sump belongs to the project ${owner?.name ?? "another"}.`,
+        };
+      },
+      chosen: (id) => {
+        if (workspace.allowedSump(id) === "free") workspace.adoptSump(id, sumpLabel(id) ?? id);
+        else workspace.sumpChosen(id);
+        storeChanged();
+      },
     },
   });
   // Promote… (REQ-052): the window's Sump promotes a stream; the secondary

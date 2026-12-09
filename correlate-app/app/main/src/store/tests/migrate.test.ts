@@ -50,7 +50,7 @@ describe("br-PROJ-000003-sJpO9KMY: migrating .correlator projects", () => {
     const before = { proj: statSync(proj).mtimeMs, run: statSync(run).mtimeMs };
     const store = open();
     const report = migrate(store, [{ file: proj, isDefault: false }]);
-    expect(report.migrated).toEqual([{ source: proj, name: "Work", again: false }]);
+    expect(report.migrated).toMatchObject([{ source: proj, name: "Work" }]);
     const [p] = store.list() as [StoreProject];
     expect(p.external).toEqual([
       {
@@ -88,29 +88,27 @@ describe("br-PROJ-000003-sJpO9KMY: migrating .correlator projects", () => {
     migrate(store, [{ file: proj, isDefault: false }]);
     const text = readFileSync(path.join(data, "store.yaml"), "utf8");
     const again = migrate(open(), [{ file: proj, isDefault: false }]);
-    expect(again).toEqual({ migrated: [], renamed: [], unbound: [], failed: [] });
+    expect(again).toMatchObject({ migrated: [], renamed: [], unbound: [], failed: [] });
+    expect(again.known).toHaveLength(1);
     expect(readFileSync(path.join(data, "store.yaml"), "utf8")).toBe(text);
   });
 
-  it("follows a source changed since: the same project, its ID and name kept", () => {
+  it("FEAT-000071-sJpO9KMY: migrates a source once, and leaves it alone once changed", () => {
     const proj = path.join(dir, "work.correlator");
     writeFileSync(proj, correlator("Work"));
     const store = open();
     migrate(store, [{ file: proj, isDefault: false }]);
     const id = (store.list()[0] as StoreProject).id;
+    const text = readFileSync(path.join(data, "store.yaml"), "utf8");
     writeFileSync(
       proj,
       correlator("Work renamed", { items: [{ id: "f1", path: "/abs/x.recording", folder: null }] }),
     );
     const report = migrate(store, [{ file: proj, isDefault: false }]);
-    expect(report.migrated).toEqual([{ source: proj, name: "Work", again: true }]);
-    expect(store.list()).toHaveLength(1);
-    expect(store.list()[0]).toMatchObject({
-      id,
-      name: "Work",
-      // Kept as the .correlator loader resolves it (absolutePath): drive-less on Windows.
-      external: [{ path: path.normalize("/abs/x.recording") }],
-    });
+    expect(report.migrated).toEqual([]);
+    expect(report.known).toEqual([{ source: proj, project: id }]);
+    expect(store.list()).toMatchObject([{ id, name: "Work", external: [] }]);
+    expect(readFileSync(path.join(data, "store.yaml"), "utf8")).toBe(text);
   });
 
   it("takes a free name when the name is taken, and says so", () => {

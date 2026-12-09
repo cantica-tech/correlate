@@ -22,7 +22,14 @@ export type Dock = "left" | "right" | "detached";
 export type DockedSide = "left" | "right";
 
 /** The sidebar's sections (FEAT-000022-sJpO9KMY). */
-export const SECTIONS = ["sump", "projects", "events"] as const;
+/**
+ * The sections below the project panels (correlate-sidebar Phase 2): the
+ * Projects section gave way to the panels, so a saved `projects` flag is
+ * passed over (`RETIRED_SECTIONS`).
+ */
+export const SECTIONS = ["sump", "events"] as const;
+/** Sections a saved layout may still name, read as nothing. */
+const RETIRED_SECTIONS: readonly string[] = ["projects"];
 export type Section = (typeof SECTIONS)[number];
 
 /** Every action an entry of the sidebar can ask for. */
@@ -34,15 +41,19 @@ export const SIDEBAR_ACTIONS = [
   "edit-data-streams",
   "close-data-streams",
   "remove-data-stream",
-  "new-project",
-  "open-project",
-  "add-files",
-  "import-cttc",
   "create-event",
   "edit-events",
   "preferences",
   "about",
   "quit",
+  // From the project panels (correlate-sidebar Phase 2), run by the main
+  // window: go to the selected project's Sump; show the live view.
+  "use-selected-sump",
+  "show-live",
+  // Asked of whichever window shows the sidebar (the File menu's New
+  // Project and Load Project…), heard by every window on `sidebar:ask`.
+  "ask-new-project",
+  "ask-load-project",
 ] as const;
 export type SidebarAction = (typeof SIDEBAR_ACTIONS)[number];
 
@@ -67,7 +78,7 @@ export function defaultLayout(): SidebarLayout {
     lastDock: "left",
     width: DEFAULT_WIDTH,
     collapsed: false,
-    expanded: { sump: false, projects: false, events: false },
+    expanded: { sump: false, events: false },
   };
 }
 
@@ -79,6 +90,8 @@ export const SIDEBAR_ACTION_CHANNEL = "sidebar:action";
 export const SIDEBAR_LAYOUT_EVENT = "sidebar:layout";
 /** Sent to the main window: run this action. */
 export const SIDEBAR_RUN_EVENT = "sidebar:run";
+/** Sent to every window: the window showing the sidebar does this (`new-project`, `load-project`). */
+export const SIDEBAR_ASK_EVENT = "sidebar:ask";
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -118,6 +131,7 @@ export function checkChange(change: unknown): Partial<SidebarLayout> {
         if (!isObject(value)) throw new Error("expanded maps sections to true or false");
         const expanded: Partial<Record<Section, boolean>> = {};
         for (const [section, open] of Object.entries(value)) {
+          if (RETIRED_SECTIONS.includes(section)) continue;
           if (!SECTIONS.includes(section as Section)) throw new Error(`no section ${section}`);
           if (typeof open !== "boolean") throw new Error(`expanded.${section} is true or false`);
           expanded[section as Section] = open;
@@ -234,7 +248,12 @@ export class SidebarHost {
     }
     if (name === "quit") this.actions.quit();
     else if (name === "about") this.actions.about();
-    else this.windows.sendToMain(SIDEBAR_RUN_EVENT, name);
+    else if (typeof name === "string" && name.startsWith("ask-")) {
+      // Shown first: a rail opens, a detached window comes forward.
+      if (this.current.collapsed) this.set({ collapsed: false });
+      if (this.current.dock === "detached") this.detached?.focus();
+      this.windows.broadcast(SIDEBAR_ASK_EVENT, name.slice("ask-".length));
+    } else this.windows.sendToMain(SIDEBAR_RUN_EVENT, name);
   }
 
   /**

@@ -29,7 +29,7 @@
  * set (REQ-000030-sJpO9KMY); `window.correlate.live` the live view's
  * settings (REQ-000031-sJpO9KMY); `window.correlate.analysis` the analysis
  * view's open files, read by the main process (REQ-000033-sJpO9KMY);
- * `window.correlate.project` the window's project (REQ-000035-sJpO9KMY);
+ * `window.correlate.store` the projects the sidebar shows (correlate-sidebar Phase 2);
  * `window.correlate.opened` the files the OS hands the app (REQ-000036-sJpO9KMY);
  * `window.correlate.recording` the recording session (REQ-000037-sJpO9KMY).
  * `window.correlate.exports` captures and snapshots (REQ-000041-sJpO9KMY).
@@ -63,6 +63,7 @@ const SIDEBAR_SET_CHANNEL = "sidebar:set";
 const SIDEBAR_ACTION_CHANNEL = "sidebar:action";
 const SIDEBAR_LAYOUT_EVENT = "sidebar:layout";
 const SIDEBAR_RUN_EVENT = "sidebar:run";
+const SIDEBAR_ASK_EVENT = "sidebar:ask";
 /** Must match the channels in `main/src/notify.ts`. */
 const STATUS_HISTORY_CHANNEL = "status:history";
 const STATUS_ADD_CHANNEL = "status:add";
@@ -80,21 +81,27 @@ const PICKER_SET_LAST_CHANNEL = "picker:setLastStream";
 const ANALYSIS_LIST_CHANNEL = "analysis:list";
 const ANALYSIS_REQUEST_CHANNEL = "analysis:request";
 const ANALYSIS_CLOSE_CHANNEL = "analysis:close";
-/** Must match the channels in `main/src/projects/ipc.ts`. */
-const PROJECT_CHANNELS = {
-  get: "project:get",
-  newProject: "project:new",
-  open: "project:open",
-  openFile: "project:openFile",
-  save: "project:save",
-  saveAs: "project:saveAs",
-  addFiles: "project:addFiles",
-  addPaths: "project:addPaths",
-  importCttc: "project:importCttc",
-  show: "project:show",
-  change: "project:change",
-  tracks: "project:tracks",
+/** Must match the channels in `main/src/store/ipc.ts`. */
+const STORE_CHANNELS = {
+  get: "store:get",
+  create: "store:create",
+  load: "store:load",
+  close: "store:close",
+  select: "store:select",
+  rename: "store:rename",
+  remove: "store:remove",
+  save: "store:save",
+  refresh: "store:refresh",
+  resolve: "store:resolve",
+  open: "store:open",
+  addPaths: "store:addPaths",
+  importCttc: "store:importCttc",
+  tracks: "store:tracks",
+  setTrack: "store:setTrack",
+  adopt: "store:adopt",
 };
+const STORE_CHANGED_EVENT = "store:changed";
+const STORE_SHOWN_EVENT = "store:shown";
 /** Must match the channels in `main/src/opened.ts`. */
 const OPEN_TAKE_CHANNEL = "open:take";
 const OPEN_FILES_EVENT = "open:files";
@@ -196,6 +203,8 @@ contextBridge.exposeInMainWorld("correlate", {
     onLayout: (listener) => listen(SIDEBAR_LAYOUT_EVENT, listener),
     /** Hear the actions this window should run; returns the function that stops listening. */
     onRun: (listener) => listen(SIDEBAR_RUN_EVENT, listener),
+    /** What the window showing the sidebar is asked to do: `new-project`, `load-project`. */
+    onAsk: (listener) => listen(SIDEBAR_ASK_EVENT, listener),
   },
   status: {
     /** Every notification, oldest first: `[{ at, text }]`. */
@@ -249,31 +258,43 @@ contextBridge.exposeInMainWorld("correlate", {
     /** Back to live: the files stay open. */
     close: () => ipcRenderer.invoke(ANALYSIS_CLOSE_CHANNEL),
   },
-  project: {
-    /** This window's project, its missing files, its open list, and Recent. */
-    get: () => ipcRenderer.invoke(PROJECT_CHANNELS.get),
-    /** A new project, not saved yet. */
-    newProject: () => ipcRenderer.invoke(PROJECT_CHANNELS.newProject),
-    /** Open a project file (the open dialog). */
-    open: () => ipcRenderer.invoke(PROJECT_CHANNELS.open),
-    /** Open a Recent project. */
-    openFile: (file) => ipcRenderer.invoke(PROJECT_CHANNELS.openFile, file),
-    /** Save the project (Save As when it has no file yet). */
-    save: () => ipcRenderer.invoke(PROJECT_CHANNELS.save),
-    /** Save the project as a new file (the save dialog). */
-    saveAs: () => ipcRenderer.invoke(PROJECT_CHANNELS.saveAs),
-    /** Add cttc files to the project (the open dialog); the last is shown. */
-    addFiles: () => ipcRenderer.invoke(PROJECT_CHANNELS.addFiles),
-    /** Add captures the OS handed the app (no dialog); the last is shown. */
-    addPaths: (paths) => ipcRenderer.invoke(PROJECT_CHANNELS.addPaths, paths),
-    /** Import cttc's files as correlate-app's (the open dialog), then add and show them. */
-    importCttc: () => ipcRenderer.invoke(PROJECT_CHANNELS.importCttc),
-    /** Show one of the project's files, by id. */
-    show: (id) => ipcRenderer.invoke(PROJECT_CHANNELS.show, id),
-    /** Change the project: `{ op, ... }`. */
-    change: (change) => ipcRenderer.invoke(PROJECT_CHANNELS.change, change),
-    /** The shown file's tracks: `{ item, tracks }`. */
-    tracks: () => ipcRenderer.invoke(PROJECT_CHANNELS.tracks),
+  store: {
+    /** The projects the sidebar shows: panels, selection, trees, the orphaned area. */
+    get: () => ipcRenderer.invoke(STORE_CHANNELS.get),
+    /** Create a project named `name`, in a new panel, selected. */
+    create: (name) => ipcRenderer.invoke(STORE_CHANNELS.create, { name }),
+    /** Show a stored project's panel. */
+    load: (id) => ipcRenderer.invoke(STORE_CHANNELS.load, { id }),
+    /** Take a panel away; the project stays in the store. */
+    close: (id) => ipcRenderer.invoke(STORE_CHANNELS.close, { id }),
+    /** Select a project, and one of its Sumps when given. */
+    select: (id, sump) => ipcRenderer.invoke(STORE_CHANNELS.select, { id, sump }),
+    /** Rename a project; its folder follows. */
+    rename: (id, name) => ipcRenderer.invoke(STORE_CHANNELS.rename, { id, name }),
+    /** Delete a project; its metrics kept in the orphaned area. */
+    remove: (id) => ipcRenderer.invoke(STORE_CHANNELS.remove, { id }),
+    /** Save a project, or every one. */
+    save: (id) => ipcRenderer.invoke(STORE_CHANNELS.save, { id }),
+    /** Read the store and the folders again. */
+    refresh: () => ipcRenderer.invoke(STORE_CHANNELS.refresh),
+    /** Settle a conflict: "mine" or "disk". */
+    resolve: (id, choice) => ipcRenderer.invoke(STORE_CHANNELS.resolve, { id, choice }),
+    /** Show a file of the tree, by its ID, in the main window. */
+    open: (id) => ipcRenderer.invoke(STORE_CHANNELS.open, { id }),
+    /** Show captures, downloads or files the OS handed the app; they join the selected project. */
+    addPaths: (paths) => ipcRenderer.invoke(STORE_CHANNELS.addPaths, paths),
+    /** Import cttc's files as correlate-app's (the open dialog), then show them. */
+    importCttc: () => ipcRenderer.invoke(STORE_CHANNELS.importCttc),
+    /** Migrate `.correlator` files into the store and show their panels. */
+    adopt: (paths) => ipcRenderer.invoke(STORE_CHANNELS.adopt, paths),
+    /** The shown file's tracks: `{ file, kept, tracks }`. */
+    tracks: () => ipcRenderer.invoke(STORE_CHANNELS.tracks),
+    /** Change one of the shown file's tracks: `{ container, delaySecs?, hidden? }`. */
+    setTrack: (change) => ipcRenderer.invoke(STORE_CHANNELS.setTrack, change),
+    /** Every change, in any window. */
+    onChanged: (listener) => listen(STORE_CHANGED_EVENT, listener),
+    /** The main window's open list, after a file was shown from the tree. */
+    onShown: (listener) => listen(STORE_SHOWN_EVENT, listener),
   },
   exports: {
     /** Save `{ view, stream, containers, host, from, to }` as a `.recording`, where the user chooses. */

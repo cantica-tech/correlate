@@ -38,10 +38,24 @@ const KEY_FILE_MAX = 64 * 1024;
 /** What the New Sump dialog's file choosers ask the system's dialog for. */
 export type FileKind = "key" | "image";
 
-/** The provisioning calls' extra needs: the system's file dialog. */
+/**
+ * The selected project's hold on Sumps (br-PROJ-000004-sJpO9KMY,
+ * br-SUMP-000010-sJpO9KMY; FEAT-000070-sJpO9KMY's decision): a Sump of
+ * another project is never listed or switched to; a Sump chosen or made
+ * joins, or is selected in, the selected project.
+ */
+export interface SumpProjects {
+  /** Whether a window may be on `id`; when not, why (the project that has it). */
+  check(id: string): { ok: true } | { ok: false; message: string };
+  /** A Sump the window moved to, or one just made. */
+  chosen(id: string): void;
+}
+
+/** The provisioning calls' extra needs: the system's file dialog, the projects. */
 export interface ProvisionIpcExtras {
   /** The system's open dialog for `kind`: the path, or null when cancelled. */
   chooseFile?: (event: IpcEventLike, kind: FileKind) => Promise<string | null>;
+  projects?: SumpProjects;
 }
 
 /** An SSH key file's contents, read here (the window never reads files). */
@@ -63,7 +77,11 @@ export function registerProvisionIpc(
   ipcMain.handle(PLAN_CHANNEL, () => startupPlan(ctx.catalog, ctx.run));
   /** After a new Sump's first connect, audit the others (br-SUMP-000005-sJpO9KMY). */
   const audited = <T extends { ok: boolean }>(result: T): T => {
-    if (result.ok) ctx.afterConnect?.();
+    if (result.ok) {
+      ctx.afterConnect?.();
+      const id = (result as { id?: unknown }).id;
+      if (typeof id === "string") extras.projects?.chosen(id);
+    }
     return result;
   };
   ipcMain.handle(PROVISION_LOCAL_CHANNEL, async (event, message) => {
@@ -84,7 +102,10 @@ export function registerProvisionIpc(
   // and whether the calling window is on them (br-SUMP-000010-sJpO9KMY).
   ipcMain.handle(LIST_CHANNEL, (event) => {
     const current = ctx.active?.get(windowOf(event) ?? -1);
-    return (ctx.catalog?.list() ?? []).map((e) => ({
+    const listed = (ctx.catalog?.list() ?? []).filter(
+      (e) => extras.projects?.check(e.id).ok ?? true,
+    );
+    return listed.map((e) => ({
       id: e.id,
       name: e.name,
       kind: e.kind,
@@ -107,11 +128,16 @@ export function registerProvisionIpc(
       return { ok: false, step: "check", message: "keyPem is needed" };
     return replaceSshKey(ctx, String(m.id ?? ""), m.keyPem);
   });
-  ipcMain.handle(SWITCH_CHANNEL, (event, message) => {
+  ipcMain.handle(SWITCH_CHANNEL, async (event, message) => {
     const m = (message ?? {}) as { id?: unknown; confirmed?: unknown };
     const window = windowOf(event);
     if (window === undefined) return { ok: false, step: "check", message: "no window" };
-    return switchSump(ctx, window, String(m.id ?? ""), { confirmed: m.confirmed === true });
+    const id = String(m.id ?? "");
+    const allowed = extras.projects?.check(id) ?? { ok: true };
+    if (!allowed.ok) return { ok: false, step: "check", message: allowed.message };
+    const result = await switchSump(ctx, window, id, { confirmed: m.confirmed === true });
+    if (result.ok) extras.projects?.chosen(id);
+    return result;
   });
   ipcMain.handle(UNINSTALL_CHANNEL, (_event, message) => {
     const m = (message ?? {}) as { id?: unknown; confirmed?: unknown };

@@ -5,10 +5,10 @@
  *
  * Nothing it reads is ever written, moved or deleted: a project's files stay
  * where they are, as external references, shown in real folders made under
- * the project's metrics folder from its virtual ones. Each source's content
- * hash is recorded; a source unchanged since is skipped, and a changed one is
- * migrated again into the same project (its ID and name kept), so the store
- * follows the old UI until the new one makes the store the only editor.
+ * the project's metrics folder from its virtual ones. Each source is
+ * migrated once (FEAT-000071-sJpO9KMY's decision): its content hash is
+ * recorded, and a source migrated before is left alone even if it changed
+ * since, since the store is now the projects' only editor.
  * A name already taken gets a free one ("Payments (2)"), said in the report;
  * a bound Sump another project already has is left out, said too.
  */
@@ -31,7 +31,9 @@ export interface MigrationSource {
 
 /** What a migration did, for the user. */
 export interface MigrationReport {
-  migrated: { source: string; name: string; again: boolean }[];
+  migrated: { source: string; name: string; project: string }[];
+  /** Sources migrated before, left alone, and the project each became. */
+  known: { source: string; project: string }[];
   renamed: { source: string; wanted: string; name: string }[];
   unbound: { source: string; sump: string; owner: string }[];
   failed: { source: string; reason: string }[];
@@ -82,7 +84,7 @@ export function migrate(
   sources: readonly MigrationSource[],
   options: MigrateOptions = {},
 ): MigrationReport {
-  const report: MigrationReport = { migrated: [], renamed: [], unbound: [], failed: [] };
+  const report: MigrationReport = { migrated: [], known: [], renamed: [], unbound: [], failed: [] };
   const now = options.now ?? (() => new Date());
   const read = options.read ?? ((file: string) => readFileSync(file));
   const seen = new Set<string>();
@@ -98,9 +100,12 @@ export function migrate(
       report.failed.push({ source: file, reason: (error as Error).message });
       continue;
     }
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
     const record = store.migrations().find((m) => m.source === file);
-    if (record?.sha256 === sha256) continue;
+    if (record) {
+      report.known.push({ source: file, project: record.project });
+      continue;
+    }
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
     let legacy: Project;
     try {
       legacy = parseProject(bytes.toString("utf8"), file);
@@ -108,11 +113,10 @@ export function migrate(
       report.failed.push({ source: file, reason: (error as Error).message });
       continue;
     }
-    const previous = record ? store.get(record.project) : undefined;
-    if (!previous && source.isDefault && isEmpty(legacy)) continue;
+    if (source.isDefault && isEmpty(legacy)) continue;
     const wanted = source.isDefault ? DEFAULT_PROJECT_NAME : legacy.name;
-    const name = previous?.name ?? freeName(wanted, store.names());
-    if (!previous && name !== wanted) report.renamed.push({ source: file, wanted, name });
+    const name = freeName(wanted, store.names());
+    if (name !== wanted) report.renamed.push({ source: file, wanted, name });
     const folders = folderPaths(legacy);
     const external: StoreExternal[] = legacy.items.map((item) => ({
       id: newId("ext"),
@@ -121,12 +125,12 @@ export function migrate(
       tracks: legacy.tracks[item.id] ?? {},
     }));
     const project: StoreProject = {
-      id: previous?.id ?? newId("prj"),
+      id: newId("prj"),
       name,
-      created: previous?.created ?? now().toISOString(),
+      created: now().toISOString(),
       sumps: [],
       selectedSump: null,
-      metrics: previous?.metrics ?? [],
+      metrics: [],
       external,
     };
     if (legacy.sump) {
@@ -156,7 +160,7 @@ export function migrate(
         project: project.id,
         at: now().toISOString(),
       });
-      report.migrated.push({ source: file, name: project.name, again: Boolean(previous) });
+      report.migrated.push({ source: file, name: project.name, project: project.id });
     } catch (error) {
       report.failed.push({ source: file, reason: (error as Error).message });
     }
@@ -169,9 +173,7 @@ export function reportLines(report: MigrationReport): string[] {
   const lines: string[] = [];
   for (const m of report.migrated)
     lines.push(
-      m.again
-        ? `The project ${m.name} was updated in the project store from ${m.source}.`
-        : `The project ${m.name} was added to the project store from ${m.source}; the file is unchanged.`,
+      `The project ${m.name} was added to the project store from ${m.source}; the file is unchanged.`,
     );
   for (const r of report.renamed)
     lines.push(`A project named ${r.wanted} already existed: ${r.source} came in as ${r.name}.`);

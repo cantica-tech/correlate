@@ -4,9 +4,9 @@
  * when another process holds the lock), migrate the `.correlator` projects,
  * and tell the user, through the status bar, of every problem and of what
  * was migrated. At a normal shutdown, save what is unsaved and release the
- * lock. Until Phase 2 the store has no UI of its own: the current sidebar
- * and `.correlator` projects keep working, and each start brings the store
- * up to date with them.
+ * lock. Since Phase 2 the sidebar's project panels are the store's UI
+ * (`Workspace`): each `.correlator` file is migrated once, then the store's
+ * copy is the project (br-PROJ-000003-sJpO9KMY).
  */
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -42,7 +42,7 @@ export interface RunningStore {
 
 /** Start the store; never throws, so the app starts even when the store cannot. */
 export function startStore(options: StartStoreOptions): RunningStore {
-  const report: MigrationReport = { migrated: [], renamed: [], unbound: [], failed: [] };
+  const report: MigrationReport = { migrated: [], known: [], renamed: [], unbound: [], failed: [] };
   mkdirSync(options.dataDir, { recursive: true });
   let lock: StoreLock = { held: false, release: () => {} };
   try {

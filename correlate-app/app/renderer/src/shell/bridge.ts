@@ -7,7 +7,7 @@
 /** Where the sidebar sits. */
 export type Dock = "left" | "right" | "detached";
 /** The sidebar's sections. */
-export type Section = "sump" | "projects" | "events";
+export type Section = "sump" | "events";
 
 /** The sidebar's layout, as `main/src/sidebar.ts` keeps it. */
 export interface SidebarLayout {
@@ -197,29 +197,80 @@ export interface RecordingState {
   sumpGone?: boolean;
 }
 
-/** The window's project, as the main process answers (REQ-000035-sJpO9KMY). */
-export interface ProjectState {
+/** A metric file in a project's or the orphaned area's tree (correlate-sidebar Phase 2). */
+export interface TreeFileView {
+  kind: "file";
+  /** The ID the main process gives it back by; never a path. */
+  id: string;
+  name: string;
+  /** Why it cannot be opened. */
+  missing?: string;
+  /** A file outside the store a migrated project referenced. */
+  external?: boolean;
+}
+
+/** A folder of a tree. */
+export interface TreeFolderView {
+  kind: "folder";
+  path: string;
+  name: string;
+  children: TreeNodeView[];
+}
+
+export type TreeNodeView = TreeFileView | TreeFolderView;
+
+/** A Sump in a project's panel. */
+export interface PanelSumpView {
+  id: string;
+  label: string;
+  state: "active" | "uninstalling" | "needs-reconnect";
+  selected: boolean;
+}
+
+/** A loaded project's panel. */
+export interface PanelView {
+  id: string;
+  name: string;
+  dirty: boolean;
+  sumps: PanelSumpView[];
+  metrics: TreeNodeView[];
+}
+
+/** What the sidebar's projects draw, as the main process keeps it. */
+export interface WorkspaceView {
+  mode: "writable" | "read-only" | "unavailable";
+  why: string | null;
+  projects: { id: string; name: string }[];
+  panels: PanelView[];
+  selected: string | null;
+  orphans: TreeNodeView[];
+}
+
+/** What a change of the store answers. */
+export interface StoreAnswer {
+  ok: boolean;
+  message?: string;
+  view: WorkspaceView;
+  created?: string;
+  sump?: string | null;
+  orphan?: string;
+  conflicts?: { id: string; name: string }[];
+}
+
+/** What showing files answers. */
+export interface ShowAnswer {
   ok: boolean;
   cancelled?: boolean;
   message?: string;
-  refused?: string[];
-  warnings?: string[];
-  session: {
-    file: string | null;
-    name: string;
-    dirty: boolean;
-    isDefault: boolean;
-    missing: string[];
-    project: {
-      name: string;
-      folders: { id: string; name: string; parent: string | null }[];
-      items: { id: string; path: string; folder: string | null }[];
-      sump: { id: string; stream: string } | null;
-      tracks: Record<string, Record<string, { delaySecs: number; hidden: boolean }>>;
-    };
-  };
+  refused: string[];
+  warnings: string[];
   open: OpenList;
-  recent: string[];
+}
+
+/** A track's settings in the analysis view. */
+export interface TrackSettings {
+  delaySecs: number;
+  hidden: boolean;
 }
 
 /** The live view's settings, as the main process keeps them (REQ-000031-sJpO9KMY). */
@@ -255,24 +306,37 @@ export interface ShellBridge {
     request: SumpRequester;
     close(): Promise<{ ok: boolean }>;
   };
-  /** The window's project (REQ-000035-sJpO9KMY). */
-  project?: {
-    get(): Promise<ProjectState>;
-    newProject(): Promise<ProjectState>;
-    open(): Promise<ProjectState>;
-    openFile(file: string): Promise<ProjectState>;
-    save(): Promise<ProjectState>;
-    saveAs(): Promise<ProjectState>;
-    addFiles(): Promise<ProjectState>;
-    addPaths(paths: string[]): Promise<ProjectState>;
-    /** Import cttc's files as correlate-app's, then add and show them (REQ-000055-sJpO9KMY). */
-    importCttc?(): Promise<ProjectState>;
-    show(id: string): Promise<ProjectState>;
-    change(change: Record<string, unknown> & { op: string }): Promise<ProjectState>;
+  /** The projects the sidebar shows (correlate-sidebar Phase 2). */
+  store?: {
+    get(): Promise<WorkspaceView>;
+    create(name: string): Promise<StoreAnswer>;
+    load(id: string): Promise<StoreAnswer>;
+    close(id: string): Promise<StoreAnswer>;
+    select(id: string, sump?: string): Promise<StoreAnswer>;
+    rename(id: string, name: string): Promise<StoreAnswer>;
+    remove(id: string): Promise<StoreAnswer>;
+    save(id?: string): Promise<StoreAnswer>;
+    refresh(): Promise<StoreAnswer>;
+    resolve(id: string, choice: "mine" | "disk"): Promise<StoreAnswer>;
+    /** Show a file of the tree in the main window. */
+    open(id: string): Promise<ShowAnswer>;
+    /** Show captures, downloads or files the OS handed the app; they join the selected project. */
+    addPaths(paths: string[]): Promise<ShowAnswer>;
+    importCttc(): Promise<ShowAnswer>;
+    /** Migrate `.correlator` files into the store and show their panels. */
+    adopt(paths: string[]): Promise<StoreAnswer>;
     tracks(): Promise<{
-      item: string | null;
-      tracks: Record<string, { delaySecs: number; hidden: boolean }>;
+      file: string | null;
+      kept: boolean;
+      tracks: Record<string, TrackSettings>;
     }>;
+    setTrack(change: {
+      container: string;
+      delaySecs?: number;
+      hidden?: boolean;
+    }): Promise<StoreAnswer>;
+    onChanged(listener: (view: WorkspaceView) => void): () => void;
+    onShown(listener: (open: OpenList) => void): () => void;
   };
   /** Captures and snapshots, saved where the user chooses (REQ-000041-sJpO9KMY). */
   exports?: {
@@ -412,6 +476,8 @@ export interface ShellBridge {
     action(name: string): Promise<{ ok: boolean; message?: string }>;
     onLayout(listener: (layout: SidebarLayout) => void): () => void;
     onRun(listener: (name: string) => void): () => void;
+    /** What the window showing the sidebar is asked to do (correlate-sidebar Phase 2). */
+    onAsk?(listener: (name: "new-project" | "load-project") => void): () => void;
   };
 }
 

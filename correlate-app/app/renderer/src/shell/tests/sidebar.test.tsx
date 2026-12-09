@@ -1,7 +1,9 @@
 /**
  * The sidebar (REQ-000021-sJpO9KMY Requirement 1): cttc's markup with the
- * sections decided in FEAT-000022-sJpO9KMY, and `shell.css` held to cttc's
- * rules.
+ * sections decided in FEAT-000022-sJpO9KMY, less those correlate-sidebar's
+ * Phase 2 moved (FEAT-000070-sJpO9KMY: the Projects section gave way to the
+ * project panels, Preferences to their toolbar, About and Quit to the
+ * menus), and `shell.css` held to cttc's rules.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +22,7 @@ const base: SidebarLayout = {
   lastDock: "left",
   width: 210,
   collapsed: false,
-  expanded: { sump: true, projects: false, events: false },
+  expanded: { sump: true, events: false },
 };
 const html = (layout: SidebarLayout, detached = false) =>
   renderToStaticMarkup(
@@ -29,7 +31,7 @@ const html = (layout: SidebarLayout, detached = false) =>
 
 describe("br-STYLE-000001-sJpO9KMY: the sidebar", () => {
   it("has the decided sections and entries, in order", () => {
-    expect(SECTIONS.map((s) => s.title)).toEqual(["Sump", "Projects", "Events"]);
+    expect(SECTIONS.map((s) => s.title)).toEqual(["Sump", "Events"]);
     const labels = SECTIONS.map((s) => s.entries.map((e) => (e === SEPARATOR ? "—" : e.label)));
     expect(labels).toEqual([
       [
@@ -43,7 +45,6 @@ describe("br-STYLE-000001-sJpO9KMY: the sidebar", () => {
         "Remove Data Stream…",
         "—",
       ],
-      ["New Project…", "Open Project…", "Add Files…", "Import cttc Files…", "—"],
       ["Create Event…", "Edit Events…", "—"],
     ]);
   });
@@ -65,19 +66,30 @@ describe("br-STYLE-000001-sJpO9KMY: the sidebar", () => {
       '<span class="ab-group-title">Sump</span><span class="ab-chevron">▾</span></button><div class="ab-group-body">',
     );
     expect(out).toContain('<div class="ab-group-body" hidden="">');
-    expect(out).toContain('<div class="ab-group ab-group-flat ab-group-bottom">');
   });
 
-  it("disables what is not built yet, saying so, and leaves Preferences, About and Quit working", () => {
+  it("puts the project panels under the dock controls, before the sections", () => {
+    const out = renderToStaticMarkup(
+      <Sidebar
+        layout={base}
+        onChange={noop}
+        onAction={noop}
+        projects={<div className="pn-area">panels</div>}
+      />,
+    );
+    expect(out.indexOf('class="pn-area"')).toBeGreaterThan(out.indexOf("ab-dock-controls"));
+    expect(out.indexOf('class="pn-area"')).toBeLessThan(out.indexOf('data-section="sump"'));
+  });
+
+  it("disables what is not built yet, saying so; Preferences, About and Quit have left it", () => {
     const out = html(base);
     expect(out).toContain(
       '<button type="button" data-action="edit-sump" disabled="" title="Rename a Sump or replace its SSH key (Not available yet)">',
     );
     // New Sump is built (REQ-000058-sJpO9KMY).
     expect(out).toMatch(/<button type="button" data-action="new-sump" title="Install a Sump/);
-    for (const a of ["preferences", "about", "quit"]) {
-      expect(out).toMatch(new RegExp(`<button type="button" data-action="${a}">`));
-    }
+    for (const a of ["preferences", "about", "quit"])
+      expect(out).not.toContain(`data-action="${a}"`);
   });
 
   it("is a rail without its width when collapsed", () => {
@@ -122,7 +134,7 @@ describe("br-STYLE-000001-sJpO9KMY: shell.css is cttc's", () => {
   it("lists every block of ours with its reason", () => {
     expect(blocks.filter((b) => !b.from).map((b) => b.head)).toEqual([
       expect.stringMatching(/^ours: cttc's body is the flex column/),
-      expect.stringMatching(/^ours: the project tree/),
+      expect.stringMatching(/^ours: the project panels/),
     ]);
   });
 });

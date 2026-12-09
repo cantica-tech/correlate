@@ -1,8 +1,10 @@
 /**
- * What the sidebar holds (FEAT-000022-sJpO9KMY decisions): the Sump section
- * with its data streams below a separator, Projects in place of cttc's
- * Analysis, Events; then Preferences, About and Quit. An entry whose screen
- * is not built yet is shown disabled until its item lands.
+ * The sections the sidebar keeps below the project panels (FEAT-000022-sJpO9KMY
+ * decisions; correlate-sidebar Phase 2, FEAT-000070-sJpO9KMY): the Sump
+ * section with its data streams below a separator, and Events, until Phase 3
+ * moves their entries to the tree's nodes. The Projects section gave way to
+ * the panels; Preferences moved to the toolbar; About and Quit are in the
+ * menus. An entry whose screen is not built yet is shown disabled.
  */
 import type { IconName } from "../icons/icons.generated.js";
 import type { Section } from "./bridge.js";
@@ -80,39 +82,6 @@ export const SECTIONS: readonly SidebarSection[] = [
     ],
   },
   {
-    id: "projects",
-    title: "Projects",
-    icon: "project",
-    entries: [
-      {
-        action: "new-project",
-        label: "New Project…",
-        icon: "new",
-        title: "Start a correlation project",
-      },
-      {
-        action: "open-project",
-        label: "Open Project…",
-        icon: "load-data",
-        title: "Open a saved project or an imported recording",
-      },
-      {
-        action: "add-files",
-        label: "Add Files…",
-        icon: "opened-data",
-        title: "Add cttc recordings or metrics to the project; they open in the analysis view",
-      },
-      {
-        action: "import-cttc",
-        label: "Import cttc Files…",
-        icon: "load-data",
-        title:
-          "Write cttc's recordings and metrics as correlate-app files beside them; the originals are not changed",
-      },
-      SEPARATOR,
-    ],
-  },
-  {
     id: "events",
     title: "Events",
     icon: "events",
@@ -145,15 +114,7 @@ export const AVAILABLE: ReadonlySet<string> = new Set([
   // Events (REQ-000046-sJpO9KMY): made and edited on the window's Sump.
   "create-event",
   "edit-events",
-  // Projects (REQ-000035-sJpO9KMY): new, open, and adding cttc's files.
-  "new-project",
-  "open-project",
-  "add-files",
-  // cttc import (REQ-000055-sJpO9KMY).
-  "import-cttc",
   "preferences",
-  "about",
-  "quit",
 ]);
 
 /** The tooltip of an entry not built yet. */

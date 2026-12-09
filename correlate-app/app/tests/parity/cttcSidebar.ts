@@ -5,7 +5,10 @@
  * cttc's own code would leave it for a given layout (`data-expanded`,
  * `data-current`, the rail arrow), with our sections,
  * labels and icons in it. Drawn under cttc's own `style.css`, it is what our
- * React sidebar must look like.
+ * React sidebar must look like. Since correlate-sidebar's Phase 2
+ * (FEAT-000070-sJpO9KMY, ADR-000012) the frame is compared without cttc's
+ * flat Preferences, About and Quit entries, which moved to the project
+ * toolbar and the menus; the project panels are a new concept, not cttc's.
  */
 import { ICONS } from "../../renderer/src/icons/icons.generated.js";
 import type { SidebarLayout } from "../../renderer/src/shell/bridge.js";
@@ -41,14 +44,10 @@ export function cttcSidebar(layout: SidebarLayout, detached = false): string {
       `<div class="ab-group-body"${open ? "" : " hidden"}>${entries}</div></div>`
     );
   }).join("");
-  const flat =
-    `<div class="ab-group ab-group-flat"><button data-action="preferences"><span class="ab-icon">${svg("preferences-window")}</span><span class="ab-group-title">Preferences</span></button></div>` +
-    '<div class="ab-group ab-group-flat ab-group-bottom"><button data-action="about"><span class="ab-icon">ⓘ</span>About correlate-app</button></div>' +
-    '<div class="ab-group ab-group-flat"><button data-action="quit"><span class="ab-icon">⏻</span>Quit</button></div>';
   const aside = detached
     ? `<aside id="action-bar" class="detached">`
     : `<aside id="action-bar" data-collapsed="${layout.collapsed}">`;
-  return `${aside}<div class="ab-dock-controls">${dockControls}</div>${groups}${flat}</aside>`;
+  return `${aside}<div class="ab-dock-controls">${dockControls}</div>${groups}</aside>`;
 }
 
 /**

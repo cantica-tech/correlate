@@ -486,77 +486,213 @@
   justify-content: space-between;
 }
 
-/* ours: the project tree (REQ-000035-sJpO9KMY), a new concept cttc did not
-   have; its rows are cttc's sidebar rows (.ab-group-body button), each level
-   indented one 14px step more inside the row, never wider than the sidebar (a long name
-   ends in an ellipsis), the shown file marked as cttc marks the active row,
-   a missing file greyed. */
-.project-tree {
+/* ours: the project panels (correlate-sidebar Phase 2, REQ-000064 to
+   REQ-000067-sJpO9KMY; design sections 1, 2 and 4), a new concept cttc did
+   not have: a right-aligned toolbar under the dock controls, wrapping when
+   narrow; one panel per project on cttc's recessed surface; tree rows that
+   end in an ellipsis and keep their state mark at the right; the inline name
+   editor above a shield while it is modal. Prefixed by #action-bar so cttc's
+   generic button rules never win over them. */
+#action-bar .pn-area {
+  position: relative;
   display: flex;
   flex-direction: column;
+  gap: 4px;
   min-width: 0;
-  overflow: hidden;
-  /* Its width comes from the sidebar, never from a long name. */
   contain: inline-size;
 }
-.project-tree .project-row {
+#action-bar .pn-toolbar {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+}
+#action-bar .pn-tool {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+#action-bar .pn-tool:hover {
+  border-color: var(--border);
+  background: var(--surface-1);
+}
+#action-bar .pn-tool[aria-disabled="true"] {
+  opacity: 0.4;
+}
+#action-bar .pn-rail .pn-toolbar,
+#action-bar .pn-rail .pn-initials {
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  overflow: hidden;
 }
-.project-row-indent {
-  flex: 0 0 auto;
-  width: 0;
+#action-bar .pn-initials {
+  display: flex;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
 }
-.project-row[data-depth="1"] .project-row-indent {
-  width: 14px;
-}
-.project-row[data-depth="2"] .project-row-indent {
-  width: 28px;
-}
-.project-row[data-depth="3"] .project-row-indent {
-  width: 42px;
-}
-.project-row[data-depth="4"] .project-row-indent {
-  width: 56px;
-}
-.project-tree .project-name .project-row-name {
+#action-bar .pn-initial {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--surface-1);
+  font-size: 11px;
   font-weight: 600;
 }
-.project-row-name {
+#action-bar .pn-initial[data-selected="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+#action-bar .pn-readonly {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 2px 4px;
+}
+#action-bar .pn-panel {
+  background: var(--surface-1);
+  border-radius: var(--radius-sm);
+  border-left: 2px solid transparent;
+  padding: 2px 0;
+  min-width: 0;
+}
+#action-bar .pn-panel[data-selected="true"] {
+  border-left-color: var(--accent);
+}
+#action-bar .pn-tree,
+#action-bar .pn-tree [role="group"] {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+#action-bar .pn-item {
+  outline: none;
+}
+#action-bar .pn-item:focus-visible > .pn-row {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+#action-bar .pn-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding-right: 6px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: default;
+}
+#action-bar .pn-row:hover {
+  background: var(--surface-3);
+}
+#action-bar .pn-row[data-selected="true"] {
+  background: var(--accent);
+  color: #fff;
+}
+#action-bar .pn-row[data-dim="true"] .pn-label {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+#action-bar .pn-twisty {
+  width: 12px;
+  flex: 0 0 auto;
+  color: var(--muted);
+  text-align: center;
+}
+#action-bar .pn-row[data-selected="true"] .pn-twisty,
+#action-bar .pn-row[data-selected="true"] .pn-mark {
+  color: inherit;
+}
+#action-bar .pn-label {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+#action-bar .pn-mark {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--muted);
+}
+#action-bar .pn-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+}
+#action-bar .pn-editor {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#action-bar .pn-row-editing {
+  position: relative;
+  z-index: 6;
+  padding: 2px 6px;
+}
+#action-bar .pn-input {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  font-size: 12.5px;
+}
+#action-bar .pn-error {
+  white-space: normal;
+  font-size: 11px;
+  color: var(--critical);
+}
+#action-bar .pn-load {
+  position: absolute;
+  top: 28px;
+  right: 0;
+  z-index: 10;
+  width: min(220px, 100%);
+  padding: 4px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+#action-bar .pn-load-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow: auto;
+  margin-top: 4px;
+}
+#action-bar .pn-load-item {
+  justify-content: flex-start;
+  gap: 6px;
+  background: none;
+  border: none;
   text-align: left;
 }
-.project-row-chevron {
-  width: 12px;
-  flex: 0 0 auto;
-  color: var(--muted);
+#action-bar .pn-load-icon svg {
+  width: 14px;
+  height: 14px;
 }
-.project-row-note {
-  flex: 0 0 auto;
-  font-size: 11px;
-  color: var(--muted);
-}
-.project-tree .project-row[data-active="true"] {
-  background: var(--accent);
-  color: #fff;
-}
-.project-tree .project-row[data-active="true"] .project-row-note {
-  color: inherit;
-}
-.project-tree .project-row[data-missing="true"] .project-row-name {
-  color: var(--muted);
-  text-decoration: line-through;
-}
-.project-empty {
-  padding: 4px 12px 8px 102px;
+#action-bar .pn-load-none {
+  margin: 4px;
   font-size: 12px;
+  color: var(--muted);
+}
+.pn-steps {
+  padding-left: 18px;
+}
+#ctxmenu button[data-danger="true"] {
+  color: var(--critical);
+}
+#ctxmenu .ctxmenu-acc {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 11px;
 }

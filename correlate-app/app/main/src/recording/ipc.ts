@@ -13,7 +13,7 @@
  * - `recording:changed` (to every window): the new state.
  */
 import { copyFile, readFile, rename, rm } from "node:fs/promises";
-import { writeAtomic } from "../projects/store.js";
+import { writeAtomic } from "../atomic.js";
 import type { IpcEventLike, IpcMainLike } from "../sump/ipc.js";
 import {
   parseMarker,

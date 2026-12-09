@@ -30,10 +30,8 @@ describe("REQ-000023-sJpO9KMY: the menus", () => {
     expect(MENUS.map((m) => m.label)).toEqual(["File", "Edit", "View", "Window", "Help"]);
     expect(items.map((i) => i.label)).toEqual([
       "New Project",
-      "Open Project…",
+      "Load Project…",
       "Save Project",
-      "Save Project As…",
-      "Add Files…",
       "Import cttc Files…",
       "Start or Resume Recording",
       "Pause Recording",
@@ -67,7 +65,8 @@ describe("REQ-000023-sJpO9KMY: the menus", () => {
         expect(MENU_ACTIONS).not.toContain(item.action);
       else expect(MENU_ACTIONS).toContain(item.action);
     }
-    for (const action of Object.values(SHORTCUTS)) expect(MENU_ACTIONS).toContain(action);
+    for (const action of Object.values(SHORTCUTS))
+      expect([...MENU_ACTIONS, ...PROJECT_ACTIONS]).toContain(action);
   });
 });
 
@@ -94,6 +93,12 @@ describe("REQ-000023-sJpO9KMY: shortcuts", () => {
     expect(shortcutFor(press("=", { ctrl: true }), false)).toBe("zoom-in");
     expect(shortcutFor(press("F12"), false)).toBe("toggle-devtools");
     expect(shortcutFor(press("F11"), true)).toBe("toggle-fullscreen");
+  });
+
+  it("saves and loads the selected project with ⌘S and ⌘O, Ctrl elsewhere (decision 11)", () => {
+    expect(shortcutFor(press("s", { meta: true }), true)).toBe("save-project");
+    expect(shortcutFor(press("s", { ctrl: true }), false)).toBe("save-project");
+    expect(shortcutFor(press("o", { ctrl: true }), false)).toBe("load-project");
   });
 
   it("leave the edit shortcuts and plain keys to the field", () => {
@@ -126,8 +131,11 @@ describe("REQ-000023-sJpO9KMY: the bar's markup", () => {
 
   it("shows File's project entries with their icon, working (REQ-000035-sJpO9KMY)", () => {
     expect(out).toContain(
-      'data-action="open-project" title="Open a saved project"><span class="menu-item-label"><span class="icon ctxmenu-icon" aria-hidden="true">',
+      'data-action="load-project" title="Show a project of the project store in the sidebar"><span class="menu-item-label"><span class="icon ctxmenu-icon" aria-hidden="true">',
     );
+    // The .correlator commands are gone (correlate-sidebar Phase 2, decision 6).
+    for (const gone of ["open-project", "save-project-as", "add-files"])
+      expect(out).not.toContain(`data-action="${gone}"`);
   });
 
   it("shows ⌘ on macOS", () => {
