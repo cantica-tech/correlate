@@ -72,6 +72,7 @@ export {
   SIDEBAR_RUN_EVENT,
   SidebarHost,
 } from "./sidebar.js";
+export { startStore } from "./store/start.js";
 export { ActiveStreams, registerStreamIpc } from "./streams.js";
 export { download, logout, request, stream } from "./sump/client.js";
 export { handleSumpRequest, registerSumpIpc, SUMP_STATE_EVENT } from "./sump/ipc.js";

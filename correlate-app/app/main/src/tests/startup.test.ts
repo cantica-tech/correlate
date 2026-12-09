@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe("main.cjs starts", () => {
   it("registers every bridge channel and opens a window, without a missing name", async () => {
     const channels: string[] = [];
-    const appEvents = new Map<string, () => void>();
+    const appEvents = new Map<string, (...args: unknown[]) => void>();
     const windows: unknown[] = [];
     const menus: unknown[] = [];
     let ready: (() => void) | undefined;
@@ -28,16 +28,24 @@ describe("main.cjs starts", () => {
       static getAllWindows = () => windows;
       static fromWebContents = () => null;
       webContents = { id: windows.length + 1, send: () => {}, on: () => {} };
+      readonly handlers = new Map<string, (() => void)[]>();
       constructor() {
         windows.push(this);
       }
-      on() {}
+      on(event: string, handler: () => void) {
+        this.handlers.set(event, [...(this.handlers.get(event) ?? []), handler]);
+      }
+      isMinimized() {
+        return false;
+      }
+      focus() {}
       loadFile() {}
     }
     const electron = {
       app: {
         whenReady: () => readyPromise,
-        on: (event: string, handler: () => void) => void appEvents.set(event, handler),
+        on: (event: string, handler: (...args: unknown[]) => void) =>
+          void appEvents.set(event, handler),
         getPath: () => dir,
         // The own log writes next to the app: the test's folder (REQ-048).
         getAppPath: () => dir,
@@ -133,6 +141,17 @@ describe("main.cjs starts", () => {
     // The OS's files are heard for from the start (REQ-036).
     expect(appEvents.has("open-file")).toBe(true);
     expect(appEvents.has("second-instance")).toBe(true);
+    // The project store (correlate-sidebar Phase 1): opened beside the
+    // settings at start, its lock held until quit.
+    expect(existsSync(path.join(dir, "store.lock"))).toBe(true);
+    // A second launch with the window open only focuses it; with every window
+    // closed (macOS keeps the app running), it opens one.
+    appEvents.get("second-instance")?.({}, ["correlate-app"], dir);
+    expect(windows).toHaveLength(1);
+    for (const h of (windows[0] as BrowserWindow).handlers.get("closed") ?? []) h();
+    appEvents.get("second-instance")?.({}, ["correlate-app"], dir);
+    expect(windows).toHaveLength(2);
     appEvents.get("will-quit")?.();
+    expect(existsSync(path.join(dir, "store.lock"))).toBe(false);
   });
 });

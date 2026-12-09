@@ -51,6 +51,7 @@ const {
   OPENED_EXTENSIONS,
   OpenFiles,
   Projects,
+  startStore,
   RECORDING_CHANGED_EVENT,
   RecordingSession,
   readMarker,
@@ -120,6 +121,11 @@ let projectsReady = null;
 // Files the OS hands the app (REQ-036): the app runs once; a second launch
 // passes its files here and quits; macOS sends them as `open-file`, even
 // before the app is ready. They wait for the main window, in order.
+/**
+ * Whether startup has finished, so a window can be opened: set just before
+ * the first window opens, at the end of `whenReady`.
+ */
+let started = false;
 const inbox = new Inbox((arrived) => mainWindow?.webContents.send(OPEN_FILES_EVENT, arrived));
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -129,6 +135,10 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
+    } else if (started) {
+      // macOS keeps the app running with no window: a second launch opens one,
+      // as clicking the dock icon does, instead of doing nothing visible.
+      createWindow();
     }
   });
 }
@@ -505,6 +515,21 @@ app.whenReady().then(() => {
     (id) => catalog?.get(id)?.name ?? id,
   );
   registerStatusIpc(ipcMain, notifications, settings, broadcast);
+  // The project store (correlate-sidebar Phase 1): its lock, the store opened
+  // (read-only if another process has it), the `.correlator` projects migrated,
+  // every problem and migration told in the status bar. Until Phase 2 the
+  // sidebar still uses `.correlator` projects; the store follows them.
+  const projectStore = startStore({
+    dataDir: path.dirname(defaultSettingsPath(process.env)),
+    defaultProject: projects.defaultFile,
+    recent: projects.recent(),
+    labelOf: (id) => {
+      const entry = catalog?.get(id);
+      return entry ? (entry.sshTarget ?? entry.name) : undefined;
+    },
+    notify: (text) => notifications.add(text),
+    log: (text) => console.info(text),
+  });
   // The live view's settings, every window told of a change (REQ-000031).
   registerLiveIpc(ipcMain, settings, broadcast);
   // The Appearance pane's colors and styles, and the status bar's message time (REQ-050).
@@ -799,12 +824,16 @@ app.whenReady().then(() => {
     write: (file, bytes) => writeAtomic(file, bytes),
   }));
   app.on("will-quit", () => {
+    // Unsaved project changes saved, the store's lock released.
+    const storeProblem = projectStore.close();
+    if (storeProblem) console.warn(storeProblem.text);
     firings.stopAll();
     probe.stop();
     forwards.stopAll();
     vault?.lock();
     catalog?.close();
   });
+  started = true;
   createWindow();
   // macOS: re-open a window when the dock icon is clicked and none is open.
   app.on("activate", () => {

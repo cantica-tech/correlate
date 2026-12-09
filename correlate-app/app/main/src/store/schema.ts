@@ -1,0 +1,286 @@
+/**
+ * The project store's file, `store.yaml` (br-PROJ-000002-sJpO9KMY; design
+ * `docs/design/correlate-sidebar.md` section 11.2): `schema: correlate-store`,
+ * `version: 1`, the projects with stable IDs, their Sumps (each in one
+ * project only, br-PROJ-000004), metrics and external references, the
+ * session, and the record of what was migrated (br-PROJ-000003).
+ *
+ * Pure: reading and writing the text. Reading is strict: anything that is
+ * not a version-1 store is refused with the reason, and a higher version is
+ * told apart, so the caller keeps the file instead of overwriting it.
+ */
+import { randomBytes } from "node:crypto";
+import { parse, stringify } from "yaml";
+
+/** The store's schema name. */
+export const STORE_SCHEMA = "correlate-store";
+/** The store version this app reads and writes. */
+export const STORE_VERSION = 1;
+
+/** A track's settings in the analysis view (as a `.correlator` project's). */
+export interface Track {
+  /** Seconds its data is shifted by, signed. */
+  delaySecs: number;
+  hidden: boolean;
+}
+
+/** Per container name. */
+export type Tracks = Record<string, Track>;
+
+/** A data stream or an event of a Sump, as last known. */
+export interface Named {
+  id: string;
+  name: string;
+}
+
+/** Where a Sump is in its life in the store (br-SUMP-000004: `uninstalling` before it goes). */
+export type SumpState = "active" | "uninstalling" | "needs-reconnect";
+
+/** A Sump of a project: the catalog's ID; its keys stay in the vault. */
+export interface StoreSump {
+  id: string;
+  /** `user@host`, or the catalog's name for a local Sump. */
+  label: string;
+  state: SumpState;
+  streams: Named[];
+  events: Named[];
+}
+
+/** A metric file the project owns, under its folder in `metrics/`. */
+export interface StoreMetric {
+  id: string;
+  /** Relative to the project's folder, `/`-separated. */
+  path: string;
+  tracks: Tracks;
+}
+
+/** A file outside the store a migrated project referenced; never moved (br-PROJ-000003). */
+export interface StoreExternal {
+  id: string;
+  /** Absolute. */
+  path: string;
+  /** The folder it shows in, relative to the project's folder, `/`-separated; "" at the top. */
+  folder: string;
+  tracks: Tracks;
+}
+
+/** A project. */
+export interface StoreProject {
+  /** Stable: a rename never changes it. */
+  id: string;
+  /** Also its folder's name under `metrics/`. */
+  name: string;
+  /** ISO time. */
+  created: string;
+  sumps: StoreSump[];
+  selectedSump: string | null;
+  metrics: StoreMetric[];
+  external: StoreExternal[];
+}
+
+/** An open tab. */
+export interface StoreTab {
+  kind: "project" | "metric";
+  id: string;
+}
+
+/** What was open, to restore. */
+export interface StoreSession {
+  panels: string[];
+  tabs: StoreTab[];
+  active: number;
+}
+
+/** A `.correlator` file migrated, and the content it had (sha-256). */
+export interface MigrationRecord {
+  source: string;
+  sha256: string;
+  project: string;
+  /** ISO time. */
+  at: string;
+}
+
+/** The whole store. */
+export interface StoreData {
+  schema: typeof STORE_SCHEMA;
+  version: typeof STORE_VERSION;
+  projects: StoreProject[];
+  session: StoreSession;
+  migrated: MigrationRecord[];
+}
+
+/** An empty store. */
+export function emptyStore(): StoreData {
+  return {
+    schema: STORE_SCHEMA,
+    version: STORE_VERSION,
+    projects: [],
+    session: { panels: [], tabs: [], active: 0 },
+    migrated: [],
+  };
+}
+
+/** A new ID: `prefix-` and 12 hex digits. */
+export function newId(prefix: string): string {
+  return `${prefix}-${randomBytes(6).toString("hex")}`;
+}
+
+/** Why a text is not a store this app can use. */
+export class StoreFormatError extends Error {
+  /** True when the store is of a higher version: made by a newer app, to be kept as it is. */
+  readonly newer: boolean;
+  constructor(message: string, newer = false) {
+    super(message);
+    this.name = "StoreFormatError";
+    this.newer = newer;
+  }
+}
+
+type Obj = Record<string, unknown>;
+
+function obj(value: unknown, what: string): Obj {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new StoreFormatError(`${what} is not a mapping`);
+  return value as Obj;
+}
+
+function str(value: unknown, what: string): string {
+  if (typeof value !== "string" || value.length === 0)
+    throw new StoreFormatError(`${what} is not text`);
+  return value;
+}
+
+function list(value: unknown, what: string): unknown[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new StoreFormatError(`${what} is not a list`);
+  return value;
+}
+
+function tracks(value: unknown, what: string): Tracks {
+  if (value === undefined || value === null) return {};
+  const out: Tracks = {};
+  for (const [container, t] of Object.entries(obj(value, what))) {
+    const track = obj(t, `${what} ${container}`);
+    const delay = Number(track.delaySecs ?? 0);
+    out[container] = {
+      delaySecs: Number.isFinite(delay) ? delay : 0,
+      hidden: track.hidden === true,
+    };
+  }
+  return out;
+}
+
+function named(value: unknown, what: string): Named[] {
+  return list(value, what).map((n, i) => {
+    const o = obj(n, `${what} ${i + 1}`);
+    return { id: str(o.id, `${what} ${i + 1}'s id`), name: str(o.name, `${what} ${i + 1}'s name`) };
+  });
+}
+
+const SUMP_STATES: readonly SumpState[] = ["active", "uninstalling", "needs-reconnect"];
+
+function project(value: unknown, n: number): StoreProject {
+  const p = obj(value, `project ${n}`);
+  const name = str(p.name, `project ${n}'s name`);
+  const sumps = list(p.sumps, `${name}'s sumps`).map((s, i) => {
+    const o = obj(s, `${name}'s Sump ${i + 1}`);
+    const state = String(o.state ?? "active") as SumpState;
+    if (!SUMP_STATES.includes(state))
+      throw new StoreFormatError(`${name}'s Sump ${i + 1} has the state ${state}`);
+    return {
+      id: str(o.id, `${name}'s Sump ${i + 1}'s id`),
+      label: str(o.label, `${name}'s Sump ${i + 1}'s label`),
+      state,
+      streams: named(o.streams, `${name}'s streams`),
+      events: named(o.events, `${name}'s events`),
+    };
+  });
+  const selected = p.selectedSump == null ? null : str(p.selectedSump, `${name}'s selected Sump`);
+  return {
+    id: str(p.id, `project ${n}'s id`),
+    name,
+    created: str(p.created, `${name}'s creation time`),
+    sumps,
+    selectedSump: selected && sumps.some((s) => s.id === selected) ? selected : null,
+    metrics: list(p.metrics, `${name}'s metrics`).map((m, i) => {
+      const o = obj(m, `${name}'s metric ${i + 1}`);
+      return {
+        id: str(o.id, `${name}'s metric ${i + 1}'s id`),
+        path: str(o.path, `${name}'s metric ${i + 1}'s path`),
+        tracks: tracks(o.tracks, `${name}'s metric ${i + 1}'s tracks`),
+      };
+    }),
+    external: list(p.external, `${name}'s external files`).map((e, i) => {
+      const o = obj(e, `${name}'s external file ${i + 1}`);
+      return {
+        id: str(o.id, `${name}'s external file ${i + 1}'s id`),
+        path: str(o.path, `${name}'s external file ${i + 1}'s path`),
+        folder: typeof o.folder === "string" ? o.folder : "",
+        tracks: tracks(o.tracks, `${name}'s external file ${i + 1}'s tracks`),
+      };
+    }),
+  };
+}
+
+/** Read a store's text; throws `StoreFormatError` when it is not a version-1 store. */
+export function parseStore(text: string): StoreData {
+  let raw: unknown;
+  try {
+    raw = parse(text, { uniqueKeys: true, maxAliasCount: 0 });
+  } catch (error) {
+    throw new StoreFormatError(`not YAML: ${(error as Error).message.split("\n")[0]}`);
+  }
+  const r = obj(raw, "the store");
+  if (r.schema !== STORE_SCHEMA) throw new StoreFormatError(`not a ${STORE_SCHEMA} file`);
+  if (typeof r.version !== "number" || !Number.isInteger(r.version))
+    throw new StoreFormatError("its version is not a number");
+  if (r.version > STORE_VERSION)
+    throw new StoreFormatError(`made by a newer correlate-app (version ${r.version})`, true);
+  if (r.version !== STORE_VERSION)
+    throw new StoreFormatError(`version ${r.version} is not read (${STORE_VERSION} is)`);
+  const projects = list(r.projects, "projects").map((p, i) => project(p, i + 1));
+  const ids = new Set<string>();
+  const sumps = new Map<string, string>();
+  for (const p of projects) {
+    if (ids.has(p.id)) throw new StoreFormatError(`two projects have the id ${p.id}`);
+    ids.add(p.id);
+    for (const s of p.sumps) {
+      const other = sumps.get(s.id);
+      if (other) throw new StoreFormatError(`the Sump ${s.label} is in ${other} and ${p.name}`);
+      sumps.set(s.id, p.name);
+    }
+  }
+  const sess = r.session == null ? {} : obj(r.session, "the session");
+  const tabs = list(sess.tabs, "the tabs").flatMap((t) => {
+    const o = obj(t, "a tab");
+    return o.kind === "project" || o.kind === "metric"
+      ? [{ kind: o.kind, id: str(o.id, "a tab's id") }]
+      : [];
+  }) as StoreTab[];
+  const active = Number(sess.active ?? 0);
+  return {
+    schema: STORE_SCHEMA,
+    version: STORE_VERSION,
+    projects,
+    session: {
+      panels: list(sess.panels, "the panels").filter((p): p is string => typeof p === "string"),
+      tabs,
+      active:
+        Number.isInteger(active) && active >= 0 && active < Math.max(tabs.length, 1) ? active : 0,
+    },
+    migrated: list(r.migrated, "the migrations").map((m, i) => {
+      const o = obj(m, `migration ${i + 1}`);
+      return {
+        source: str(o.source, `migration ${i + 1}'s source`),
+        sha256: str(o.sha256, `migration ${i + 1}'s sha256`),
+        project: str(o.project, `migration ${i + 1}'s project`),
+        at: str(o.at, `migration ${i + 1}'s time`),
+      };
+    }),
+  };
+}
+
+/** A store's text: plain YAML 1.2, no custom tags or aliases. */
+export function writeStore(data: StoreData): string {
+  return stringify(data, { aliasDuplicateObjects: false, lineWidth: 0 });
+}
