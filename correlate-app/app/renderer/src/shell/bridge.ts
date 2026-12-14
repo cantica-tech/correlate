@@ -280,7 +280,22 @@ export interface StoreAnswer {
   conflicts?: { id: string; name: string }[];
   /** `store.remove`: each step of a deletion that failed part-way. */
   steps?: { what: string; ok: boolean; message?: string }[];
+  /** The explorer's changes: the row made, renamed or moved to. */
+  row?: string;
+  /** `store.moveEntries`: names already in the target folder; nothing was moved. */
+  taken?: string[];
+  /** `store.exportProject`: files the project lists that are gone; nothing was written. */
+  missing?: string[];
+  /** `store.importProject`: the archive's name is taken or refused; nothing was written. */
+  needsName?: { file: string; name: string; suggested: string; reason: string };
+  /** The user cancelled a dialog; nothing changed. */
+  cancelled?: boolean;
+  /** `store.importProject`: the project made. */
+  imported?: string;
 }
+
+/** What the window showing the sidebar is asked to do (the File menu's project items). */
+export type SidebarAsk = "new-project" | "load-project" | "import-project" | "export-project";
 
 /** What showing files answers. */
 export interface ShowAnswer {
@@ -290,6 +305,8 @@ export interface ShowAnswer {
   refused: string[];
   warnings: string[];
   open: OpenList;
+  /** The tree row of the last file shown, to select it. */
+  row?: string | null;
 }
 
 /** A track's settings in the analysis view. */
@@ -358,6 +375,22 @@ export interface ShellBridge {
     removeMissing?(id: string): Promise<StoreAnswer>;
     /** Uninstall a Sump, then take it out of its project (REQ-000071). */
     deleteSump?(sump: string): Promise<StoreAnswer>;
+    /** The metric file explorer (REQ-000073-sJpO9KMY). */
+    newFolder?(row: string, name: string): Promise<StoreAnswer>;
+    renameEntry?(row: string, name: string): Promise<StoreAnswer>;
+    moveEntries?(rows: string[], target: string, keepBoth?: boolean): Promise<StoreAnswer>;
+    duplicate?(row: string): Promise<StoreAnswer>;
+    trash?(row: string): Promise<StoreAnswer>;
+    /** Write a project as an archive (.zip); `missing` answered unless `goOn`. */
+    exportProject?(id: string, goOn?: boolean): Promise<StoreAnswer>;
+    /** Bring an archive in as a new project; asks for the file unless given. */
+    importProject?(file?: string, name?: string): Promise<StoreAnswer>;
+    describe?(
+      row: string,
+    ): Promise<{ ok: boolean; message?: string; name?: string; folder?: boolean; open?: boolean }>;
+    folders?(
+      row: string,
+    ): Promise<{ ok: boolean; message?: string; folders: { row: string; path: string }[] }>;
     tracks(): Promise<{
       file: string | null;
       kept: boolean;
@@ -514,7 +547,7 @@ export interface ShellBridge {
     onLayout(listener: (layout: SidebarLayout) => void): () => void;
     onRun(listener: (name: string, target?: SidebarTarget) => void): () => void;
     /** What the window showing the sidebar is asked to do (correlate-sidebar Phase 2). */
-    onAsk?(listener: (name: "new-project" | "load-project") => void): () => void;
+    onAsk?(listener: (name: SidebarAsk) => void): () => void;
   };
 }
 

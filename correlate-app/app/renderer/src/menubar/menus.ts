@@ -42,6 +42,8 @@ export const PROJECT_ACTIONS: readonly string[] = [
   "new-project",
   "load-project",
   "save-project",
+  "import-project",
+  "export-project",
   "import-cttc",
   "start-recording",
   "pause-recording",
@@ -75,11 +77,23 @@ export const MENUS: readonly Menu[] = [
         title: "Save the selected project to the project store",
       },
       {
+        action: "import-project",
+        label: "Import Project…",
+        title: "Bring a project archive (.zip) in as a new project; its Sumps need reconnecting",
+      },
+      {
+        action: "export-project",
+        label: "Export Project…",
+        acc: "Ctrl+Shift+S",
+        icon: "export",
+        title: "Write the selected project as an archive (.zip): its metrics and Sumps, no secret",
+      },
+      {
         action: "import-cttc",
-        label: "Import cttc Files…",
+        label: "Import Metrics File…",
         icon: "load-data",
         title:
-          "Write cttc's recordings and metrics as correlate-app files beside them; the originals are not changed",
+          "Copy recordings and metrics into Orphaned metrics and open them (cttc's converted first); the originals are not changed",
       },
       "separator",
       {
@@ -174,6 +188,8 @@ export function accText(acc: string, mac: boolean): string {
 export const SHORTCUTS: Readonly<Record<string, string>> = {
   // The selected project's (correlate-sidebar Phase 2, decision 11).
   "mod+s": "save-project",
+  // Export Project… (REQ-000074-sJpO9KMY; design section 9).
+  "mod+shift+s": "export-project",
   "mod+o": "load-project",
   "mod+r": "reload",
   f12: "toggle-devtools",
@@ -188,11 +204,12 @@ export const SHORTCUTS: Readonly<Record<string, string>> = {
 
 /** The action a key press asks for, if any: ⌘ is the modifier on macOS, Ctrl elsewhere. */
 export function shortcutFor(
-  event: { key: string; metaKey: boolean; ctrlKey: boolean },
+  event: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey?: boolean },
   mac: boolean,
 ): string | undefined {
   const key = event.key.toLowerCase();
   if (["control", "meta", "shift", "alt"].includes(key)) return undefined;
   const mod = mac ? event.metaKey : event.ctrlKey;
+  if (mod && event.shiftKey) return SHORTCUTS[`mod+shift+${key}`];
   return SHORTCUTS[mod ? `mod+${key}` : key];
 }

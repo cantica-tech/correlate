@@ -23,6 +23,7 @@ const {
   Menu,
   nativeTheme,
   safeStorage,
+  shell,
 } = require("electron");
 const path = require("node:path");
 const {
@@ -65,7 +66,9 @@ const {
   registerRecordingIpc,
   registerStoreIpc,
   STORE_CHANGED_EVENT,
+  STORE_SHOWN_EVENT,
   Workspace,
+  FileOps,
   Monitor,
   recoverUninstalls,
   uninstallSump,
@@ -504,14 +507,34 @@ app.whenReady().then(() => {
   lifecycle.subscribe((record) => {
     if (record.state === "active") void monitor.pass([record.id]);
   });
+  // The metric file explorer (REQ-000073): deletes to the system trash, views
+  // of what moves following it, of what is deleted closed first.
+  const shownChanged = () => {
+    const main = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    if (main) main.webContents.send(STORE_SHOWN_EVENT, openFiles.list(main.webContents.id));
+  };
+  const fileOps = new FileOps(workspace, {
+    trash: (file) => shell.trashItem(file),
+    moved: (from, to) => {
+      if (openFiles.rename(from, to).length > 0) shownChanged();
+    },
+    closing: (file) => {
+      if (openFiles.closeUnder(file).length > 0) shownChanged();
+    },
+    isOpen: (file) => openFiles.showing(file),
+  });
   registerStoreIpc(ipcMain, workspace, openFiles, {
+    fileOps,
+    moved: (from, to) => {
+      if (openFiles.rename(from, to).length > 0) shownChanged();
+    },
     mainWindow: () => mainWindow?.webContents.id ?? null,
     broadcast,
     toMain: (channel, value) => mainWindow?.webContents.send(channel, value),
     // cttc import (REQ-055): files, and folders where the dialog allows both (macOS).
     askImport: async (event) => {
       const options = {
-        title: "Import cttc Files",
+        title: "Import Metrics File",
         buttonLabel: "Import",
         properties: [
           "openFile",
@@ -519,7 +542,10 @@ app.whenReady().then(() => {
           ...(process.platform === "darwin" ? ["openDirectory"] : []),
         ],
         filters: [
-          { name: "cttc recordings and metrics", extensions: ["cttc-record", "cttc-metric"] },
+          {
+            name: "Recordings and metrics",
+            extensions: ["recording", "track", "cttc-record", "cttc-metric"],
+          },
         ],
       };
       const window = windowOfEvent(event);
@@ -530,6 +556,47 @@ app.whenReady().then(() => {
     },
     // Written beside each original, never over a file, the original only read.
     importCttc: (chosen) => importCttc(chosen),
+    // Project archives (REQ-000074): saved where the last export went (the
+    // Downloads folder the first time); a Sump's address from the catalog,
+    // never a key.
+    askExportPath: async (event, suggested) => {
+      const last = settings.part("lastExportDir");
+      const folder = typeof last === "string" && last ? last : app.getPath("downloads");
+      const options = {
+        title: "Export Project",
+        defaultPath: path.join(folder, suggested),
+        filters: [{ name: "Project archive", extensions: ["zip"] }],
+      };
+      const window = windowOfEvent(event);
+      const r = window
+        ? await dialog.showSaveDialog(window, options)
+        : await dialog.showSaveDialog(options);
+      if (r.canceled || !r.filePath) return null;
+      settings.setPart("lastExportDir", path.dirname(r.filePath));
+      return r.filePath;
+    },
+    askImportArchive: async (event) => {
+      const options = {
+        title: "Import Project",
+        buttonLabel: "Import",
+        properties: ["openFile"],
+        filters: [{ name: "Project archive", extensions: ["zip"] }],
+      };
+      const window = windowOfEvent(event);
+      const r = window
+        ? await dialog.showOpenDialog(window, options)
+        : await dialog.showOpenDialog(options);
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+    describeSump: (id) => {
+      const entry = catalog?.get(id);
+      if (!entry || entry.kind !== "remote" || !entry.sshTarget) return undefined;
+      const target =
+        entry.sshTarget.includes("@") || !entry.user
+          ? entry.sshTarget
+          : `${entry.user}@${entry.sshTarget}`;
+      return { target, sshPort: entry.sshPort ?? 22, sumpPort: entry.sumpPort };
+    },
     // `.correlator` files the OS hands the app: migrated once each (br-PROJ-000003).
     migrate: (files) =>
       migrate(
@@ -630,9 +697,16 @@ app.whenReady().then(() => {
         : await dialog.showSaveDialog(options);
       return r.canceled || !r.filePath ? null : r.filePath;
     },
-    // A saved recording joins the selected project (shown in its tree).
+    // A recording saved outside the store (no project) is copied into the
+    // orphaned area, as an import (REQ-000073, ADR-000003).
     addToProject: (file) => {
-      workspace?.addFile(file);
+      try {
+        workspace?.importFile(file);
+      } catch (error) {
+        notifications.add(
+          `The recording was saved but not copied into Orphaned metrics: ${error.message}`,
+        );
+      }
       storeChanged();
     },
     notify: (text) => notifications.add(text),

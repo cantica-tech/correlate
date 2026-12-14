@@ -24,13 +24,24 @@
  *   `store:removeMissing` (a file gone from disk out of its project),
  *   `store:deleteSump` (uninstalled, then out of its project); and
  *   `store:remove` uninstalls the project's Sumps first (br-PROJ-000005).
+ * - Phase 4, the metric file explorer (REQ-000073-sJpO9KMY): `store:newFolder`,
+ *   `store:renameEntry`, `store:moveEntries` (a name taken there answers
+ *   `conflicts` and moves nothing, unless `keepBoth`), `store:duplicate`,
+ *   `store:trash`, each answering the view and the new `row`;
+ *   `store:describe` and `store:folders` only read. A file from outside
+ *   (`store:addPaths`, `store:importCttc`, now Import Metrics File…) is
+ *   copied into the orphaned area and shown, its `row` answered to select it.
  *
  * Every value from the renderer is checked; a refusal says why.
  */
+import { rmSync } from "node:fs";
+import path from "node:path";
 import { type ImportResult, importSummary } from "../analysis/cttcImport.js";
 import { type OpenFiles, type OpenList, openFiles } from "../analysis/ipc.js";
 import { kindOf } from "../opened.js";
 import type { IpcEventLike, IpcMainLike } from "../sump/ipc.js";
+import { type DescribeSump, importArchive, planExport, writeArchive } from "./archive.js";
+import type { FileOps } from "./files.js";
 import { type MigrationReport, reportLines } from "./migrate.js";
 import type { Monitor } from "./monitor.js";
 import type { Tracks } from "./schema.js";
@@ -58,6 +69,15 @@ export const STORE_CHANNELS = {
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
+  newFolder: "store:newFolder",
+  renameEntry: "store:renameEntry",
+  moveEntries: "store:moveEntries",
+  duplicate: "store:duplicate",
+  trash: "store:trash",
+  describe: "store:describe",
+  folders: "store:folders",
+  exportProject: "store:exportProject",
+  importProject: "store:importProject",
 } as const;
 /** Every window hears the workspace's view after a change. */
 export const STORE_CHANGED_EVENT = "store:changed";
@@ -79,6 +99,18 @@ export interface StoreAnswer {
   conflicts?: Conflict[];
   /** `store:remove`: each step of the deletion, when one failed. */
   steps?: Step[];
+  /** The explorer's changes: the row made, renamed or moved to (the first, for several). */
+  row?: string;
+  /** `store:moveEntries`: names already in the target folder; nothing was moved. */
+  taken?: string[];
+  /** `store:exportProject`: files the project lists that are gone; nothing was written. */
+  missing?: string[];
+  /** `store:importProject`: the archive's name is taken or refused; nothing was written. */
+  needsName?: { file: string; name: string; suggested: string; reason: string };
+  /** The user cancelled a dialog; nothing changed. */
+  cancelled?: boolean;
+  /** `store:importProject`: the project made. */
+  imported?: string;
 }
 
 /** What showing files answers. */
@@ -91,6 +123,8 @@ export interface ShowAnswer {
   open: OpenList;
   /** `store:importCttc`: what was imported. */
   imported?: ImportResult;
+  /** The tree row of the last file shown, to select it. */
+  row?: string | null;
 }
 
 /** What the channels need from the rest of the app. */
@@ -112,6 +146,14 @@ export interface StoreIpcDeps {
   monitor?: Monitor;
   /** Stopping recordings and uninstalling Sumps, for the deletions. */
   uninstall?: UninstallDeps;
+  /** The metric file explorer (REQ-000073-sJpO9KMY). */
+  fileOps?: FileOps;
+  /** A deleted project's folder moved to its orphan folder: its open views follow (FEAT-000082). */
+  moved?: (from: string, to: string) => void;
+  /** Project archives (REQ-000074-sJpO9KMY): the save and open dialogs, and Sump addresses. */
+  askExportPath?: (event: IpcEventLike, suggested: string) => Promise<string | null>;
+  askImportArchive?: (event: IpcEventLike) => Promise<string | null>;
+  describeSump?: DescribeSump;
 }
 
 const text = (value: unknown, what: string): string => {
@@ -175,18 +217,41 @@ export function registerStoreIpc(
       open,
     };
   };
-  /** Show `paths`; those read join the selected project. */
+  /**
+   * Show `paths`, those from outside the store first copied into the
+   * orphaned area (ADR-000003, REQ-000073-sJpO9KMY); the last one's row is
+   * answered to select it, and the status bar suggests Move to Project….
+   */
   const addPaths = async (paths: string[]): Promise<ShowAnswer> => {
-    const answer = await show(paths);
-    const window = mainId();
-    let joined = false;
-    for (const file of paths)
-      if (files.has(window, file) && !workspace.hasFile(file)) {
-        workspace.addFile(file);
-        joined = true;
+    const shown: string[] = [];
+    const copies: string[] = [];
+    const failed: string[] = [];
+    for (const file of paths) {
+      try {
+        const at = workspace.importFile(file);
+        if (at !== path.resolve(file)) copies.push(at);
+        shown.push(at);
+      } catch (error) {
+        failed.push(`${path.basename(file)}: ${(error as Error).message}`);
       }
-    if (joined) changed();
-    return answer;
+    }
+    const answer = shown.length > 0 ? await show(shown) : { ...(await show([])), ok: false };
+    // A copy that could not be read is not kept in the orphaned area.
+    const window = mainId();
+    for (const copy of copies.filter((c) => !files.has(window, c))) rmSync(copy, { force: true });
+    const copied = copies.filter((c) => files.has(window, c)).length;
+    if (copies.length > 0) changed();
+    const last = shown.filter((f) => files.has(window, f)).at(-1);
+    const project = workspace.selectedProject();
+    return {
+      ...answer,
+      refused: [...answer.refused, ...failed],
+      row: last ? workspace.rowOfFile(last) : null,
+      message:
+        copied > 0
+          ? `Copied ${copied === 1 ? "it" : `${copied} files`} into Orphaned metrics; Move to Project… gives ${copied === 1 ? "it" : "them"} to ${project ? project.name : "a project"}.`
+          : answer.message,
+    };
   };
 
   ipcMain.handle(STORE_CHANNELS.get, () => workspace.view());
@@ -228,9 +293,15 @@ export function registerStoreIpc(
     STORE_CHANNELS.remove,
     changeLater(async (m) => {
       const id = text(field(m, "id"), "A project");
-      if (!deps.uninstall) return { orphan: workspace.remove(id) };
       const name = workspace.store.get(id)?.name ?? "the project";
+      const from = workspace.store.metrics.projectDir(name);
+      if (!deps.uninstall) {
+        const orphan = workspace.remove(id);
+        deps.moved?.(from, orphan);
+        return { orphan };
+      }
       const r = await deleteProject(workspace, id, deps.uninstall);
+      if (r.ok && r.orphan) deps.moved?.(from, r.orphan);
       if (r.ok) return { orphan: r.orphan };
       const failed = r.steps.find((s) => !s.ok);
       return {
@@ -319,8 +390,10 @@ export function registerStoreIpc(
         : [],
     ),
   );
-  // Importing cttc's files (br-ANLYS-000007 to -000009-sJpO9KMY): written
-  // beside the originals, then shown and joining the selected project.
+  // Import Metrics File… (REQ-000073-sJpO9KMY, br-ANLYS-000007 to
+  // -000009-sJpO9KMY): cttc's files converted beside the originals as
+  // before, the app's own taken as they are; then copied into the orphaned
+  // area and shown.
   ipcMain.handle(STORE_CHANNELS.importCttc, async (event): Promise<ShowAnswer> => {
     const open = () => files.list(mainId());
     if (!deps.askImport || !deps.importCttc)
@@ -334,9 +407,13 @@ export function registerStoreIpc(
     const chosen = await deps.askImport(event);
     if (chosen.length === 0)
       return { ok: false, cancelled: true, refused: [], warnings: [], open: open() };
-    const result = deps.importCttc(chosen);
+    const isCttc = (f: string) => /\.cttc-(record|metric)$/i.test(f) || kindOf(f) === null;
+    const own = chosen.filter((f) => !isCttc(f));
+    const cttc = chosen.filter(isCttc);
+    if (cttc.length === 0) return addPaths(own);
+    const result = deps.importCttc(cttc);
     const summary = importSummary(result);
-    if (result.imported.length === 0)
+    if (result.imported.length === 0 && own.length === 0)
       return {
         ok: false,
         message: summary,
@@ -345,8 +422,12 @@ export function registerStoreIpc(
         warnings: [],
         open: open(),
       };
-    const added = await addPaths(result.imported.map((i) => i.to));
-    return { ...added, message: summary, imported: result };
+    const added = await addPaths([...own, ...result.imported.map((i) => i.to)]);
+    return {
+      ...added,
+      message: [summary, added.message].filter(Boolean).join(". "),
+      imported: result,
+    };
   });
   ipcMain.handle(
     STORE_CHANNELS.adopt,
@@ -361,6 +442,135 @@ export function registerStoreIpc(
       const lines = reportLines(report);
       return lines.length > 0 ? { message: lines.join(" ") } : undefined;
     }),
+  );
+  // The metric file explorer (REQ-000073-sJpO9KMY).
+  const ops = (): FileOps => {
+    if (!deps.fileOps) throw new Error("the file explorer is not available here");
+    return deps.fileOps;
+  };
+  ipcMain.handle(
+    STORE_CHANNELS.newFolder,
+    change((m) => ({
+      row: ops().newFolder(text(field(m, "row"), "A folder"), String(field(m, "name") ?? "")),
+    })),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.renameEntry,
+    change((m) => ({
+      row: ops().rename(text(field(m, "row"), "A file or folder"), String(field(m, "name") ?? "")),
+    })),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.moveEntries,
+    change((m) => {
+      const rows = field(m, "rows");
+      if (!Array.isArray(rows) || rows.length === 0 || rows.length > 1000)
+        throw new Error("Files or folders to move are missing");
+      const answer = ops().move(
+        rows.map((r) => text(r, "A file or folder")),
+        text(field(m, "target"), "A folder"),
+        field(m, "keepBoth") === true,
+      );
+      return "conflicts" in answer
+        ? { ok: false, taken: answer.conflicts }
+        : { row: answer.done[0] };
+    }),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.duplicate,
+    change((m) => ({ row: ops().duplicate(text(field(m, "row"), "A file or folder")) })),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.trash,
+    changeLater(async (m) => {
+      await ops().trash(text(field(m, "row"), "A file or folder"));
+      return undefined;
+    }),
+  );
+  ipcMain.handle(STORE_CHANNELS.describe, (_event, m) => {
+    try {
+      return { ok: true, ...ops().describe(text(field(m, "row"), "A file or folder")) };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  });
+  ipcMain.handle(STORE_CHANNELS.folders, (_event, m) => {
+    try {
+      return { ok: true, folders: ops().folders(text(field(m, "row"), "A file or folder")) };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message, folders: [] };
+    }
+  });
+  // Project archives (REQ-000074-sJpO9KMY).
+  ipcMain.handle(
+    STORE_CHANNELS.exportProject,
+    async (event: IpcEventLike, m: unknown): Promise<StoreAnswer> => {
+      try {
+        const id = text(field(m, "id"), "A project");
+        const plan = planExport(workspace.store, id);
+        if (plan.missing.length > 0 && field(m, "goOn") !== true)
+          return { ok: false, missing: plan.missing, view: workspace.view() };
+        if (!deps.askExportPath) throw new Error("exporting is not available here");
+        const target = await deps.askExportPath(event, `${plan.project.name}.zip`);
+        if (!target) return { ok: false, cancelled: true, view: workspace.view() };
+        writeArchive(plan, target, deps.describeSump ?? (() => undefined));
+        const unsaved = workspace.store.isDirty(id) ? ", unsaved changes included" : "";
+        const missing =
+          plan.missing.length > 0 ? `; ${plan.missing.length} missing file(s) listed in it` : "";
+        return {
+          ok: true,
+          message: `Exported ${plan.project.name} to ${path.basename(target)}${unsaved}${missing}.`,
+          view: workspace.view(),
+        };
+      } catch (error) {
+        return { ok: false, message: (error as Error).message, view: workspace.view() };
+      }
+    },
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.importProject,
+    async (event: IpcEventLike, m: unknown): Promise<StoreAnswer> => {
+      try {
+        const given = field(m, "file");
+        let file = typeof given === "string" && given ? given : null;
+        if (!file) {
+          if (!deps.askImportArchive) throw new Error("importing is not available here");
+          file = await deps.askImportArchive(event);
+          if (!file) return { ok: false, cancelled: true, view: workspace.view() };
+        }
+        const name = field(m, "name");
+        const answer = importArchive(
+          workspace.store,
+          file,
+          typeof name === "string" ? name : undefined,
+        );
+        if (!answer.ok)
+          return {
+            ok: false,
+            needsName: {
+              file,
+              name: answer.name,
+              suggested: answer.suggested,
+              reason: answer.reason,
+            },
+            view: workspace.view(),
+          };
+        workspace.load(answer.project.id);
+        const sumps = answer.project.sumps.length;
+        const lines = [
+          `Imported ${answer.project.name}.`,
+          sumps > 0
+            ? `Its ${sumps === 1 ? "Sump needs" : `${sumps} Sumps need`} reconnecting on this machine.`
+            : "",
+          answer.missing.length > 0
+            ? `${answer.missing.length} file(s) were missing when it was exported.`
+            : "",
+        ];
+        return changed({ imported: answer.project.id, message: lines.filter(Boolean).join(" ") });
+      } catch (error) {
+        return { ok: false, message: (error as Error).message, view: workspace.view() };
+      }
+    },
   );
   ipcMain.handle(STORE_CHANNELS.tracks, () => shownTracks(workspace, files, mainId()));
   ipcMain.handle(

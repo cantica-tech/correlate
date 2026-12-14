@@ -96,15 +96,21 @@ describe.skipIf(headless)("correlate-sidebar Phase 2: the project panels in the 
       await main.keyboard.press("Enter");
       await row(main, "Billing").waitFor();
       expect(storeText()).toMatch(/name: Billing/);
-      // A capture dropped on the window joins the selected project, unsaved.
+      // A capture dropped on the window is copied into Orphaned metrics,
+      // its original untouched (correlate-sidebar Phase 4, REQ-000073-sJpO9KMY).
       const capture = path.join(home, "run.recording");
       writeFileSync(capture, archive());
-      await main.evaluate((file) => window.correlate?.store?.addPaths([file]), capture);
-      await row(main, "Billing, unsaved").waitFor();
-      await row(main, "Billing, unsaved").focus();
+      const answer = await main.evaluate(
+        (file) => window.correlate?.store?.addPaths([file]),
+        capture,
+      );
+      expect(answer?.row).toBe("o:run.recording");
+      const copy = path.join(home, ".correlate", "metrics", ".orphaned", "run.recording");
+      expect(readFileSync(copy).equals(readFileSync(capture))).toBe(true);
+      // A rename is saved at once; Save on a saved project changes nothing.
+      await row(main, "Billing").focus();
       await main.keyboard.press(process.platform === "darwin" ? "Meta+S" : "Control+S");
       await row(main, "Billing").waitFor();
-      expect(storeText()).toContain("run.recording");
     } finally {
       await app.close();
     }

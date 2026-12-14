@@ -595,6 +595,11 @@
   background: var(--accent);
   color: #fff;
 }
+/* A folder a dragged file or folder would move into (REQ-000073-sJpO9KMY). */
+#action-bar .pn-row[data-drop-over="true"] {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
 #action-bar .pn-row[data-dim="true"] .pn-label {
   color: var(--muted);
   text-decoration: line-through;
@@ -695,4 +700,15 @@
   padding-left: 16px;
   color: var(--muted);
   font-size: 11px;
+}
+/* The Move to… and Move to Project… choices (REQ-000073-sJpO9KMY): a plain
+   list box filling the dialog's width, in the dialog's own type. */
+.pn-choices {
+  width: 100%;
+  min-width: 260px;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
 }

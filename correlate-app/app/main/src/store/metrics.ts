@@ -16,6 +16,7 @@ import {
   closeSync,
   constants,
   copyFileSync,
+  cpSync,
   existsSync,
   fsyncSync,
   mkdirSync,
@@ -112,29 +113,63 @@ export class MetricFolders {
     return target;
   }
 
-  /** Remove copies a crash left unfinished, anywhere in the orphaned area. */
+  /**
+   * Copy a file or a whole folder to `target` (a free name the caller chose),
+   * complete or absent: written under a temporary name beside it, renamed
+   * into place at the end (Duplicate, REQ-000073-sJpO9KMY).
+   */
+  copyEntry(source: string, target: string): void {
+    const temp = path.join(path.dirname(target), `${PARTIAL}${randomBytes(4).toString("hex")}`);
+    try {
+      cpSync(source, temp, { recursive: true, errorOnExist: true, force: false });
+      renameSync(temp, target);
+    } catch (error) {
+      rmSync(temp, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  /** Remove copies a crash left unfinished, files or folders, anywhere under `metrics/`. */
   cleanPartials(): string[] {
     const removed: string[] = [];
     const walk = (dir: string): void => {
       if (!existsSync(dir)) return;
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const at = path.join(dir, entry.name);
-        if (entry.isDirectory()) walk(at);
-        else if (entry.name.startsWith(PARTIAL)) {
-          unlinkSync(at);
+        if (entry.name.startsWith(PARTIAL)) {
+          if (entry.isDirectory()) rmSync(at, { recursive: true, force: true });
+          else unlinkSync(at);
           removed.push(at);
-        }
+        } else if (entry.isDirectory()) walk(at);
       }
     };
-    walk(this.orphanDir());
+    walk(this.root);
     return removed;
   }
 }
 
-/** A move recorded before it starts. */
+/**
+ * Where a metric file or folder is, for its per-file data: a project's
+ * folder (`project` its ID) or the orphaned area (`project` null), and its
+ * `/`-separated path there.
+ */
+export interface EntryPlace {
+  project: string | null;
+  rel: string;
+}
+
+/** A move or delete recorded before it starts. */
 export type PendingOp =
   | { kind: "rename-project"; project: string; from: string; to: string; name: string }
-  | { kind: "orphan-project"; project: string; from: string; to: string };
+  | { kind: "orphan-project"; project: string; from: string; to: string }
+  | {
+      kind: "move-entry";
+      from: string;
+      to: string;
+      source: EntryPlace;
+      target: EntryPlace;
+    }
+  | { kind: "trash-entry"; path: string; source: EntryPlace };
 
 /** What replaying one pending move did. */
 export interface Replayed {
@@ -173,6 +208,6 @@ export class PendingOps {
 }
 
 /** Whether a recorded move happened: its folder is at `to` and no longer at `from`. */
-export function moved(op: PendingOp): boolean {
+export function moved(op: { from: string; to: string }): boolean {
   return existsSync(op.to) && !existsSync(op.from);
 }

@@ -6,6 +6,9 @@
  * goes to the parent; Home and End; Enter opens; F2 renames; Delete deletes;
  * Shift+F10 or the menu key opens the row's menu; a letter moves to the next
  * row starting with it. A row's state is part of its accessible name.
+ * Rows marked `draggable` can be dropped on rows marked `dropTarget`, in this
+ * tree or another (REQ-000073-sJpO9KMY); the keyboard's way is the caller's
+ * Move to….
  *
  * It draws and reports; what each action does is its caller's.
  */
@@ -35,7 +38,14 @@ export interface TreeItem {
   editor?: ReactNode;
   /** Shown dimmed, as a row that cannot be opened. */
   dim?: boolean;
+  /** It can be dragged onto a drop target (a metric file or folder). */
+  draggable?: boolean;
+  /** Rows can be dropped on it (a folder, a Metrics node, Orphaned metrics). */
+  dropTarget?: boolean;
 }
+
+/** The drag's data type: a tree row's ID, from any tree of the window. */
+export const ROW_MIME = "application/x-correlate-row";
 
 /** The tree's props. */
 export interface TreeProps {
@@ -55,6 +65,8 @@ export interface TreeProps {
   inert?: boolean;
   /** The row to give focus to, when it changes (after a deletion, a naming). */
   focusRequest?: { id: string; seq: number } | null;
+  /** A row dropped on a drop target. */
+  onDrop?: (source: string, target: string) => void;
 }
 
 interface Row {
@@ -90,6 +102,7 @@ export function Tree({
   onMenu,
   inert = false,
   focusRequest = null,
+  onDrop,
 }: TreeProps) {
   const rows = useMemo(() => visibleRows(items, expanded), [items, expanded]);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -249,6 +262,28 @@ export function Tree({
               focus(item.id);
               onSelect?.(item.id);
               onMenu?.(item.id, event.clientX, event.clientY);
+            }}
+            draggable={item.draggable && !inert ? true : undefined}
+            onDragStart={(event) => {
+              if (!item.draggable || inert) return;
+              event.dataTransfer.setData(ROW_MIME, item.id);
+              event.dataTransfer.effectAllowed = "move";
+            }}
+            onDragOver={(event) => {
+              if (!item.dropTarget || inert || !event.dataTransfer.types.includes(ROW_MIME)) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              event.currentTarget.dataset.dropOver = "true";
+            }}
+            onDragLeave={(event) => {
+              delete event.currentTarget.dataset.dropOver;
+            }}
+            onDrop={(event) => {
+              delete event.currentTarget.dataset.dropOver;
+              const source = event.dataTransfer.getData(ROW_MIME);
+              if (!item.dropTarget || inert || !source || source === item.id) return;
+              event.preventDefault();
+              onDrop?.(source, item.id);
             }}
           >
             <span

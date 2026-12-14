@@ -24,6 +24,8 @@ describe("REQ-000021-sJpO9KMY: the sidebar's actions", () => {
       "show-live",
       "ask-new-project",
       "ask-load-project",
+      "ask-import-project",
+      "ask-export-project",
       "update-sump",
       "capture-metrics",
       "take-snapshot",

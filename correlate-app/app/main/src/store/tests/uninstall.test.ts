@@ -104,6 +104,25 @@ describe("REQ-000071-sJpO9KMY: Delete Log Sump…", () => {
     expect(store.isDirty(p.id)).toBe(true);
     expect(store.get(p.id)?.sumps.map((s) => s.id)).toEqual(["s2"]);
   });
+  it("only takes an imported Sump never connected here out of its project (REQ-000074)", async () => {
+    const { ws, store, p } = setup([]);
+    store.addSump(p.id, {
+      id: "imp-1",
+      label: "u@far",
+      state: "needs-reconnect",
+      streams: [],
+      events: [],
+    });
+    store.save(p.id);
+    const { log, deps: d } = deps();
+    expect(await deleteSump(ws, "imp-1", d)).toEqual({
+      ok: true,
+      message: "u@far left Payments; it was never connected here, so nothing was uninstalled.",
+    });
+    expect(log).toEqual(["changed"]);
+    expect(store.get(p.id)?.sumps).toEqual([]);
+  });
+
   it("uninstalls a Sump in no project, its recording saved first (the status bar)", async () => {
     const { ws } = setup();
     const { log, deps: d } = deps();

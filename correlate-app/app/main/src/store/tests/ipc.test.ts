@@ -17,6 +17,7 @@ import type { ImportResult } from "../../analysis/cttcImport.js";
 import { OpenFiles } from "../../analysis/ipc.js";
 import { zip } from "../../analysis/tests/zipWriter.js";
 import { emptyProject, writeProject } from "../../projects/project.js";
+import { FileOps } from "../files.js";
 import {
   registerStoreIpc,
   type ShowAnswer,
@@ -57,7 +58,9 @@ const DETACHED = 2;
 
 function setup(
   answers: { imports?: string[]; imported?: ImportResult } = {},
-  extra: Partial<Parameters<typeof registerStoreIpc>[3]> = {},
+  extra:
+    | Partial<Parameters<typeof registerStoreIpc>[3]>
+    | ((workspace: Workspace) => Partial<Parameters<typeof registerStoreIpc>[3]>) = {},
 ) {
   const store = new ProjectStore({ dir: path.join(dir, "data") });
   store.open();
@@ -78,7 +81,7 @@ function setup(
         store,
         paths.map((file) => ({ file, isDefault: false })),
       ),
-    ...extra,
+    ...(typeof extra === "function" ? extra(workspace) : extra),
   });
   const call = <T = StoreAnswer>(channel: string, m?: unknown, window = MAIN) =>
     Promise.resolve(handlers.get(channel)?.({ sender: { id: window } }, m)) as Promise<T>;
@@ -159,11 +162,12 @@ describe("REQ-000064-sJpO9KMY: showing files by their IDs", () => {
     }
   });
 
-  it("shows captures, which join the selected project, and refuses an unreadable one", async () => {
+  it("copies captures from outside into Orphaned metrics and shows them, refusing an unreadable one (REQ-000073)", async () => {
     const { call, workspace } = setup();
     await call(STORE_CHANNELS.create, { name: "Payments" });
     const outside = path.join(dir, "run.recording");
     writeFileSync(outside, archive());
+    writeFileSync(path.join(dir, "bad.recording"), "no");
     const r = await call<ShowAnswer>(STORE_CHANNELS.addPaths, [
       outside,
       path.join(dir, "bad.recording"),
@@ -171,8 +175,14 @@ describe("REQ-000064-sJpO9KMY: showing files by their IDs", () => {
     ]);
     expect(r.ok).toBe(true);
     expect(r.refused).toEqual([expect.stringMatching(/^Could not open .*bad\.recording/)]);
-    expect(workspace.selectedProject()?.external.map((x) => x.path)).toEqual([outside]);
-    expect(workspace.view().panels[0]?.dirty).toBe(true);
+    expect(r.row).toBe("o:run.recording");
+    expect(r.message).toBe(
+      "Copied it into Orphaned metrics; Move to Project… gives it to Payments.",
+    );
+    expect(r.open.active).toBe(path.join(dir, "data", "metrics", ".orphaned", "run.recording"));
+    expect(workspace.view().orphans.map((n) => n.name)).toEqual(["run.recording"]);
+    expect(workspace.selectedProject()?.external).toEqual([]);
+    expect(readFileSync(outside)).toEqual(archive());
   });
 
   it("keeps the shown file's tracks in the selected project, refused with none shown", async () => {
@@ -210,9 +220,11 @@ describe("br-ANLYS-000009-sJpO9KMY: importing cttc's files", () => {
     await call(STORE_CHANNELS.create, { name: "Payments" });
     const r = await call<ShowAnswer>(STORE_CHANNELS.importCttc);
     expect(r.ok).toBe(true);
-    expect(r.open.active).toBe(to);
-    expect(r.message).toBe("Imported 1 cttc file; x.cttc-metric skipped: not a zip");
-    expect(workspace.selectedProject()?.external.map((x) => x.path)).toEqual([to]);
+    expect(r.open.active).toBe(path.join(dir, "data", "metrics", ".orphaned", "trip.recording"));
+    expect(r.message).toBe(
+      "Imported 1 cttc file; x.cttc-metric skipped: not a zip. Copied it into Orphaned metrics; Move to Project… gives it to Payments.",
+    );
+    expect(workspace.selectedProject()?.external).toEqual([]);
   });
 
   it("imports nothing on a cancel, and says when nothing could be imported", async () => {
@@ -325,5 +337,153 @@ describe("REQ-000069 to REQ-000071-sJpO9KMY: the tree's Sump channels", () => {
     expect(r.message).toMatch(/^Payments was not deleted: /);
     expect(r.steps?.some((step) => !step.ok)).toBe(true);
     expect(store.get(p.id)?.name).toBe("Payments");
+  });
+
+  it("moves a deleted project's open views to its orphan folder (REQ-000076-sJpO9KMY)", async () => {
+    const moved: [string, string][] = [];
+    const { call, workspace, store } = setup(
+      {},
+      { uninstall: uninstall(), moved: (from, to) => void moved.push([from, to]) },
+    );
+    const p = workspace.create("Payments");
+    const r = await call(STORE_CHANNELS.remove, { id: p.id });
+    expect(r.ok).toBe(true);
+    expect(moved).toEqual([[store.metrics.projectDir("Payments"), r.orphan]]);
+  });
+});
+
+describe("REQ-000073-sJpO9KMY: the file explorer's channels", () => {
+  const explorer = () => {
+    const trashed: string[] = [];
+    const t = setup({}, (workspace) => ({
+      fileOps: new FileOps(workspace, {
+        trash: async (f) => {
+          trashed.push(f);
+          rmSync(f, { recursive: true });
+        },
+      }),
+    }));
+    return { ...t, trashed };
+  };
+
+  it("answers the new row of a folder made, a rename and a duplicate, refusing a bad name", async () => {
+    const { call, workspace } = explorer();
+    const p = workspace.create("Payments");
+    const made = await call(STORE_CHANNELS.newFolder, {
+      row: `p:${p.id}/metrics`,
+      name: "incidents",
+    });
+    expect(made).toMatchObject({ ok: true, row: `f:${p.id}:incidents` });
+    expect(made.view.panels[0]?.metrics.map((n) => n.name)).toEqual(["incidents"]);
+    expect(
+      await call(STORE_CHANNELS.newFolder, { row: `p:${p.id}/metrics`, name: "a/b" }),
+    ).toMatchObject({ ok: false, message: expect.stringMatching(/none of/) });
+    expect(
+      await call(STORE_CHANNELS.renameEntry, { row: `f:${p.id}:incidents`, name: "outages" }),
+    ).toMatchObject({ ok: true, row: `f:${p.id}:outages` });
+    expect(await call(STORE_CHANNELS.duplicate, { row: `f:${p.id}:outages` })).toMatchObject({
+      ok: true,
+      row: `f:${p.id}:outages (2)`,
+    });
+  });
+
+  it("answers the names taken and moves nothing, then keeps both", async () => {
+    const { call, workspace } = explorer();
+    const p = workspace.create("Payments");
+    const file = metricFile("Payments", "run.recording");
+    await call(STORE_CHANNELS.newFolder, { row: `p:${p.id}/metrics`, name: "incidents" });
+    writeFileSync(path.join(path.dirname(file), "incidents", "run.recording"), "other");
+    const rows = [`m:${p.id}:run.recording`];
+    expect(
+      await call(STORE_CHANNELS.moveEntries, { rows, target: `f:${p.id}:incidents` }),
+    ).toMatchObject({ ok: false, taken: ["run.recording"] });
+    expect(
+      await call(STORE_CHANNELS.moveEntries, {
+        rows,
+        target: `f:${p.id}:incidents`,
+        keepBoth: true,
+      }),
+    ).toMatchObject({ ok: true, row: `f:${p.id}:incidents/run (2).recording`.replace("f:", "m:") });
+    expect(await call(STORE_CHANNELS.moveEntries, { rows: [], target: "orphans" })).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("describes, lists folders, and sends to the trash", async () => {
+    const { call, workspace, trashed } = explorer();
+    const p = workspace.create("Payments");
+    const file = metricFile("Payments", "run.recording");
+    expect(await call(STORE_CHANNELS.describe, { row: `m:${p.id}:run.recording` })).toEqual({
+      ok: true,
+      name: "run.recording",
+      folder: false,
+      open: false,
+    });
+    expect(await call(STORE_CHANNELS.folders, { row: `m:${p.id}:run.recording` })).toEqual({
+      ok: true,
+      folders: [{ row: `p:${p.id}/metrics`, path: "" }],
+    });
+    expect((await call(STORE_CHANNELS.trash, { row: `m:${p.id}:run.recording` })).ok).toBe(true);
+    expect(trashed).toEqual([file]);
+    expect((await call(STORE_CHANNELS.trash, { row: `m:${p.id}:run.recording` })).ok).toBe(false);
+  });
+});
+
+describe("REQ-000074-sJpO9KMY: the archive channels", () => {
+  it("asks before exporting without missing files, exports, then imports under a free name", async () => {
+    const target = path.join(dir, "out.zip");
+    let asked = "";
+    const { call, workspace, store } = setup(
+      {},
+      {
+        askExportPath: async (_e, suggested) => {
+          asked = suggested;
+          return target;
+        },
+        askImportArchive: async () => target,
+      },
+    );
+    const p = workspace.create("Payments");
+    metricFile("Payments", "run.recording");
+    store.update(p.id, (x) => ({
+      ...x,
+      metrics: [{ id: "met-1", path: "gone.recording", tracks: {} }],
+    }));
+    const first = await call(STORE_CHANNELS.exportProject, { id: p.id });
+    expect(first).toMatchObject({ ok: false, missing: ["gone.recording"] });
+    const done = await call(STORE_CHANNELS.exportProject, { id: p.id, goOn: true });
+    expect(done.message).toBe(
+      "Exported Payments to out.zip, unsaved changes included; 1 missing file(s) listed in it.",
+    );
+    expect(asked).toBe("Payments.zip");
+    const taken = await call(STORE_CHANNELS.importProject, {});
+    expect(taken).toMatchObject({
+      ok: false,
+      needsName: { file: target, name: "Payments", suggested: "Payments (2)" },
+    });
+    const imported = await call(STORE_CHANNELS.importProject, {
+      file: target,
+      name: "Payments (2)",
+    });
+    expect(imported.ok).toBe(true);
+    expect(imported.message).toBe(
+      "Imported Payments (2). 1 file(s) were missing when it was exported.",
+    );
+    expect(imported.view.panels.map((x) => x.name)).toEqual(["Payments", "Payments (2)"]);
+    expect(imported.view.selected).toBe(imported.imported);
+  });
+
+  it("answers a cancel and a refused archive without changing anything", async () => {
+    const bad = path.join(dir, "bad.zip");
+    writeFileSync(bad, "nope");
+    const { call } = setup({}, { askImportArchive: async () => null });
+    expect(await call(STORE_CHANNELS.importProject, {})).toMatchObject({
+      ok: false,
+      cancelled: true,
+    });
+    expect(await call(STORE_CHANNELS.importProject, { file: bad })).toMatchObject({
+      ok: false,
+      message: "The archive was not imported: it is not a zip file",
+    });
   });
 });

@@ -5,7 +5,7 @@
  * selected project's Sumps (br-PROJ-000004, br-SUMP-000010), deletion
  * refused while recording, and Refresh's conflicts.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -183,24 +183,39 @@ describe("tracks and files joining the project", () => {
     });
   });
 
-  it("adds a file saved elsewhere as an external file, and one in its folder as it is", () => {
+  it("copies a file from outside into Orphaned metrics, and keeps one in the store where it is (REQ-000073)", () => {
     const ws = new Workspace(openStore());
-    ws.create("Payments");
+    const p = ws.create("Payments");
     const inside = metrics("Payments", "a.recording");
     const outside = path.join(dir, "out", "b.recording");
     touch(inside);
     touch(outside);
-    ws.addFile(inside);
+    expect(ws.importFile(inside)).toBe(inside);
+    const copy = ws.importFile(outside);
+    expect(copy).toBe(metrics(".orphaned", "b.recording"));
+    expect(existsSync(outside)).toBe(true);
     expect(ws.selectedProject()?.external).toEqual([]);
-    ws.addFile(outside);
-    expect(ws.selectedProject()?.external).toMatchObject([{ path: outside, folder: "" }]);
-    expect(ws.hasFile(outside)).toBe(true);
+    expect(ws.rowOfFile(copy)).toBe("o:b.recording");
+    expect(ws.rowOfFile(inside)).toBe(`m:${p.id}:a.recording`);
+    // A second copy of the same name never overwrites the first.
+    expect(ws.importFile(outside)).toBe(metrics(".orphaned", "b (2).recording"));
     expect(ws.metricsDir()).toBe(metrics("Payments"));
+  });
+
+  it("keeps an orphaned file's tracks at once, with no project selected", () => {
+    const store = openStore();
+    const ws = new Workspace(store);
+    const copy = metrics(".orphaned", "c.recording");
+    touch(copy);
+    expect(ws.hasFile(copy)).toBe(true);
+    ws.setTrack(copy, "api", { hidden: true });
+    expect(new Workspace(openStore()).tracksOf(copy)).toEqual({
+      api: { delaySecs: 0, hidden: true },
+    });
   });
 
   it("does nothing with no project selected", () => {
     const ws = new Workspace(openStore());
-    ws.addFile(path.join(dir, "x.recording"));
     expect(ws.metricsDir()).toBeNull();
     expect(ws.tracksOf(path.join(dir, "x.recording"))).toEqual({});
     expect(() => ws.setTrack(path.join(dir, "x.recording"), "api", { hidden: true })).toThrow(
@@ -397,7 +412,9 @@ describe("Phase 3: where captures and recordings are saved (REQ-000068-sJpO9KMY)
     ws.create("Payments");
     const b = ws.create("Billing");
     touch(metrics("Payments", "run.recording"));
-    ws.addFile(metrics("Payments", "run.recording"));
+    expect(ws.importFile(metrics("Payments", "run.recording"))).toBe(
+      metrics("Payments", "run.recording"),
+    );
     expect(store.get(b.id)?.external).toEqual([]);
   });
 });

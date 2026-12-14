@@ -44,12 +44,34 @@ export interface StoreSump {
   state: SumpState;
   streams: Named[];
   events: Named[];
+  /**
+   * Where an imported Sump runs, for Reconnect… (REQ-000074-sJpO9KMY): its
+   * SSH target (`user@host`), SSH port and HTTP port; never a key.
+   */
+  remote?: SumpRemote;
+}
+
+/** A remote Sump's address, as an archive carries it. */
+export interface SumpRemote {
+  target: string;
+  sshPort: number;
+  sumpPort: number;
 }
 
 /** A metric file the project owns, under its folder in `metrics/`. */
 export interface StoreMetric {
   id: string;
   /** Relative to the project's folder, `/`-separated. */
+  path: string;
+  tracks: Tracks;
+}
+
+/**
+ * A file in the orphaned area the store keeps per-file data for: it moved
+ * there from a project with its tracks (REQ-000073-sJpO9KMY).
+ */
+export interface StoreOrphan {
+  /** Relative to the orphaned area, `/`-separated. */
   path: string;
   tracks: Tracks;
 }
@@ -107,6 +129,8 @@ export interface StoreData {
   projects: StoreProject[];
   session: StoreSession;
   migrated: MigrationRecord[];
+  /** Per-file data of orphaned files; absent in stores written before Phase 4. */
+  orphans: StoreOrphan[];
 }
 
 /** An empty store. */
@@ -117,6 +141,7 @@ export function emptyStore(): StoreData {
     projects: [],
     session: { panels: [], tabs: [], active: 0 },
     migrated: [],
+    orphans: [],
   };
 }
 
@@ -177,6 +202,22 @@ function named(value: unknown, what: string): Named[] {
   });
 }
 
+/** A remote Sump's address; ports are whole numbers from 1 to 65535. */
+export function remote(value: unknown, what: string): SumpRemote {
+  const o = obj(value, `${what}'s address`);
+  const port = (v: unknown, which: string) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1 || n > 65535)
+      throw new StoreFormatError(`${what}'s ${which} is not a port`);
+    return n;
+  };
+  return {
+    target: str(o.target, `${what}'s SSH target`),
+    sshPort: port(o.sshPort ?? 22, "SSH port"),
+    sumpPort: port(o.sumpPort ?? 8765, "Sump port"),
+  };
+}
+
 const SUMP_STATES: readonly SumpState[] = ["active", "uninstalling", "needs-reconnect"];
 
 function project(value: unknown, n: number): StoreProject {
@@ -193,6 +234,7 @@ function project(value: unknown, n: number): StoreProject {
       state,
       streams: named(o.streams, `${name}'s streams`),
       events: named(o.events, `${name}'s events`),
+      ...(o.remote == null ? {} : { remote: remote(o.remote, `${name}'s Sump ${i + 1}`) }),
     };
   });
   const selected = p.selectedSump == null ? null : str(p.selectedSump, `${name}'s selected Sump`);
@@ -275,6 +317,13 @@ export function parseStore(text: string): StoreData {
         sha256: str(o.sha256, `migration ${i + 1}'s sha256`),
         project: str(o.project, `migration ${i + 1}'s project`),
         at: str(o.at, `migration ${i + 1}'s time`),
+      };
+    }),
+    orphans: list(r.orphans, "the orphaned files").map((m, i) => {
+      const o = obj(m, `orphaned file ${i + 1}`);
+      return {
+        path: str(o.path, `orphaned file ${i + 1}'s path`),
+        tracks: tracks(o.tracks, `orphaned file ${i + 1}'s tracks`),
       };
     }),
   };

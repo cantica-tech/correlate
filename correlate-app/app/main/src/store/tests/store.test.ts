@@ -237,6 +237,105 @@ describe("br-PROJ-000005-sJpO9KMY: deleting a project keeps its metrics", () => 
   });
 });
 
+describe("Phase 4: verified project deletion (REQ-000076-sJpO9KMY)", () => {
+  const TRACKS = { web: { delaySecs: 1.5, hidden: true } };
+
+  it("keeps nested folders as they were, with each file's tracks, in the orphan folder", () => {
+    const { store } = open();
+    const p = store.create("Payments");
+    const deep = store.metrics.ensure("Payments", "incidents/2026/12");
+    writeFileSync(path.join(deep, "checkout.recording"), "data");
+    store.update(p.id, (x) => ({
+      ...x,
+      metrics: [{ id: "met-1", path: "incidents/2026/12/checkout.recording", tracks: TRACKS }],
+    }));
+    const orphan = store.remove(p.id);
+    expect(readFileSync(path.join(orphan, "incidents/2026/12/checkout.recording"), "utf8")).toBe(
+      "data",
+    );
+    const kept = open().store.orphans();
+    expect(kept).toEqual([
+      {
+        path: `${path.basename(orphan)}/incidents/2026/12/checkout.recording`,
+        tracks: TRACKS,
+      },
+    ]);
+  });
+
+  it("never touches an external file; it stays listed in the orphan folder's project.yaml", () => {
+    const { store } = open();
+    const p = store.create("Payments");
+    const outside = path.join(dir, "elsewhere", "old.recording");
+    mkdirSync(path.dirname(outside), { recursive: true });
+    writeFileSync(outside, "outside");
+    store.update(p.id, (x) => ({
+      ...x,
+      external: [{ id: "ext-1", path: outside, folder: "", tracks: {} }],
+    }));
+    const orphan = store.remove(p.id);
+    expect(readFileSync(outside, "utf8")).toBe("outside");
+    expect(readFileSync(path.join(orphan, PROJECT_YAML), "utf8")).toContain("old.recording");
+  });
+
+  it("keeps both folders, and both files' tracks, for two deletes in one minute", () => {
+    const { store } = open();
+    const one = store.create("Payments");
+    writeFileSync(path.join(store.metrics.projectDir("Payments"), "a.recording"), "1");
+    store.update(one.id, (x) => ({
+      ...x,
+      metrics: [{ id: "met-1", path: "a.recording", tracks: TRACKS }],
+    }));
+    const first = store.remove(one.id);
+    const two = store.create("Payments");
+    writeFileSync(path.join(store.metrics.projectDir("Payments"), "a.recording"), "2");
+    store.update(two.id, (x) => ({
+      ...x,
+      metrics: [{ id: "met-2", path: "a.recording", tracks: {} }],
+    }));
+    const second = store.remove(two.id);
+    expect(path.basename(second)).toBe(`${path.basename(first)} (2)`);
+    expect(readFileSync(path.join(first, "a.recording"), "utf8")).toBe("1");
+    expect(readFileSync(path.join(second, "a.recording"), "utf8")).toBe("2");
+    expect(
+      open()
+        .store.orphans()
+        .map((o) => o.path),
+    ).toEqual([`${path.basename(first)}/a.recording`, `${path.basename(second)}/a.recording`]);
+  });
+
+  it("loses nothing to a stop at any step: before the move, after it, after project.yaml", () => {
+    // Before the move: the record only; the start undoes it, the project stays.
+    const { store } = open();
+    const p = store.create("Payments");
+    writeFileSync(path.join(store.metrics.projectDir("Payments"), "a.recording"), "data");
+    store.update(p.id, (x) => ({
+      ...x,
+      metrics: [{ id: "met-1", path: "a.recording", tracks: TRACKS }],
+    }));
+    store.save();
+    const from = store.metrics.projectDir("Payments");
+    const to = path.join(dir, "metrics", ORPHANED, "Payments (deleted)");
+    store.pending.add({ kind: "orphan-project", project: p.id, from, to });
+    let again = open();
+    expect(again.store.get(p.id)?.name).toBe("Payments");
+    expect(readFileSync(path.join(from, "a.recording"), "utf8")).toBe("data");
+    expect(again.problems[0]?.text).toMatch(/undone/);
+
+    // After the move: the start finishes it, writing project.yaml and keeping the tracks.
+    again.store.pending.add({ kind: "orphan-project", project: p.id, from, to });
+    mkdirSync(path.dirname(to), { recursive: true });
+    renameSync(from, to);
+    again = open();
+    expect(again.store.list()).toEqual([]);
+    expect(existsSync(path.join(to, PROJECT_YAML))).toBe(true);
+    expect(readFileSync(path.join(to, "a.recording"), "utf8")).toBe("data");
+    expect(again.store.orphans()).toEqual([
+      { path: "Payments (deleted)/a.recording", tracks: TRACKS },
+    ]);
+    expect(again.store.pending.list()).toEqual([]);
+  });
+});
+
 describe("br-PROJ-000005-sJpO9KMY: a failed store write", () => {
   it("puts the folder back when the store cannot be written, so the project stays", () => {
     const { store } = open();

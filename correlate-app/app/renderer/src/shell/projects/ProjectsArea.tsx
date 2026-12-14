@@ -35,6 +35,7 @@ import type {
   TreeNodeView,
   WorkspaceView,
 } from "../bridge.js";
+import { explorerRow, treeOf, useExplorer } from "./Explorer.js";
 import { NameEditor } from "./NameEditor.js";
 import { Tree, type TreeItem } from "./Tree.js";
 
@@ -84,10 +85,14 @@ const TOOLS = [
 type Tool = (typeof TOOLS)[number]["id"];
 
 /** Why Import and Export are not there yet. */
-const ARCHIVES_LATER = "comes with project archives (not built yet)";
 
 /** What is being named: a new project, or a project renamed. */
-type Naming = { kind: "new" } | { kind: "rename"; id: string } | null;
+type Naming =
+  | { kind: "new" }
+  | { kind: "rename"; id: string }
+  /** An archive whose name is taken or refused: named again before anything is written. */
+  | { kind: "import"; file: string; suggested: string; reason: string }
+  | null;
 
 /** A destructive action waiting for its confirmation: what will happen, in order. */
 interface Confirming {
@@ -124,13 +129,22 @@ export function sumpRow(
   };
 }
 
+/** How many files outside the store a project's tree lists (they stay where they are on delete). */
+function countExternal(nodes: TreeNodeView[]): number {
+  return nodes.reduce(
+    (n, node) =>
+      n + (node.kind === "folder" ? countExternal(node.children) : node.external ? 1 : 0),
+    0,
+  );
+}
+
 /** A Sump's mark and state, most telling first. */
 function sumpMark(s: PanelSumpView): { mark?: string; state?: string } {
   if (s.state === "uninstalling") return { mark: "⏳", state: "uninstalling" };
   const parts = [
     s.recording ? "recording" : null,
     s.problem,
-    s.state === "needs-reconnect" ? "needs reconnect" : null,
+    s.state === "needs-reconnect" ? "needs reconnecting" : null,
     s.selected ? "selected" : null,
   ].filter((x): x is string => Boolean(x));
   const mark = s.recording ? "⏺" : s.problem || s.state === "needs-reconnect" ? "⚠" : undefined;
@@ -252,6 +266,12 @@ export function ProjectsArea({
     steps: NonNullable<StoreAnswer["steps"]>;
   } | null>(null);
   const [conflicts, setConflicts] = useState<{ id: string; name: string }[]>([]);
+  /** Export Project…: the files the project lists that are gone, before going on. */
+  const [exportMissing, setExportMissing] = useState<{
+    id: string;
+    name: string;
+    missing: string[];
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [focusRequest, setFocusRequest] = useState<{ id: string; seq: number } | null>(null);
   const toolbar = useRef<HTMLDivElement>(null);
@@ -319,14 +339,59 @@ export function ProjectsArea({
     setLoading(true);
   }, [loadable.length, say]);
 
-  // The File menu's New Project and Load Project…, asked of the window showing the sidebar.
-  const asks = useRef({ startNew, openLoad });
-  asks.current = { startNew, openLoad };
+  /** Import Project… (REQ-000074): an archive in as a new project, named again if taken. */
+  const importProject = async (file?: string, name?: string): Promise<string | null> => {
+    if (!store?.importProject) return "Importing a project is not available here.";
+    if (!writable) {
+      say(why);
+      return why;
+    }
+    const answer = await store.importProject(file, name);
+    setView(answer.view);
+    if (answer.cancelled) return null;
+    if (answer.needsName) {
+      const { file: from, suggested, reason } = answer.needsName;
+      if (naming?.kind === "import") return reason;
+      say(reason);
+      setNaming({ kind: "import", file: from, suggested, reason });
+      return null;
+    }
+    if (!answer.ok) {
+      if (answer.message) say(answer.message);
+      return answer.message ?? "Not imported.";
+    }
+    setNaming(null);
+    if (answer.imported) {
+      setSelectedRow(`p:${answer.imported}`);
+      focusRow(`p:${answer.imported}`);
+    }
+    if (answer.message) say(answer.message);
+    return null;
+  };
+  /** Export Project… (REQ-000074): the selected project as an archive; missing files asked about. */
+  const exportProject = async (goOn = false) => {
+    if (!store?.exportProject) return say("Exporting a project is not available here.");
+    const id = view?.selected ?? null;
+    const panel = view?.panels.find((p) => p.id === id);
+    if (!id || !panel) return say("Select a project to export.");
+    const answer = await store.exportProject(id, goOn);
+    setView(answer.view);
+    if (answer.missing && answer.missing.length > 0)
+      return setExportMissing({ id, name: panel.name, missing: answer.missing });
+    if (answer.cancelled) return;
+    if (answer.message) say(answer.message);
+  };
+
+  // The File menu's project items, asked of the window showing the sidebar.
+  const asks = useRef({ startNew, openLoad, importProject, exportProject });
+  asks.current = { startNew, openLoad, importProject, exportProject };
   useEffect(
     () =>
       bridge.sidebar.onAsk?.((name) => {
         if (name === "new-project") asks.current.startNew();
         if (name === "load-project") asks.current.openLoad();
+        if (name === "import-project") void asks.current.importProject();
+        if (name === "export-project") void asks.current.exportProject();
       }),
     [bridge],
   );
@@ -369,6 +434,41 @@ export function ProjectsArea({
     [store, say, onShowLive, onNode],
   );
 
+  /**
+   * Import Metrics File… (REQ-000073 and REQ-000075-sJpO9KMY): a copy into
+   * Orphaned metrics, opened and selected; the status bar says what to do next.
+   */
+  const importFiles = async () => {
+    if (!store) return;
+    if (store && view?.mode !== "writable")
+      return say(view?.why ?? "The project store is not available.");
+    const answer = await store.importCttc();
+    if (answer.cancelled) return;
+    if (answer.message) say(answer.message);
+    for (const refused of answer.refused) say(refused);
+    for (const warning of answer.warnings) say(warning);
+    if (answer.row) {
+      setExpanded((e) => new Set([...e, "orphans"]));
+      setSelectedRow(answer.row);
+      focusRow(answer.row);
+    }
+  };
+
+  // The metric file explorer (REQ-000073-sJpO9KMY).
+  const explorer = useExplorer({
+    store,
+    view,
+    writable: view?.mode === "writable",
+    why: view?.why ?? "The project store is not available.",
+    say,
+    take,
+    focusRow,
+    expand: (row) => setExpanded((e) => new Set([...e, row])),
+    open: (row) => void open(row),
+    importFiles: () => void importFiles(),
+    missing: (row) => missingRows.has(row),
+  });
+
   const commitNew = async (name: string): Promise<string | null> => {
     if (!store) return "The project store is not available.";
     const answer = take(await store.create(name));
@@ -393,7 +493,10 @@ export function ProjectsArea({
     const was = naming;
     setNaming(null);
     if (was?.kind === "rename") focusRow(`p:${was.id}`);
-    else setTimeout(() => focusTool("new"), 0);
+    else if (was?.kind === "import") {
+      say("Nothing was imported.");
+      setTimeout(() => focusTool("import"), 0);
+    } else setTimeout(() => focusTool("new"), 0);
   };
 
   const startRename = (id: string) => {
@@ -405,6 +508,7 @@ export function ProjectsArea({
     if (!writable) return say(why);
     const panel = view?.panels.find((p) => p.id === id);
     if (!panel) return;
+    const externals = countExternal(panel.metrics);
     setConfirming({
       title: `Delete ${panel.name}?`,
       steps: [
@@ -418,6 +522,11 @@ export function ProjectsArea({
             `${s.label} is uninstalled from its host: its containers, image and data are removed.`,
         ),
         `Its metrics are kept, with its definition, in Orphaned metrics, in a folder named “${panel.name} (deleted …)”.`,
+        ...(externals > 0
+          ? [
+              `${externals === 1 ? "1 file outside the project store stays" : `${externals} files outside the project store stay`} where ${externals === 1 ? "it is" : "they are"}, listed in that folder's project.yaml.`,
+            ]
+          : []),
         "The project leaves the project store.",
       ],
       button: `Delete ${panel.name}`,
@@ -429,19 +538,25 @@ export function ProjectsArea({
   const askDeleteSump = (panel: PanelView, sump: PanelSumpView) => {
     if (!writable) return say(why);
     if (sump.state === "uninstalling") return say(`${sump.label} is already being uninstalled.`);
+    const imported = sump.state === "needs-reconnect";
     setConfirming({
       title: `Delete ${sump.label}?`,
-      steps: [
-        ...(sump.recording
-          ? [`The recording on ${sump.label} stops and is saved into ${panel.name}'s Metrics.`]
-          : []),
-        `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed.`,
-        `${sump.label} leaves ${panel.name}.`,
-      ],
+      steps: imported
+        ? [
+            `${sump.label} came in with an imported project and was never connected here, so nothing is uninstalled from its host.`,
+            `${sump.label} leaves ${panel.name}.`,
+          ]
+        : [
+            ...(sump.recording
+              ? [`The recording on ${sump.label} stops and is saved into ${panel.name}'s Metrics.`]
+              : []),
+            `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed.`,
+            `${sump.label} leaves ${panel.name}.`,
+          ],
       button: `Delete ${sump.label}`,
       run: async () => {
         if (!store?.deleteSump) return say("Deleting a Sump is not available here.");
-        say(`Uninstalling ${sump.label}…`);
+        if (!imported) say(`Uninstalling ${sump.label}…`);
         const answer = await store.deleteSump(sump.id);
         setView(answer.view);
         if (answer.message) say(answer.message);
@@ -581,10 +696,13 @@ export function ProjectsArea({
     if (id === "load") openLoad();
     if (id === "refresh") void refresh();
     if (id === "preferences") onPreferences();
+    if (id === "import") void importProject();
+    if (id === "export") void exportProject();
   };
   const toolDisabled = (id: Tool): string | null => {
-    if (id === "import" || id === "export") return ARCHIVES_LATER;
-    if (id === "new" && !writable) return why;
+    if ((id === "new" || id === "import") && !writable) return why;
+    if (id === "export" && !view?.panels.some((p) => p.id === view.selected))
+      return "select a project to export";
     if (id === "load" && view && loadable.length === 0) return "every stored project is shown";
     return null;
   };
@@ -644,9 +762,9 @@ export function ProjectsArea({
       "separator",
       {
         label: "Import Metrics File…",
-        disabled: true,
-        title: "Not available yet: comes with metric files' import",
-        onSelect: () => {},
+        disabled: !writable,
+        title: writable ? "Copy a file into Orphaned metrics and open it" : why,
+        onSelect: () => void importFiles(),
       },
       "separator",
       {
@@ -676,7 +794,18 @@ export function ProjectsArea({
   const sumpEntries = (panel: PanelView, sump: PanelSumpView): MenuEntry[] => {
     const busy = sump.state === "uninstalling" ? `${sump.label} is being uninstalled` : undefined;
     const target = { sump: sump.id };
+    const imported = sump.state === "needs-reconnect";
     return [
+      ...(imported
+        ? [
+            {
+              label: "Reconnect…",
+              disabled: true,
+              title: `${sump.label} came in with an imported project; connecting this machine to it is not built yet`,
+              onSelect: () => undefined,
+            },
+          ]
+        : []),
       {
         label: "Update…",
         disabled: Boolean(busy),
@@ -689,7 +818,11 @@ export function ProjectsArea({
         disabled: Boolean(busy) || !writable,
         title:
           busy ??
-          (writable ? `Uninstall ${sump.label} from its host; it leaves ${panel.name}` : why),
+          (!writable
+            ? why
+            : imported
+              ? `${sump.label} leaves ${panel.name}; nothing is uninstalled`
+              : `Uninstall ${sump.label} from its host; it leaves ${panel.name}`),
         onSelect: () => askDeleteSump(panel, sump),
       },
       "separator",
@@ -716,9 +849,9 @@ export function ProjectsArea({
       },
       {
         label: "Import Metrics File…",
-        disabled: true,
-        title: "Not available yet: comes with metric files' import",
-        onSelect: () => {},
+        disabled: !writable,
+        title: writable ? "Copy a file into Orphaned metrics and open it" : why,
+        onSelect: () => void importFiles(),
       },
       "separator",
       {
@@ -732,6 +865,8 @@ export function ProjectsArea({
 
   /** The menu of a row, and what it is called; null for rows without one. */
   const menuFor = (row: string): { label: string; entries: MenuEntry[] } | null => {
+    const files = explorer.menuFor(row);
+    if (files) return files;
     const project = rootOf(row);
     if (project)
       return { label: `Project ${names.get(project) ?? ""}`, entries: menuEntries(project) };
@@ -837,8 +972,9 @@ export function ProjectsArea({
     return null;
   };
 
-  /** Delete on a row: a project, a Sump, a stream, an event, or a disabled one. */
+  /** Delete on a row: a project, a Sump, a stream, an event, a disabled one, a metric file or folder. */
   const deleteRow = (row: string) => {
+    if (explorerRow(row) && !missingRows.has(row)) return explorer.remove(row);
     const project = rootOf(row);
     if (project) return askDelete(project);
     const n = nodeOf(row);
@@ -878,7 +1014,7 @@ export function ProjectsArea({
       else next.delete(id);
       return next;
     });
-  const inert = naming !== null;
+  const inert = naming !== null || explorer.naming;
   if (!store) return null;
 
   const toolbarEl = (
@@ -954,17 +1090,20 @@ export function ProjectsArea({
       ) : null}
       {inert ? <div className="pn-shield" aria-hidden={true} /> : null}
       {(view?.panels ?? []).map((panel) => {
-        const editing = naming?.kind === "rename" && naming.id === panel.id;
-        const items = panelItems(
-          panel,
-          editing ? (
-            <NameEditor
-              initial={panel.name}
-              label={`New name for ${panel.name}`}
-              onCommit={(name) => commitRename(panel.id, name)}
-              onCancel={cancelNaming}
-            />
-          ) : null,
+        const renaming = naming?.kind === "rename" && naming.id === panel.id;
+        const editing = renaming || explorer.editingIn(panel.id);
+        const items = explorer.decorate(
+          panelItems(
+            panel,
+            renaming ? (
+              <NameEditor
+                initial={panel.name}
+                label={`New name for ${panel.name}`}
+                onCommit={(name) => commitRename(panel.id, name)}
+                onCancel={cancelNaming}
+              />
+            ) : null,
+          ),
         );
         return (
           <section
@@ -984,11 +1123,13 @@ export function ProjectsArea({
               onRename={(row) => {
                 const id = rootOf(row);
                 if (id) startRename(id);
+                else explorer.rename(row);
               }}
               onDelete={deleteRow}
               onMenu={(row, x, y) => {
                 if (menuFor(row)) setMenu({ row, x, y });
               }}
+              onDrop={explorer.onDrop}
               inert={inert && !editing}
               focusRequest={
                 focusRequest && projectOfRow(focusRequest.id) === panel.id ? focusRequest : null
@@ -997,6 +1138,19 @@ export function ProjectsArea({
           </section>
         );
       })}
+      {naming?.kind === "import" ? (
+        <section className="pn-panel pn-pending" aria-label="Imported project">
+          <div className="pn-row pn-row-editing">
+            <NameEditor
+              initial={naming.suggested}
+              initialError={naming.reason}
+              label="Imported project name"
+              onCommit={(name) => importProject(naming.file, name)}
+              onCancel={cancelNaming}
+            />
+          </div>
+        </section>
+      ) : null}
       {naming?.kind === "new" ? (
         <section className="pn-panel pn-pending" aria-label="New project">
           <div className="pn-row pn-row-editing">
@@ -1011,20 +1165,27 @@ export function ProjectsArea({
       ) : null}
       <section className="pn-panel pn-orphans" aria-label="Orphaned metrics">
         <Tree
-          items={[
+          items={explorer.decorate([
             {
               id: "orphans",
               label: "Orphaned metrics",
               children: nodeItems(view?.orphans ?? [], (path) => `of:${path}`),
             },
-          ]}
+          ])}
           label="Orphaned metrics"
           expanded={expanded}
           onToggle={toggle}
           selected={selectedRow}
           onSelect={setSelectedRow}
           onOpen={(row) => void open(row)}
-          inert={inert}
+          onRename={explorer.rename}
+          onDelete={explorer.remove}
+          onMenu={(row, x, y) => {
+            if (menuFor(row)) setMenu({ row, x, y });
+          }}
+          onDrop={explorer.onDrop}
+          inert={inert && !explorer.editingIn("orphans")}
+          focusRequest={focusRequest && treeOf(focusRequest.id) === "orphans" ? focusRequest : null}
         />
       </section>
       {menu && menuFor(menu.row) ? (
@@ -1085,6 +1246,47 @@ export function ProjectsArea({
             <li key={step}>{step}</li>
           ))}
         </ol>
+      </Dialog>
+      {explorer.dialogs}
+      <Dialog
+        id="dlg-export-missing"
+        open={exportMissing !== null}
+        onClose={() => {
+          setExportMissing(null);
+          setTimeout(() => focusTool("export"), 0);
+        }}
+        title={`${exportMissing?.missing.length ?? 0} file(s) of ${exportMissing?.name ?? "the project"} are missing`}
+        actions={
+          <>
+            <Button
+              autoFocus
+              onClick={() => {
+                setExportMissing(null);
+                setTimeout(() => focusTool("export"), 0);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              kind="primary"
+              onClick={() => {
+                setExportMissing(null);
+                void exportProject(true);
+              }}
+            >
+              Export without them
+            </Button>
+          </>
+        }
+      >
+        <p className="dlg-intro">
+          These files are gone; the archive lists them as missing, so an import says so.
+        </p>
+        <ul className="dlg-intro pn-steps">
+          {(exportMissing?.missing ?? []).map((file) => (
+            <li key={file}>{file}</li>
+          ))}
+        </ul>
       </Dialog>
       <Dialog
         id="dlg-delete-steps"

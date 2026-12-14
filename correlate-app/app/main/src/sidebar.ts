@@ -49,6 +49,10 @@ export const SIDEBAR_ACTIONS = [
   // Project and Load Project…), heard by every window on `sidebar:ask`.
   "ask-new-project",
   "ask-load-project",
+  // The File menu's Import Project… and Export Project… (correlate-sidebar
+  // Phase 4, REQ-000074): the sidebar runs them on its selected project.
+  "ask-import-project",
+  "ask-export-project",
   // From the tree's node menus (correlate-sidebar Phase 3, REQ-000070), with
   // a target: the main window goes to that Sump (and stream) first.
   "update-sump",

@@ -69,6 +69,16 @@ export async function deleteSump(
   if (!owner || !stored) return deleteLoose(sump, deps);
   if (stored.state === "uninstalling")
     throw new StoreError(`${stored.label} is already being uninstalled.`);
+  // An imported Sump never connected here has nothing on this machine to
+  // uninstall: it only leaves the project (REQ-000074-sJpO9KMY).
+  if (stored.state === "needs-reconnect") {
+    store.commitSump(owner.id, sump, () => null);
+    deps.changed();
+    return {
+      ok: true,
+      message: `${stored.label} left ${owner.name}; it was never connected here, so nothing was uninstalled.`,
+    };
+  }
   const stopped = await deps.stopRecording(sump);
   if (!stopped.ok)
     return {

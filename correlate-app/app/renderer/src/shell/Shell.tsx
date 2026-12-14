@@ -545,6 +545,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "new-project") return void bridge.sidebar.action("ask-new-project");
       if (name === "load-project") return void bridge.sidebar.action("ask-load-project");
       if (name === "save-project") return void saveSelected();
+      if (name === "import-project") return void bridge.sidebar.action("ask-import-project");
+      if (name === "export-project") return void bridge.sidebar.action("ask-export-project");
       if (name === "import-cttc") return importCttc();
       if (name === "start-recording") return startRecording();
       if (name === "pause-recording") return pauseRecording();

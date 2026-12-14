@@ -566,8 +566,19 @@ export class Workspace {
     return null;
   }
 
-  /** A file's tracks in the selected project. */
+  /** A file's place in the orphaned area, `/`-separated, if it is there. */
+  private orphanRel(file: string): string | null {
+    const root = path.resolve(this.store.metrics.orphanDir());
+    const abs = path.resolve(file);
+    return abs.startsWith(root + path.sep)
+      ? path.relative(root, abs).split(path.sep).join("/")
+      : null;
+  }
+
+  /** A file's tracks: in the orphaned area's data, or in the selected project. */
   tracksOf(file: string): Tracks {
+    const orphan = this.orphanRel(file);
+    if (orphan !== null) return this.store.orphans().find((o) => o.path === orphan)?.tracks ?? {};
     const project = this.selectedProject();
     if (!project) return {};
     const entry = this.entryOf(project, file);
@@ -577,18 +588,15 @@ export class Workspace {
     return project.metrics.find((m) => m.path === entry.rel)?.tracks ?? {};
   }
 
-  /** Whether a file belongs to the selected project, so its tracks can be kept. */
+  /** Whether a file is in the orphaned area or the selected project, so its tracks can be kept. */
   hasFile(file: string): boolean {
+    if (this.orphanRel(file) !== null) return true;
     const project = this.selectedProject();
     return project ? this.entryOf(project, file) !== null : false;
   }
 
   /** Change one of a file's tracks in the selected project; unsaved until Save. */
   setTrack(file: string, container: string, change: Partial<Track>): void {
-    const project = this.selectedProject();
-    if (!project) throw new StoreError("No project is selected.");
-    const entry = this.entryOf(project, file);
-    if (!entry) throw new StoreError("That file is not in the selected project.");
     const apply = (tracks: Tracks): Tracks => {
       const before = tracks[container] ?? { delaySecs: 0, hidden: false };
       return {
@@ -599,6 +607,20 @@ export class Workspace {
         },
       };
     };
+    // An orphaned file's tracks are kept at once: no project holds them.
+    const orphan = this.orphanRel(file);
+    if (orphan !== null) {
+      this.store.commitOrphans((orphans) =>
+        orphans.some((o) => o.path === orphan)
+          ? orphans.map((o) => (o.path === orphan ? { ...o, tracks: apply(o.tracks) } : o))
+          : [...orphans, { path: orphan, tracks: apply({}) }],
+      );
+      return;
+    }
+    const project = this.selectedProject();
+    if (!project) throw new StoreError("No project is selected.");
+    const entry = this.entryOf(project, file);
+    if (!entry) throw new StoreError("That file is not in the selected project.");
     this.store.update(project.id, (p) => {
       if (entry.kind === "external")
         return {
@@ -618,25 +640,31 @@ export class Workspace {
   }
 
   /**
-   * A file saved or opened from outside the tree joins the selected project:
-   * one in its folder is already there; another is kept where it is, as an
-   * external file (unsaved until Save). Nothing happens with no project
-   * selected.
+   * A file brought in from outside the store (the OS, a drop, Import Metrics
+   * File…, a capture saved through the dialog) is copied into the orphaned
+   * area, its source only read (ADR-000003, REQ-000073-sJpO9KMY); a file
+   * already under the store's folders stays where it is. Returns the file
+   * to show. No external reference is made any more.
    */
-  addFile(file: string): void {
-    const project = this.selectedProject();
-    if (!project || this.store.mode !== "writable") return;
-    if (this.entryOf(project, file)) return;
-    // Already in a project's folder, or the orphaned area: it is in its tree.
+  importFile(file: string): string {
     const root = path.resolve(this.store.metrics.root);
-    if (path.resolve(file).startsWith(root + path.sep)) return;
-    this.store.update(project.id, (p) => ({
-      ...p,
-      external: [
-        ...p.external,
-        { id: newId("ext"), path: path.resolve(file), folder: "", tracks: {} },
-      ],
-    }));
+    if (path.resolve(file).startsWith(root + path.sep)) return path.resolve(file);
+    if (this.store.mode !== "writable")
+      throw new StoreError("The project store cannot be changed here: the status bar says why.");
+    return this.store.metrics.importIntoOrphans(file);
+  }
+
+  /** The tree row of a file under the store's folders (to select it), or null. */
+  rowOfFile(file: string): string | null {
+    const orphan = this.orphanRel(file);
+    if (orphan !== null) return `o:${orphan}`;
+    const abs = path.resolve(file);
+    for (const p of this.store.list()) {
+      const root = path.resolve(this.store.metrics.projectDir(p.name));
+      if (abs.startsWith(root + path.sep))
+        return `m:${p.id}:${path.relative(root, abs).split(path.sep).join("/")}`;
+    }
+    return null;
   }
 
   /** The Sumps the window may be on: the selected project's, and those in no project. */

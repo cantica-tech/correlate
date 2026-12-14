@@ -199,6 +199,15 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "removeNamed",
       "removeMissing",
       "deleteSump",
+      "newFolder",
+      "renameEntry",
+      "moveEntries",
+      "duplicate",
+      "trash",
+      "describe",
+      "folders",
+      "exportProject",
+      "importProject",
       "tracks",
       "setTrack",
       "onChanged",
@@ -215,6 +224,16 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
     await store.removeNamed?.("s1", "stream", "st1");
     await store.removeMissing?.("m:prj-1:gone.recording");
     await store.deleteSump?.("s1");
+    // Phase 4 (REQ-000073, REQ-000074-sJpO9KMY): the explorer and archive channels.
+    await store.newFolder?.("p:prj-1/metrics", "Runs");
+    await store.renameEntry?.("m:prj-1:a.recording", "b");
+    await store.moveEntries?.(["m:prj-1:a.recording"], "f:prj-1:Runs", true);
+    await store.duplicate?.("m:prj-1:a.recording");
+    await store.trash?.("m:prj-1:a.recording");
+    await store.describe?.("f:prj-1:Runs");
+    await store.folders?.("m:prj-1:a.recording");
+    await store.exportProject?.("prj-1", true);
+    await store.importProject?.("/p.zip", "Copy");
     expect(invoked.splice(0)).toEqual([
       ["store:get"],
       ["store:create", { name: "Payments" }],
@@ -226,6 +245,18 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["store:removeNamed", { sump: "s1", kind: "stream", id: "st1" }],
       ["store:removeMissing", { id: "m:prj-1:gone.recording" }],
       ["store:deleteSump", { sump: "s1" }],
+      ["store:newFolder", { row: "p:prj-1/metrics", name: "Runs" }],
+      ["store:renameEntry", { row: "m:prj-1:a.recording", name: "b" }],
+      [
+        "store:moveEntries",
+        { rows: ["m:prj-1:a.recording"], target: "f:prj-1:Runs", keepBoth: true },
+      ],
+      ["store:duplicate", { row: "m:prj-1:a.recording" }],
+      ["store:trash", { row: "m:prj-1:a.recording" }],
+      ["store:describe", { row: "f:prj-1:Runs" }],
+      ["store:folders", { row: "m:prj-1:a.recording" }],
+      ["store:exportProject", { id: "prj-1", goOn: true }],
+      ["store:importProject", { file: "/p.zip", name: "Copy" }],
     ]);
     // The recording session: only its own channels (REQ-000037-sJpO9KMY).
     const rec = (exposed.correlate as { recording: Record<string, (m?: unknown) => unknown> })

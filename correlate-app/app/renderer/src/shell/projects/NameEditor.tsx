@@ -16,12 +16,14 @@ export interface NameEditorProps {
   /** Commit `name`: null when taken, else the reason it was refused. */
   onCommit: (name: string) => Promise<string | null>;
   onCancel: () => void;
+  /** Why the initial name cannot stay, shown at once (an imported archive's name taken). */
+  initialError?: string;
 }
 
 /** An inline name editor. */
-export function NameEditor({ initial, label, onCommit, onCancel }: NameEditorProps) {
+export function NameEditor({ initial, label, onCommit, onCancel, initialError }: NameEditorProps) {
   const [value, setValue] = useState(initial);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError ?? null);
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const done = useRef(false);

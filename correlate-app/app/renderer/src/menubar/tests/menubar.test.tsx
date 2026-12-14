@@ -32,7 +32,9 @@ describe("REQ-000023-sJpO9KMY: the menus", () => {
       "New Project",
       "Load Project…",
       "Save Project",
-      "Import cttc Files…",
+      "Import Project…",
+      "Export Project…",
+      "Import Metrics File…",
       "Start or Resume Recording",
       "Pause Recording",
       "Stop Recording…",
@@ -80,10 +82,11 @@ describe("REQ-000023-sJpO9KMY: shortcuts", () => {
     expect(accText(acc, true)).toBe(mac);
   });
 
-  const press = (key: string, mods: { meta?: boolean; ctrl?: boolean } = {}) => ({
+  const press = (key: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}) => ({
     key,
     metaKey: mods.meta ?? false,
     ctrlKey: mods.ctrl ?? false,
+    shiftKey: mods.shift ?? false,
   });
 
   it("answer ⌘ on macOS and Ctrl elsewhere", () => {
@@ -99,6 +102,12 @@ describe("REQ-000023-sJpO9KMY: shortcuts", () => {
     expect(shortcutFor(press("s", { meta: true }), true)).toBe("save-project");
     expect(shortcutFor(press("s", { ctrl: true }), false)).toBe("save-project");
     expect(shortcutFor(press("o", { ctrl: true }), false)).toBe("load-project");
+  });
+
+  it("exports the selected project with ⇧⌘S, Ctrl+Shift+S elsewhere (REQ-000074-sJpO9KMY)", () => {
+    expect(shortcutFor(press("S", { meta: true, shift: true }), true)).toBe("export-project");
+    expect(shortcutFor(press("S", { ctrl: true, shift: true }), false)).toBe("export-project");
+    expect(shortcutFor(press("r", { ctrl: true, shift: true }), false)).toBeUndefined();
   });
 
   it("leave the edit shortcuts and plain keys to the field", () => {

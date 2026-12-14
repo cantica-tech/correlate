@@ -19,7 +19,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { stringify } from "yaml";
-import { MetricFolders, moved, type PendingOp, PendingOps, writeDurable } from "./metrics.js";
+import {
+  type EntryPlace,
+  MetricFolders,
+  moved,
+  type PendingOp,
+  PendingOps,
+  writeDurable,
+} from "./metrics.js";
 import { checkName, freeName, nameKey } from "./names.js";
 import {
   emptyStore,
@@ -28,9 +35,12 @@ import {
   parseStore,
   type StoreData,
   type StoreFormatError,
+  type StoreMetric,
+  type StoreOrphan,
   type StoreProject,
   type StoreSession,
   type StoreSump,
+  type Tracks,
   writeStore,
 } from "./schema.js";
 
@@ -209,6 +219,44 @@ export class ProjectStore {
     return clone(project);
   }
 
+  /**
+   * Bring in an imported project (REQ-000074-sJpO9KMY): its metrics already
+   * written into `staged`, a folder under `metrics/` whose name starts with a
+   * dot (so a stop leaves nothing visible, and the start removes it). The
+   * name is checked, the folder renamed into place, then the store written;
+   * if writing fails the folder goes back, so nothing half-imported stays.
+   */
+  adoptProject(
+    content: Omit<StoreProject, "id" | "name" | "created" | "selectedSump">,
+    name: string,
+    staged: string,
+  ): StoreProject {
+    this.writable();
+    const check = checkName(name, this.names());
+    if (!check.ok) throw new StoreError(check.reason);
+    for (const s of content.sumps)
+      if (this.ownerOfSump(s.id))
+        throw new StoreError(`The Sump ${s.label} is already in a project.`);
+    const project: StoreProject = {
+      ...clone(content),
+      id: newId("prj"),
+      name: check.name,
+      created: this.now().toISOString(),
+      selectedSump: null,
+    };
+    const target = this.metrics.projectDir(project.name);
+    if (existsSync(target))
+      throw new StoreError(`A folder named ${project.name} is already in the metrics.`);
+    renameSync(staged, target);
+    try {
+      this.commit({ ...this.committed, projects: [...this.committed.projects, project] });
+    } catch (error) {
+      renameSync(target, staged);
+      throw error;
+    }
+    return clone(project);
+  }
+
   /** Rename a project and its folder; the ID stays. */
   rename(id: string, name: string): StoreProject {
     this.writable();
@@ -273,6 +321,7 @@ export class ProjectStore {
       this.commit({
         ...this.committed,
         projects: this.committed.projects.filter((p) => p.id !== id),
+        orphans: ProjectStore.keptTracks(this.committed.orphans, project, to),
         session: {
           ...this.committed.session,
           panels: this.committed.session.panels.filter((p) => p !== id),
@@ -348,6 +397,32 @@ export class ProjectStore {
       });
     const unsaved = this.working.get(id);
     if (unsaved) this.working.set(id, apply(unsaved));
+  }
+
+  /**
+   * Change one project's per-file data at once, on disk and in its unsaved
+   * copy (REQ-000073-sJpO9KMY): a metric file moved, renamed or deleted on
+   * disk must not wait for Save, or the store would point at a file gone.
+   */
+  commitMetrics(id: string, change: (metrics: StoreMetric[]) => StoreMetric[]): void {
+    this.writable();
+    const apply = (p: StoreProject): StoreProject => ({ ...p, metrics: change(clone(p.metrics)) });
+    const saved = this.committed.projects.find((p) => p.id === id);
+    if (!saved && !this.working.has(id)) this.require(id);
+    if (saved) this.commit(this.withProject(id, apply));
+    const unsaved = this.working.get(id);
+    if (unsaved) this.working.set(id, apply(unsaved));
+  }
+
+  /** The per-file data of orphaned files. */
+  orphans(): StoreOrphan[] {
+    return clone(this.committed.orphans);
+  }
+
+  /** Change the orphaned files' per-file data; committed at once (no project holds it). */
+  commitOrphans(change: (orphans: StoreOrphan[]) => StoreOrphan[]): void {
+    this.writable();
+    this.commit({ ...this.committed, orphans: change(clone(this.committed.orphans)) });
   }
 
   /** Save one project's changes, or every project's; throws (the changes kept) when the write fails. */
@@ -510,10 +585,22 @@ export class ProjectStore {
     this.lastText = text;
   }
 
-  /** Finish or roll back the moves a crash interrupted. */
+  /** Finish or roll back the moves and deletes a crash interrupted. */
   private replay(): StoreProblem[] {
     const problems: StoreProblem[] = [];
     for (const op of this.pending.list()) {
+      if (op.kind === "trash-entry") {
+        const gone = !existsSync(op.path);
+        if (gone) this.dropData(op.source);
+        this.pending.done(op);
+        problems.push({
+          kind: "replayed",
+          text: gone
+            ? `Moving ${path.basename(op.path)} to the trash was interrupted; it is in the trash.`
+            : `Moving ${path.basename(op.path)} to the trash was interrupted; it is still where it was.`,
+        });
+        continue;
+      }
       const done = moved(op);
       if (done && op.kind === "rename-project") {
         if (this.committed.projects.some((p) => p.id === op.project))
@@ -525,7 +612,12 @@ export class ProjectStore {
         this.commit({
           ...this.committed,
           projects: this.committed.projects.filter((p) => p.id !== op.project),
+          orphans: project
+            ? ProjectStore.keptTracks(this.committed.orphans, project, op.to)
+            : this.committed.orphans,
         });
+      } else if (done && op.kind === "move-entry") {
+        this.moveData(op.source, op.target);
       }
       this.pending.done(op);
       problems.push({
@@ -533,10 +625,104 @@ export class ProjectStore {
         text:
           op.kind === "rename-project"
             ? `A project rename to ${op.name} was interrupted; it was ${done ? "finished" : "undone"}.`
-            : `A project deletion was interrupted; it was ${done ? `finished, its metrics in ${op.to}` : "undone"}.`,
+            : op.kind === "move-entry"
+              ? `Moving ${path.basename(op.from)} was interrupted; it was ${done ? "finished" : "undone"}.`
+              : `A project deletion was interrupted; it was ${done ? `finished, its metrics in ${op.to}` : "undone"}.`,
       });
     }
     return problems;
+  }
+
+  /**
+   * A deleted project's tracks, kept with its files in the orphan folder `to`
+   * (FEAT-000082: tracks follow the file, Orphaned metrics included).
+   */
+  private static keptTracks(
+    orphans: StoreOrphan[],
+    project: StoreProject,
+    to: string,
+  ): StoreOrphan[] {
+    const folder = path.basename(to);
+    const kept = project.metrics.map((m) => ({
+      path: `${folder}/${m.path}`,
+      tracks: clone(m.tracks),
+    }));
+    return [...orphans.filter((o) => !ProjectStore.under(o.path, folder)), ...kept];
+  }
+
+  /** Whether a path is `rel` or inside it. */
+  private static under(file: string, rel: string): boolean {
+    return rel === "" || file === rel || file.startsWith(`${rel}/`);
+  }
+
+  /** Take the per-file data at `place` (a file, or a folder and all inside it). */
+  private dataAt(place: EntryPlace): { suffix: string; tracks: Tracks }[] {
+    const cut = (file: string) => (place.rel === "" ? `/${file}` : file.slice(place.rel.length));
+    if (place.project === null)
+      return this.committed.orphans
+        .filter((o) => ProjectStore.under(o.path, place.rel))
+        .map((o) => ({ suffix: cut(o.path), tracks: o.tracks }));
+    const p = this.get(place.project);
+    return (p?.metrics ?? [])
+      .filter((m) => ProjectStore.under(m.path, place.rel))
+      .map((m) => ({ suffix: cut(m.path), tracks: m.tracks }));
+  }
+
+  /** Change the per-file data of one area: a project's, or the orphaned area's. */
+  private editData(
+    project: string | null,
+    change: (entries: { path: string; tracks: Tracks; id?: string }[]) => {
+      path: string;
+      tracks: Tracks;
+      id?: string;
+    }[],
+  ): void {
+    if (project === null) {
+      this.commitOrphans((orphans) =>
+        change(orphans).map((o) => ({ path: o.path, tracks: o.tracks })),
+      );
+      return;
+    }
+    if (!this.get(project)) return;
+    this.commitMetrics(project, (metrics) =>
+      change(metrics).map((m) => ({ id: m.id ?? newId("met"), path: m.path, tracks: m.tracks })),
+    );
+  }
+
+  /**
+   * A file or folder moved on disk: its per-file data follows it, to another
+   * project or the orphaned area too (REQ-000073-sJpO9KMY); committed at once.
+   */
+  moveData(source: EntryPlace, target: EntryPlace): void {
+    const moving = this.dataAt(source);
+    if (moving.length === 0) return;
+    const rel = (suffix: string) => `${target.rel}${suffix}`.replace(/^\//, "");
+    this.editData(source.project, (entries) =>
+      entries.filter((e) => !ProjectStore.under(e.path, source.rel)),
+    );
+    this.editData(target.project, (entries) => {
+      const kept = entries.filter((e) => !moving.some((m) => e.path === rel(m.suffix)));
+      return [...kept, ...moving.map((m) => ({ path: rel(m.suffix), tracks: m.tracks }))];
+    });
+  }
+
+  /** A file or folder duplicated on disk: its copy gets a copy of the data. */
+  copyData(source: EntryPlace, target: EntryPlace): void {
+    const copying = this.dataAt(source);
+    if (copying.length === 0) return;
+    const rel = (suffix: string) => `${target.rel}${suffix}`.replace(/^\//, "");
+    this.editData(target.project, (entries) => [
+      ...entries,
+      ...copying.map((m) => ({ path: rel(m.suffix), tracks: clone(m.tracks) })),
+    ]);
+  }
+
+  /** A file or folder deleted on disk: its per-file data goes too. */
+  dropData(source: EntryPlace): void {
+    if (this.dataAt(source).length === 0) return;
+    this.editData(source.project, (entries) =>
+      entries.filter((e) => !ProjectStore.under(e.path, source.rel)),
+    );
   }
 
   /** Now as `YYYY-MM-DD HH-MM` (or with seconds, compact, for file names). */

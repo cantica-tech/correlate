@@ -71,7 +71,13 @@ export {
   SIDEBAR_RUN_EVENT,
   SidebarHost,
 } from "./sidebar.js";
-export { registerStoreIpc, STORE_CHANGED_EVENT, shownTracks } from "./store/ipc.js";
+export { FileOps } from "./store/files.js";
+export {
+  registerStoreIpc,
+  STORE_CHANGED_EVENT,
+  STORE_SHOWN_EVENT,
+  shownTracks,
+} from "./store/ipc.js";
 export { migrate } from "./store/migrate.js";
 export { Monitor } from "./store/monitor.js";
 export { startStore } from "./store/start.js";

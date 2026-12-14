@@ -103,6 +103,15 @@ const STORE_CHANNELS = {
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
+  newFolder: "store:newFolder",
+  renameEntry: "store:renameEntry",
+  moveEntries: "store:moveEntries",
+  duplicate: "store:duplicate",
+  trash: "store:trash",
+  describe: "store:describe",
+  folders: "store:folders",
+  exportProject: "store:exportProject",
+  importProject: "store:importProject",
 };
 const STORE_CHANGED_EVENT = "store:changed";
 const STORE_SHOWN_EVENT = "store:shown";
@@ -304,6 +313,25 @@ contextBridge.exposeInMainWorld("correlate", {
     removeMissing: (id) => ipcRenderer.invoke(STORE_CHANNELS.removeMissing, { id }),
     /** Uninstall a Sump, then take it out of its project. */
     deleteSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.deleteSump, { sump }),
+    /** The metric file explorer (REQ-000073): a folder made in the folder `row`. */
+    newFolder: (row, name) => ipcRenderer.invoke(STORE_CHANNELS.newFolder, { row, name }),
+    /** Rename a metric file or folder. */
+    renameEntry: (row, name) => ipcRenderer.invoke(STORE_CHANNELS.renameEntry, { row, name }),
+    /** Move metric files or folders into the folder `target`; `taken` answered unless `keepBoth`. */
+    moveEntries: (rows, target, keepBoth) =>
+      ipcRenderer.invoke(STORE_CHANNELS.moveEntries, { rows, target, keepBoth }),
+    /** Duplicate a metric file or folder beside itself. */
+    duplicate: (row) => ipcRenderer.invoke(STORE_CHANNELS.duplicate, { row }),
+    /** Send a metric file or folder to the system trash. */
+    trash: (row) => ipcRenderer.invoke(STORE_CHANNELS.trash, { row }),
+    /** What a delete would say first: `{ name, folder, open }`. */
+    describe: (row) => ipcRenderer.invoke(STORE_CHANNELS.describe, { row }),
+    /** The folders a row can move to in its own area. */
+    folders: (row) => ipcRenderer.invoke(STORE_CHANNELS.folders, { row }),
+    /** Write a project as an archive (.zip); the files it misses are answered unless `goOn`. */
+    exportProject: (id, goOn) => ipcRenderer.invoke(STORE_CHANNELS.exportProject, { id, goOn }),
+    /** Bring an archive in as a new project, under `name` if given; asks for the file unless given. */
+    importProject: (file, name) => ipcRenderer.invoke(STORE_CHANNELS.importProject, { file, name }),
     /** The shown file's tracks: `{ file, kept, tracks }`. */
     tracks: () => ipcRenderer.invoke(STORE_CHANNELS.tracks),
     /** Change one of the shown file's tracks: `{ container, delaySecs?, hidden? }`. */

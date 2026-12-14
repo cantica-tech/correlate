@@ -132,6 +132,54 @@ export class OpenFiles {
     };
   }
 
+  /**
+   * A file or folder moved (REQ-000073-sJpO9KMY): every window's views of
+   * it, or of what was inside it, follow it to its new path. Returns the
+   * windows changed.
+   */
+  rename(from: string, to: string): number[] {
+    const src = path.resolve(from);
+    const dst = path.resolve(to);
+    const moved = (key: string) =>
+      key === src ? dst : key.startsWith(src + path.sep) ? dst + key.slice(src.length) : null;
+    const changed: number[] = [];
+    for (const [window, entry] of this.byWindow) {
+      let any = false;
+      const files = new Map<string, FileData>();
+      for (const [key, data] of entry.files) {
+        const next = moved(key);
+        if (next) {
+          any = true;
+          files.set(next, { ...data, path: next, label: path.basename(next) });
+        } else files.set(key, data);
+      }
+      if (!any) continue;
+      entry.files = files;
+      if (entry.active) entry.active = moved(entry.active) ?? entry.active;
+      changed.push(window);
+    }
+    return changed;
+  }
+
+  /** Close every window's views of a file, or of what is inside a folder. Returns the windows changed. */
+  closeUnder(file: string): number[] {
+    const at = path.resolve(file);
+    const changed: number[] = [];
+    for (const [window, entry] of this.byWindow) {
+      const gone = [...entry.files.keys()].filter((k) => k === at || k.startsWith(at + path.sep));
+      for (const key of gone) this.remove(window, key);
+      if (gone.length > 0) changed.push(window);
+    }
+    return changed;
+  }
+
+  /** Whether any window shows `file`. */
+  showing(file: string): boolean {
+    const at = path.resolve(file);
+    for (const entry of this.byWindow.values()) if (entry.files.has(at)) return true;
+    return false;
+  }
+
   /** The window closed: every file forgotten. */
   close(window: number): void {
     this.byWindow.delete(window);

@@ -26,7 +26,19 @@ HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
 function fakeStore(mode: WorkspaceView["mode"] = "writable") {
   let n = 0;
   /** What the tests change: a disabled stream, a deletion failing part-way. */
-  const opts = { disabled: false, removeFails: false };
+  const opts = {
+    disabled: false,
+    removeFails: false,
+    taken: false,
+    /** Export: files the project lists that are gone. */
+    missing: [] as string[],
+    /** Import: the archive's name is taken. */
+    importTaken: false,
+    /** The Sump's state: "needs-reconnect" when it came with an imported project. */
+    sumpState: "active" as "active" | "needs-reconnect",
+    /** The project lists a file outside the store. */
+    external: false,
+  };
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
   let selected: string | null = null;
@@ -43,7 +55,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
         {
           id: "s1",
           label: "deploy@host",
-          state: "active",
+          state: opts.sumpState,
           selected: true,
           live: "active",
           problem: null,
@@ -59,10 +71,15 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
           events: [{ id: "evt-1", name: "slow" }],
         },
       ],
-      metrics: [{ kind: "file", id: `m:${id}:a.recording`, name: "a.recording" }],
+      metrics: [
+        { kind: "file", id: `m:${id}:a.recording`, name: "a.recording" },
+        ...(opts.external
+          ? [{ kind: "file" as const, id: `x:${id}:ext-1`, name: "old.recording", external: true }]
+          : []),
+      ],
     })),
     selected,
-    orphans: [],
+    orphans: [{ kind: "file", id: "o:loose.recording", name: "loose.recording" }],
   });
   const answer = (extra: Partial<StoreAnswer> = {}): StoreAnswer => {
     const v = view();
@@ -123,7 +140,65 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     removeNamed: vi.fn(async () => answer()),
     revalidate: vi.fn(async () => answer()),
     addPaths: vi.fn(),
-    importCttc: vi.fn(),
+    importCttc: vi.fn(async () => ({
+      ok: true,
+      refused: [],
+      warnings: [],
+      open: { files: [], active: null },
+      row: "o:loose.recording",
+      message: "Copied it into Orphaned metrics; Move to Project… gives it to Payments.",
+    })),
+    // The metric file explorer (REQ-000073-sJpO9KMY).
+    newFolder: vi.fn(async (row: string, name: string) => answer({ row: `${row}/${name}` })),
+    renameEntry: vi.fn(async (row: string, name: string) =>
+      name === "a" ? refuse("A file named a.recording already exists.") : answer({ row }),
+    ),
+    moveEntries: vi.fn(async (_rows: string[], target: string, keepBoth?: boolean) =>
+      opts.taken && !keepBoth
+        ? { ok: false, taken: ["a.recording"], view: view() }
+        : answer({ row: `${target}/a.recording` }),
+    ),
+    duplicate: vi.fn(async (row: string) => answer({ row })),
+    trash: vi.fn(async () => answer()),
+    describe: vi.fn(async () => ({ ok: true, name: "a.recording", folder: false, open: true })),
+    folders: vi.fn(async (row: string) => ({
+      ok: true,
+      folders: [
+        { row: `p:${projectOfRow(row)}/metrics`, path: "" },
+        { row: `f:${projectOfRow(row)}:incidents`, path: "incidents" },
+      ],
+    })),
+    // Project archives (REQ-000074-sJpO9KMY).
+    exportProject: vi.fn(async (id: string, goOn?: boolean) =>
+      opts.missing.length > 0 && !goOn
+        ? { ok: false, missing: opts.missing, view: view() }
+        : answer({
+            message: `Exported ${projects.find((p) => p.id === id)?.name} to x.zip.`,
+          }),
+    ),
+    importProject: vi.fn(async (file?: string, name?: string) => {
+      const from = file ?? "/d/Payments.zip";
+      const wanted = name ?? "Payments";
+      if (opts.importTaken && projects.some((p) => p.name === wanted))
+        return {
+          ok: false,
+          needsName: {
+            file: from,
+            name: wanted,
+            suggested: `${wanted} (2)`,
+            reason: `A project named ${wanted} already exists`,
+          },
+          view: view(),
+        };
+      const id = `prj-${++n}`;
+      projects.push({ id, name: wanted });
+      panels.push(id);
+      selected = id;
+      return answer({
+        imported: id,
+        message: `Imported ${wanted}. Its Sump needs reconnecting on this machine.`,
+      });
+    }),
     adopt: vi.fn(),
     tracks: vi.fn(),
     setTrack: vi.fn(),
@@ -196,7 +271,7 @@ afterEach(() => {
 });
 
 describe("REQ-000064-sJpO9KMY: the toolbar and panels", () => {
-  it("has the six buttons in order, named, Import and Export disabled saying why", async () => {
+  it("has the six buttons in order, named, Export disabled until a project is selected", async () => {
     await mount();
     const buttons = [...host.querySelectorAll<HTMLButtonElement>(".pn-tool")];
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
@@ -208,8 +283,9 @@ describe("REQ-000064-sJpO9KMY: the toolbar and panels", () => {
       "Open the preferences",
     ]);
     expect(host.querySelector('[role="toolbar"]')).not.toBeNull();
-    expect(tool("import")?.getAttribute("aria-disabled")).toBe("true");
-    expect(tool("import")?.title).toMatch(/project archives/);
+    expect(tool("import")?.getAttribute("aria-disabled")).not.toBe("true");
+    expect(tool("export")?.getAttribute("aria-disabled")).toBe("true");
+    expect(tool("export")?.title).toMatch(/select a project to export/);
     await act(async () => tool("preferences")?.click());
     expect(props.onPreferences).toHaveBeenCalled();
   });
@@ -363,7 +439,8 @@ describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
       "Close Panel",
     ]);
     expect(entries[2]?.dataset.danger).toBe("true");
-    expect(entries[4]?.disabled).toBe(true);
+    // Import Metrics File… works since Phase 4 (REQ-000075-sJpO9KMY).
+    expect(entries[4]?.disabled).toBe(false);
     await act(async () => entries[5]?.click());
     expect(store.close).toHaveBeenCalledWith(id);
   });
@@ -418,7 +495,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       "Create Event…",
     ]);
     expect(entries[1]?.dataset.danger).toBe("true");
-    expect(entries[5]?.disabled).toBe(true);
+    expect(entries[5]?.disabled).toBe(false);
     await act(async () => entries[3]?.click());
     expect(props.onNode).toHaveBeenCalledWith("capture-metrics", { sump: "s1" });
   });
@@ -481,5 +558,273 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(steps?.hasAttribute("open")).toBe(true);
     expect(steps?.textContent).toMatch(/✗ Uninstall deploy@host: host refused/);
     expect(host.querySelector(`[data-id="p:${id}"]`)).not.toBeNull();
+  });
+});
+
+describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)", () => {
+  const rightClick = async (row: string) => {
+    const el = host.querySelector<HTMLElement>(`[data-id="${row}"] > .pn-row`);
+    await act(async () =>
+      el?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })),
+    );
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+  /** Click a row, so it is the tree's focused row (keys act on it). */
+  const select = (row: string) =>
+    act(async () => host.querySelector<HTMLElement>(`[data-id="${row}"] > .pn-row`)?.click());
+  /** Open Orphaned metrics. */
+  const openOrphans = () =>
+    act(async () =>
+      host.querySelector<HTMLElement>('[data-id="orphans"] > .pn-row .pn-twisty')?.click(),
+    );
+  const pick = (entries: HTMLButtonElement[], label: string) =>
+    act(async () => entries.find((e) => e.textContent?.startsWith(label))?.click());
+  const dialog = (id: string) => document.querySelector<HTMLDialogElement>(`#${id}`);
+  const button = (id: string, label: string) =>
+    [...(dialog(id)?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (b) => b.textContent === label,
+    );
+
+  it("has the design's menus for the Metrics node, a file and an orphaned file", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    expect((await rightClick(`p:${id}/metrics`)).map((e) => e.textContent)).toEqual([
+      "New Folder…",
+      "Import Metrics File…",
+    ]);
+    await key(document.querySelector("#ctxmenu"), "Escape");
+    expect((await rightClick(`m:${id}:a.recording`)).map((e) => e.textContent)).toEqual([
+      "Open",
+      "RenameF2",
+      "Move to…",
+      "Duplicate",
+      "Delete…Delete",
+    ]);
+    await key(document.querySelector("#ctxmenu"), "Escape");
+    await openOrphans();
+    const orphan = await rightClick("o:loose.recording");
+    expect(orphan.map((e) => e.textContent)).toContain("Move to Project…");
+  });
+
+  it("renames in place, keeping the editor with the reason on a refusal", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await select(`m:${id}:a.recording`);
+    await key(host.querySelector(`[data-id="m:${id}:a.recording"]`), "F2");
+    const input = editor();
+    expect(input?.getAttribute("aria-label")).toBe("New name for a.recording");
+    if (!input) throw new Error("no editor");
+    await type(input, "a");
+    await key(input, "Enter");
+    expect(host.querySelector(".pn-error")?.textContent).toBe(
+      "A file named a.recording already exists.",
+    );
+    await type(input, "checkout");
+    await key(input, "Enter");
+    expect(store.renameEntry).toHaveBeenLastCalledWith(`m:${id}:a.recording`, "checkout");
+    expect(editor()).toBeNull();
+  });
+
+  it("makes a folder named in place under the Metrics node", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await pick(await rightClick(`p:${id}/metrics`), "New Folder…");
+    const input = editor();
+    expect(input?.getAttribute("aria-label")).toBe("New folder name");
+    if (!input) throw new Error("no editor");
+    await type(input, "incidents");
+    await key(input, "Enter");
+    expect(store.newFolder).toHaveBeenCalledWith(`p:${id}/metrics`, "incidents");
+  });
+
+  it("moves through Move to…, asking Keep both or Cancel when the name is taken", async () => {
+    const id = store.seed("Payments", true);
+    store.opts.taken = true;
+    await mount();
+    await pick(await rightClick(`m:${id}:a.recording`), "Move to…");
+    await flush();
+    const list = dialog("dlg-move-to")?.querySelector("select");
+    expect([...(list?.options ?? [])].map((o) => o.textContent)).toEqual([
+      "Metrics",
+      "Metrics / incidents",
+    ]);
+    await act(async () => {
+      if (list) list.value = `f:${id}:incidents`;
+      list?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => button("dlg-move-to", "Move")?.click());
+    expect(dialog("dlg-keep-both")?.open).toBe(true);
+    expect(dialog("dlg-keep-both")?.textContent).toContain("a.recording already is there");
+    await act(async () => button("dlg-keep-both", "Keep both")?.click());
+    expect(store.moveEntries).toHaveBeenLastCalledWith(
+      [`m:${id}:a.recording`],
+      `f:${id}:incidents`,
+      true,
+    );
+  });
+
+  it("moves an orphaned file to a project, loaded projects first", async () => {
+    store.seed("Archive", false);
+    const id = store.seed("Payments", true);
+    await mount();
+    await openOrphans();
+    await pick(await rightClick("o:loose.recording"), "Move to Project…");
+    const list = dialog("dlg-move-to")?.querySelector("select");
+    expect([...(list?.options ?? [])].map((o) => o.textContent)).toEqual(["Payments", "Archive"]);
+    await act(async () => button("dlg-move-to", "Move")?.click());
+    expect(store.moveEntries).toHaveBeenCalledWith(["o:loose.recording"], `p:${id}/metrics`, false);
+  });
+
+  it("drops a file on a Metrics node", async () => {
+    const a = store.seed("Payments", true);
+    const b = store.seed("Billing", true);
+    await mount();
+    const target = host.querySelector<HTMLElement>(`[data-id="p:${b}/metrics"] > .pn-row`);
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", {
+      value: { getData: () => `m:${a}:a.recording`, types: ["application/x-correlate-row"] },
+    });
+    await act(async () => target?.dispatchEvent(drop));
+    expect(store.moveEntries).toHaveBeenCalledWith([`m:${a}:a.recording`], `p:${b}/metrics`, false);
+  });
+
+  it("deletes to the trash after a confirmation saying the file is open, Cancel first", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await select(`m:${id}:a.recording`);
+    await key(host.querySelector(`[data-id="m:${id}:a.recording"]`), "Delete");
+    await flush();
+    expect(dialog("dlg-delete-entry")?.textContent).toContain(
+      "Its view closes: a.recording is open.",
+    );
+    const buttons = [...(dialog("dlg-delete-entry")?.querySelectorAll("button") ?? [])];
+    expect(buttons.map((b) => b.textContent)).toEqual(["Cancel", "Delete a.recording"]);
+    await act(async () => button("dlg-delete-entry", "Delete a.recording")?.click());
+    expect(store.trash).toHaveBeenCalledWith(`m:${id}:a.recording`);
+    expect(said).toContain("a.recording is in the trash; the trash can give it back.");
+  });
+
+  it("imports from the project menu into Orphaned metrics, selecting the copy", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await pick(await rightClick(`p:${id}`), "Import Metrics File…");
+    await flush();
+    expect(store.importCttc).toHaveBeenCalled();
+    expect(said).toContain(
+      "Copied it into Orphaned metrics; Move to Project… gives it to Payments.",
+    );
+    expect(
+      host.querySelector('[data-id="o:loose.recording"] > .pn-row')?.getAttribute("data-selected"),
+    ).toBe("true");
+  });
+});
+
+describe("Phase 4: project archives and imported Sumps (REQ-000074-sJpO9KMY)", () => {
+  const dialog = (id: string) => document.querySelector<HTMLDialogElement>(`#${id}`);
+  const button = (id: string, label: string) =>
+    [...(dialog(id)?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (b) => b.textContent === label,
+    );
+
+  it("exports the selected project, asking first when files are missing", async () => {
+    const id = store.seed("Payments", true);
+    await store.select(id);
+    store.opts.missing = ["gone.recording"];
+    await mount();
+    expect(tool("export")?.getAttribute("aria-disabled")).not.toBe("true");
+    await act(async () => tool("export")?.click());
+    await flush();
+    expect(store.exportProject).toHaveBeenLastCalledWith(id, false);
+    expect(dialog("dlg-export-missing")?.textContent).toContain("gone.recording");
+    const labels = [...(dialog("dlg-export-missing")?.querySelectorAll("button") ?? [])].map(
+      (b) => b.textContent,
+    );
+    expect(labels).toEqual(["Cancel", "Export without them"]);
+    await act(async () => button("dlg-export-missing", "Export without them")?.click());
+    await flush();
+    expect(store.exportProject).toHaveBeenLastCalledWith(id, true);
+    expect(said).toContain("Exported Payments to x.zip.");
+  });
+
+  it("imports an archive, selecting the new project and saying its Sump needs reconnecting", async () => {
+    await mount();
+    await act(async () => tool("import")?.click());
+    await flush();
+    expect(store.importProject).toHaveBeenCalledWith(undefined, undefined);
+    expect(said).toContain("Imported Payments. Its Sump needs reconnecting on this machine.");
+    expect(host.querySelector('[data-id="p:prj-1"] > .pn-row')?.getAttribute("data-selected")).toBe(
+      "true",
+    );
+  });
+
+  it("names a taken archive again in place, suggesting “(2)”; Escape imports nothing", async () => {
+    store.seed("Payments", true);
+    store.opts.importTaken = true;
+    await mount();
+    await act(async () => tool("import")?.click());
+    await flush();
+    const input = editor();
+    expect(input?.value).toBe("Payments (2)");
+    expect(input?.getAttribute("aria-label")).toBe("Imported project name");
+    expect(host.querySelector(".pn-error")?.textContent).toBe(
+      "A project named Payments already exists",
+    );
+    await key(input, "Escape");
+    expect(editor()).toBeNull();
+    expect(said).toContain("Nothing was imported.");
+    expect(store.importProject).toHaveBeenCalledTimes(1);
+
+    await act(async () => tool("import")?.click());
+    await flush();
+    await key(editor(), "Enter");
+    await flush();
+    expect(store.importProject).toHaveBeenLastCalledWith("/d/Payments.zip", "Payments (2)");
+    expect(editor()).toBeNull();
+    expect(said).toContain("Imported Payments (2). Its Sump needs reconnecting on this machine.");
+  });
+
+  it("marks an imported Sump as needing reconnecting, with Reconnect… disabled and no uninstall", async () => {
+    const id = store.seed("Payments", true);
+    store.opts.sumpState = "needs-reconnect";
+    await mount();
+    const row = host.querySelector<HTMLElement>(`[data-id="s:${id}:s1"] > .pn-row`);
+    expect(row?.textContent).toContain("⚠");
+    expect(row?.closest("[role=treeitem]")?.getAttribute("aria-label") ?? row?.textContent).toMatch(
+      /needs reconnecting/,
+    );
+    await act(async () =>
+      row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })),
+    );
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    const reconnect = entries.find((e) => e.textContent === "Reconnect…");
+    expect(reconnect?.getAttribute("aria-disabled") ?? String(reconnect?.disabled)).toBe("true");
+    await act(async () =>
+      entries.find((e) => e.textContent?.startsWith("Delete Log Sump"))?.click(),
+    );
+    await flush();
+    const text = dialog("dlg-confirm-delete")?.textContent ?? "";
+    expect(text).toContain("never connected here, so nothing is uninstalled");
+    expect(text).not.toContain("containers, image and data");
+  });
+});
+
+describe("Phase 4: verified project deletion (REQ-000076-sJpO9KMY)", () => {
+  it("says in the confirmation how many files outside the store stay where they are", async () => {
+    const id = store.seed("Payments", true);
+    store.opts.external = true;
+    await mount();
+    const row = host.querySelector<HTMLElement>(`[data-id="p:${id}"] > .pn-row`);
+    await act(async () =>
+      row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })),
+    );
+    await act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')]
+        .find((e) => e.textContent?.startsWith("Delete Project"))
+        ?.click(),
+    );
+    await flush();
+    expect(document.querySelector("#dlg-confirm-delete")?.textContent).toContain(
+      "1 file outside the project store stays where it is, listed in that folder's project.yaml.",
+    );
   });
 });
