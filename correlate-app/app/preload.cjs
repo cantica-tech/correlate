@@ -99,6 +99,10 @@ const STORE_CHANNELS = {
   tracks: "store:tracks",
   setTrack: "store:setTrack",
   adopt: "store:adopt",
+  revalidate: "store:revalidate",
+  removeNamed: "store:removeNamed",
+  removeMissing: "store:removeMissing",
+  deleteSump: "store:deleteSump",
 };
 const STORE_CHANGED_EVENT = "store:changed";
 const STORE_SHOWN_EVENT = "store:shown";
@@ -193,16 +197,20 @@ contextBridge.exposeInMainWorld("correlate", {
     request: (message) => ipcRenderer.invoke(SUMP_REQUEST_CHANNEL, message),
   },
   sidebar: {
-    /** The sidebar's layout: `{ dock, lastDock, width, collapsed, expanded }`. */
+    /** The sidebar's layout: `{ dock, lastDock, width, collapsed }`. */
     get: () => ipcRenderer.invoke(SIDEBAR_GET_CHANNEL),
     /** Change part of it, for every window: `{ ok, layout }` or `{ ok: false, message }`. */
     set: (change) => ipcRenderer.invoke(SIDEBAR_SET_CHANNEL, change),
     /** Ask for an entry's action by name; it runs in the main window. */
-    action: (name) => ipcRenderer.invoke(SIDEBAR_ACTION_CHANNEL, name),
+    action: (name, target) =>
+      ipcRenderer.invoke(SIDEBAR_ACTION_CHANNEL, target ? { name, target } : name),
     /** Hear each change of the layout; returns the function that stops listening. */
     onLayout: (listener) => listen(SIDEBAR_LAYOUT_EVENT, listener),
     /** Hear the actions this window should run; returns the function that stops listening. */
-    onRun: (listener) => listen(SIDEBAR_RUN_EVENT, listener),
+    onRun: (listener) =>
+      listen(SIDEBAR_RUN_EVENT, (value) =>
+        typeof value === "string" ? listener(value) : listener(value?.name, value?.target),
+      ),
     /** What the window showing the sidebar is asked to do: `new-project`, `load-project`. */
     onAsk: (listener) => listen(SIDEBAR_ASK_EVENT, listener),
   },
@@ -287,6 +295,15 @@ contextBridge.exposeInMainWorld("correlate", {
     importCttc: () => ipcRenderer.invoke(STORE_CHANNELS.importCttc),
     /** Migrate `.correlator` files into the store and show their panels. */
     adopt: (paths) => ipcRenderer.invoke(STORE_CHANNELS.adopt, paths),
+    /** Ask a Sump (`sump`), or every Sump of the panels, for its streams and events now. */
+    revalidate: (sump) => ipcRenderer.invoke(STORE_CHANNELS.revalidate, { sump }),
+    /** Take a disabled stream or event (`kind`) out of its project. */
+    removeNamed: (sump, kind, id) =>
+      ipcRenderer.invoke(STORE_CHANNELS.removeNamed, { sump, kind, id }),
+    /** Take a file gone from disk out of its project. */
+    removeMissing: (id) => ipcRenderer.invoke(STORE_CHANNELS.removeMissing, { id }),
+    /** Uninstall a Sump, then take it out of its project. */
+    deleteSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.deleteSump, { sump }),
     /** The shown file's tracks: `{ file, kept, tracks }`. */
     tracks: () => ipcRenderer.invoke(STORE_CHANNELS.tracks),
     /** Change one of the shown file's tracks: `{ container, delaySecs?, hidden? }`. */

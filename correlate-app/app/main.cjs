@@ -66,6 +66,10 @@ const {
   registerStoreIpc,
   STORE_CHANGED_EVENT,
   Workspace,
+  Monitor,
+  recoverUninstalls,
+  uninstallSump,
+  probeSump,
   registerSeriesIpc,
   registerProvisionIpc,
   registerSidebarIpc,
@@ -447,8 +451,59 @@ app.whenReady().then(() => {
       if (!sump || state.status === "idle" || !ids.includes(sump)) return null;
       return sumpLabel(sump) ?? sump;
     },
+    // The Sump rows' marks (REQ-000069): ⏺ while a recording is not saved, the lifecycle's state.
+    recordingSump: () => {
+      const state = recording.state();
+      return state.status === "idle" ? null : (state.target?.sump ?? null);
+    },
+    sumpState: (id) => lifecycle.get(id),
   });
   const storeChanged = () => broadcast(STORE_CHANGED_EVENT, workspace.view());
+  // A Sump's data streams and events, from the Sump itself (REQ-000069,
+  // REQ-000072): one request each, logging in as a switch does.
+  const askSump = (sump, path) =>
+    handleSumpRequest(
+      { sump, method: "GET", path, timeoutMs: 10_000 },
+      sumps,
+      tokens,
+      relogin,
+      undefined,
+      lifecycle,
+    );
+  const sumpProblem = (error) =>
+    error.kind === "login-needed"
+      ? `Could not log in: ${error.message}`
+      : error.kind === "refused"
+        ? "Not connected on this run: its SSH forward is not up."
+        : `Did not answer: ${error.message}`;
+  const monitor = new Monitor(workspace, {
+    ask: async (sump) => {
+      const streams = await askSump(sump, "/streams");
+      if (!streams.ok) return { ok: false, problem: sumpProblem(streams.error) };
+      const events = await askSump(sump, "/events");
+      if (!events.ok) return { ok: false, problem: sumpProblem(events.error) };
+      return {
+        ok: true,
+        value: {
+          streams: (streams.value?.streams ?? []).map((s) => ({ id: s.id, name: s.label ?? s.id })),
+          events: (events.value?.events ?? []).map((e) => ({ id: e.id, name: e.name ?? e.id })),
+        },
+      };
+    },
+    // Not a Sump that does not answer, is retired, or is being uninstalled.
+    canAsk: (sump) => {
+      const state = lifecycle.get(sump)?.state;
+      if (state && state !== "active") return false;
+      return (
+        projectStore.store.ownerOfSump(sump)?.sumps.find((s) => s.id === sump)?.state === "active"
+      );
+    },
+    changed: storeChanged,
+  });
+  // A Sump answering again is asked for its lists at once.
+  lifecycle.subscribe((record) => {
+    if (record.state === "active") void monitor.pass([record.id]);
+  });
   registerStoreIpc(ipcMain, workspace, openFiles, {
     mainWindow: () => mainWindow?.webContents.id ?? null,
     broadcast,
@@ -482,6 +537,25 @@ app.whenReady().then(() => {
         files.map((file) => ({ file, isDefault: false })),
         { labelOf: sumpLabel },
       ),
+    monitor,
+    // Deleting Sumps and projects (REQ-000071): the recording on the Sump
+    // stopped and saved into its project first, then the uninstall itself.
+    uninstall: {
+      stopRecording: async (sump) => {
+        const before = recording.state();
+        if (before.status === "idle" || before.target?.sump !== sump) return { ok: true };
+        const after = await recording.stop();
+        return after.status === "idle"
+          ? { ok: true }
+          : { ok: false, message: `the recording is still ${recording.live() ?? "running"}` };
+      },
+      uninstall: async (sump) => {
+        const r = await uninstallSump(remoteCtx, sump, { confirmed: true });
+        return r.ok ? { ok: true } : { ok: false, message: r.message ?? "it failed" };
+      },
+      changed: storeChanged,
+      nameOf: (sump) => catalog.get(sump)?.name,
+    },
   });
   // The live view's settings, every window told of a change (REQ-000031).
   registerLiveIpc(ipcMain, settings, broadcast);
@@ -543,7 +617,9 @@ app.whenReady().then(() => {
     // The marker follows the session for crash recovery (REQ-038).
     ...markerDeps(path.join(dataDir, "recording-marker.json")),
     askSave: async (suggested) => {
-      // Into the selected project's folder by default (correlate-sidebar Phase 2).
+      // Into its Sump's project, no dialog (REQ-000068); asked only with no project.
+      const target = workspace?.saveTarget(recording.state().target?.sump ?? null, suggested);
+      if (target) return target;
       const options = {
         title: "Save Recording",
         defaultPath: path.join(workspace?.metricsDir() ?? dataDir, suggested),
@@ -575,7 +651,10 @@ app.whenReady().then(() => {
   };
   registerExportIpc(ipcMain, {
     capture: (event) => ({
-      askSave: (name) =>
+      // Into the live Sump's project, or the selected one's for a file's
+      // slice, no dialog (REQ-000068); asked only with no project.
+      askSave: (name, view) =>
+        workspace?.saveTarget(view === "live" ? activeSumps.get(event.sender.id) : null, name) ??
         askSaveIn(event, {
           title: "Save Capture",
           name,
@@ -653,6 +732,26 @@ app.whenReady().then(() => {
   // A Sump a window is on is probed every 5 s, the others every 30 s.
   const probe = new HealthProbe(lifecycle, sumps, { inUse: () => activeSumps.inUse() });
   probe.start();
+  // The lists of the panels' Sumps now and every 60 s (REQ-000072); an
+  // uninstall a stop cut off finished, put back or kept (REQ-000071).
+  monitor.start();
+  void recoverUninstalls(workspace, {
+    isRetired: (id) => catalog?.get(id)?.retiredAt !== undefined,
+    hostState: async (id) => {
+      const entry = catalog?.get(id);
+      if (!entry) return "gone";
+      const seen = await probeSump(
+        { catalog, vault, forwards, connect: connectSsh },
+        entry,
+        10_000,
+      );
+      return seen.healthOk ? "there" : seen.portRefused ? "gone" : "unknown";
+    },
+  }).then((told) => {
+    for (const text of told) notifications.add(text);
+    if (told.length > 0) storeChanged();
+    void monitor.pass();
+  });
   // Startup plan and provisioning, for the Add Sump screens (REQ-000014).
   const remoteCtx = {
     run: runCommand,

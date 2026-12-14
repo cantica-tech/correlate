@@ -7,7 +7,6 @@
 /** Where the sidebar sits. */
 export type Dock = "left" | "right" | "detached";
 /** The sidebar's sections. */
-export type Section = "sump" | "events";
 
 /** The sidebar's layout, as `main/src/sidebar.ts` keeps it. */
 export interface SidebarLayout {
@@ -15,13 +14,10 @@ export interface SidebarLayout {
   lastDock: "left" | "right";
   width: number;
   collapsed: boolean;
-  expanded: Record<Section, boolean>;
 }
 
 /** A change of part of the layout. */
-export type LayoutChange = Partial<Omit<SidebarLayout, "expanded">> & {
-  expanded?: Partial<Record<Section, boolean>>;
-};
+export type LayoutChange = Partial<SidebarLayout>;
 
 export type ThemeMode = "system" | "light" | "dark";
 
@@ -116,6 +112,8 @@ export type SumpErrorInfo =
 
 /** One call to the window's Sump: a method and a path, never a URL. */
 export type SumpRequester = (message: {
+  /** Another Sump than the window's, by ID (the project panels' nodes, Phase 3). */
+  sump?: string;
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   body?: unknown;
@@ -225,6 +223,31 @@ export interface PanelSumpView {
   label: string;
   state: "active" | "uninstalling" | "needs-reconnect";
   selected: boolean;
+  /** The lifecycle's state (`active`, `unreachable`, …), if known (Phase 3). */
+  live: string | null;
+  /** Why it is not usable now: not answering, or its login failed. */
+  problem: string | null;
+  /** A recording runs, or waits to be saved, on it. */
+  recording: boolean;
+  /** Its lists are the last known ones: it has not answered this run. */
+  stale: boolean;
+  streams: PanelNamedView[];
+  events: PanelNamedView[];
+}
+
+/** A Sump's data stream or event (Phase 3, REQ-000069-sJpO9KMY). */
+export interface PanelNamedView {
+  id: string;
+  name: string;
+  /** Why it is disabled: its Sump answered without it (br-PROJ-000008). */
+  disabled?: string;
+}
+
+/** What the project panels ask of the window that shows the live view (Phase 3). */
+export interface SidebarTarget {
+  sump?: string;
+  stream?: string;
+  event?: string;
 }
 
 /** A loaded project's panel. */
@@ -255,6 +278,8 @@ export interface StoreAnswer {
   sump?: string | null;
   orphan?: string;
   conflicts?: { id: string; name: string }[];
+  /** `store.remove`: each step of a deletion that failed part-way. */
+  steps?: { what: string; ok: boolean; message?: string }[];
 }
 
 /** What showing files answers. */
@@ -325,6 +350,14 @@ export interface ShellBridge {
     importCttc(): Promise<ShowAnswer>;
     /** Migrate `.correlator` files into the store and show their panels. */
     adopt(paths: string[]): Promise<StoreAnswer>;
+    /** Ask a Sump (or every Sump of the panels) for its streams and events now. */
+    revalidate?(sump?: string): Promise<StoreAnswer>;
+    /** Take a disabled stream or event out of its project. */
+    removeNamed?(sump: string, kind: "stream" | "event", id: string): Promise<StoreAnswer>;
+    /** Take a file gone from disk out of its project. */
+    removeMissing?(id: string): Promise<StoreAnswer>;
+    /** Uninstall a Sump, then take it out of its project (REQ-000071). */
+    deleteSump?(sump: string): Promise<StoreAnswer>;
     tracks(): Promise<{
       file: string | null;
       kept: boolean;
@@ -455,6 +488,10 @@ export interface ShellBridge {
     identityKey?(): Promise<{ ok: true; publicKey: string } | { ok: false; message: string }>;
     /** A file chosen with the system's dialog; null when cancelled. */
     chooseFile?(kind: "key" | "image"): Promise<string | null>;
+    /** Rename a Sump in the catalog (Update…, REQ-000070-sJpO9KMY). */
+    rename?(change: { id: string; name: string }): Promise<{ ok: boolean; message?: string }>;
+    /** Give a remote Sump another SSH key; it must log in first. */
+    replaceKey?(change: { id: string; keyPem: string }): Promise<{ ok: boolean; message?: string }>;
     request: SumpRequester;
   };
   status: {
@@ -473,9 +510,9 @@ export interface ShellBridge {
   sidebar: {
     get(): Promise<SidebarLayout>;
     set(change: LayoutChange): Promise<{ ok: boolean; layout?: SidebarLayout; message?: string }>;
-    action(name: string): Promise<{ ok: boolean; message?: string }>;
+    action(name: string, target?: SidebarTarget): Promise<{ ok: boolean; message?: string }>;
     onLayout(listener: (layout: SidebarLayout) => void): () => void;
-    onRun(listener: (name: string) => void): () => void;
+    onRun(listener: (name: string, target?: SidebarTarget) => void): () => void;
     /** What the window showing the sidebar is asked to do (correlate-sidebar Phase 2). */
     onAsk?(listener: (name: "new-project" | "load-project") => void): () => void;
   };

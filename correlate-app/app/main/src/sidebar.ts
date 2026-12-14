@@ -21,22 +21,17 @@ export type Dock = "left" | "right" | "detached";
 /** Where a docked sidebar sits. */
 export type DockedSide = "left" | "right";
 
-/** The sidebar's sections (FEAT-000022-sJpO9KMY). */
 /**
- * The sections below the project panels (correlate-sidebar Phase 2): the
- * Projects section gave way to the panels, so a saved `projects` flag is
- * passed over (`RETIRED_SECTIONS`).
+ * The sidebar's sections (FEAT-000022-sJpO9KMY) are gone: the Projects
+ * section gave way to the project panels (correlate-sidebar Phase 2), the
+ * Sump and Events sections to the tree's node menus (Phase 3,
+ * REQ-000070-sJpO9KMY). A saved layout's `expanded` map is read as nothing.
  */
-export const SECTIONS = ["sump", "events"] as const;
-/** Sections a saved layout may still name, read as nothing. */
-const RETIRED_SECTIONS: readonly string[] = ["projects"];
-export type Section = (typeof SECTIONS)[number];
+const RETIRED_KEYS: readonly string[] = ["expanded"];
 
 /** Every action an entry of the sidebar can ask for. */
 export const SIDEBAR_ACTIONS = [
   "new-sump",
-  "edit-sump",
-  "uninstall-sump",
   "new-data-stream",
   "edit-data-streams",
   "close-data-streams",
@@ -54,6 +49,14 @@ export const SIDEBAR_ACTIONS = [
   // Project and Load Project…), heard by every window on `sidebar:ask`.
   "ask-new-project",
   "ask-load-project",
+  // From the tree's node menus (correlate-sidebar Phase 3, REQ-000070), with
+  // a target: the main window goes to that Sump (and stream) first.
+  "update-sump",
+  "capture-metrics",
+  "take-snapshot",
+  "promote-data-stream",
+  "edit-event",
+  "use-stream",
 ] as const;
 export type SidebarAction = (typeof SIDEBAR_ACTIONS)[number];
 
@@ -68,17 +71,15 @@ export interface SidebarLayout {
   lastDock: DockedSide;
   width: number;
   collapsed: boolean;
-  expanded: Record<Section, boolean>;
 }
 
-/** Docked left, 210 px, open, every section closed: cttc's defaults. */
+/** Docked left, 210 px, open: cttc's defaults. */
 export function defaultLayout(): SidebarLayout {
   return {
     dock: "left",
     lastDock: "left",
     width: DEFAULT_WIDTH,
     collapsed: false,
-    expanded: { sump: false, events: false },
   };
 }
 
@@ -90,6 +91,27 @@ export const SIDEBAR_ACTION_CHANNEL = "sidebar:action";
 export const SIDEBAR_LAYOUT_EVENT = "sidebar:layout";
 /** Sent to the main window: run this action. */
 export const SIDEBAR_RUN_EVENT = "sidebar:run";
+/** What a node's action is about: its Sump, and its stream or event (each an ID). */
+export interface SidebarTarget {
+  sump?: string;
+  stream?: string;
+  event?: string;
+}
+
+/** A target from a window, checked: only these keys, each a short string. */
+export function checkTarget(value: unknown): SidebarTarget {
+  if (!isObject(value)) throw new Error("a target is an object");
+  const out: SidebarTarget = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (key !== "sump" && key !== "stream" && key !== "event")
+      throw new Error(`no target key ${JSON.stringify(key)}`);
+    if (typeof v !== "string" || v.length === 0 || v.length > 200)
+      throw new Error(`the target's ${key} is a name`);
+    out[key] = v;
+  }
+  return out;
+}
+
 /** Sent to every window: the window showing the sidebar does this (`new-project`, `load-project`). */
 export const SIDEBAR_ASK_EVENT = "sidebar:ask";
 
@@ -127,19 +149,8 @@ export function checkChange(change: unknown): Partial<SidebarLayout> {
         if (typeof value !== "boolean") throw new Error("collapsed is true or false");
         out.collapsed = value;
         break;
-      case "expanded": {
-        if (!isObject(value)) throw new Error("expanded maps sections to true or false");
-        const expanded: Partial<Record<Section, boolean>> = {};
-        for (const [section, open] of Object.entries(value)) {
-          if (RETIRED_SECTIONS.includes(section)) continue;
-          if (!SECTIONS.includes(section as Section)) throw new Error(`no section ${section}`);
-          if (typeof open !== "boolean") throw new Error(`expanded.${section} is true or false`);
-          expanded[section as Section] = open;
-        }
-        out.expanded = expanded as Record<Section, boolean>;
-        break;
-      }
       default:
+        if (RETIRED_KEYS.includes(key)) break;
         throw new Error(`no layout setting ${key}`);
     }
   }
@@ -148,11 +159,7 @@ export function checkChange(change: unknown): Partial<SidebarLayout> {
 
 /** Apply a checked change; the last dock follows a docked dock. */
 function merge(layout: SidebarLayout, change: Partial<SidebarLayout>): SidebarLayout {
-  const next: SidebarLayout = {
-    ...layout,
-    ...change,
-    expanded: { ...layout.expanded, ...(change.expanded ?? {}) },
-  };
+  const next: SidebarLayout = { ...layout, ...change };
   if (change.dock && change.dock !== "detached") next.lastDock = change.dock;
   return next;
 }
@@ -242,9 +249,13 @@ export class SidebarHost {
   }
 
   /** Run a known action: quit and about here, everything else in the main window. */
-  action(name: unknown): void {
+  action(name: unknown, target?: unknown): void {
     if (!SIDEBAR_ACTIONS.includes(name as SidebarAction)) {
       throw new Error(`no sidebar action ${JSON.stringify(name)}`);
+    }
+    if (target !== undefined) {
+      this.windows.sendToMain(SIDEBAR_RUN_EVENT, { name, target: checkTarget(target) });
+      return;
     }
     if (name === "quit") this.actions.quit();
     else if (name === "about") this.actions.about();
@@ -309,9 +320,10 @@ export function registerSidebarIpc(ipcMain: IpcMainLike, host: SidebarHost): voi
       return { ok: false, message: (error as Error).message };
     }
   });
-  ipcMain.handle(SIDEBAR_ACTION_CHANNEL, (_event, name) => {
+  ipcMain.handle(SIDEBAR_ACTION_CHANNEL, (_event, message) => {
     try {
-      host.action(name);
+      if (isObject(message)) host.action(message.name, message.target);
+      else host.action(message);
       return { ok: true };
     } catch (error) {
       return { ok: false, message: (error as Error).message };

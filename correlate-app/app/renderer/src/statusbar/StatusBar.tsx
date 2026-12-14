@@ -15,6 +15,7 @@ import {
 } from "react";
 import { ContextMenu, type MenuEntry } from "../components/index.js";
 import { Icon } from "../icons/Icon.js";
+import type { IconName } from "../icons/icons.generated.js";
 import { useConfirmAbandon } from "../recording/Abandon.js";
 import { recordingText } from "../recording/Transport.js";
 import type {
@@ -48,6 +49,15 @@ export interface StatusBarProps {
   bridge: ShellBridge;
   /** Tells the shell this window's Sump changed. */
   onSwitched?: (id: string) => void;
+  /**
+   * Runs the Sump pill's New Sump…, Edit Sump… and Uninstall Sump…
+   * (correlate-sidebar Phase 3, REQ-000070-sJpO9KMY), the last two on this
+   * window's Sump; without it they stay disabled, as before.
+   */
+  onSumpAction?: (
+    name: "new-sump" | "update-sump" | "uninstall-sump",
+    sump: { id: string; name: string } | null,
+  ) => void;
   /** Runs a data-stream action from the data-stream pill's menu (REQ-000027-sJpO9KMY). */
   onStreamAction?: (name: string) => void;
   /** Changes when the data streams changed elsewhere. */
@@ -74,6 +84,7 @@ export interface StatusBarProps {
 export function StatusBar({
   bridge,
   onSwitched,
+  onSumpAction,
   onStreamAction,
   streamsVersion,
   persistent = "",
@@ -185,29 +196,26 @@ export function StatusBar({
     ? `Sump ${active.name}: ${PILL_WORDS[state]}`
     : `No Sump: ${PILL_WORDS[state]}`;
   const notYet = (title: string) => `${title} (${NOT_YET})`;
-  const never = () => {};
+  const sumpEntry = (
+    label: string,
+    icon: IconName,
+    name: "new-sump" | "update-sump" | "uninstall-sump",
+    title: string,
+  ): MenuEntry => {
+    const needsSump = name !== "new-sump";
+    const works = onSumpAction !== undefined && (!needsSump || active !== null);
+    return {
+      label,
+      icon,
+      disabled: !works,
+      title: !onSumpAction ? notYet(title) : works ? title : `${title} (no Sump in this window)`,
+      onSelect: () => onSumpAction?.(name, active),
+    };
+  };
   const menu: MenuEntry[] = [
-    {
-      label: "New Sump…",
-      icon: "new",
-      disabled: true,
-      title: notYet("Provision a Sump"),
-      onSelect: never,
-    },
-    {
-      label: "Edit Sump…",
-      icon: "edit",
-      disabled: true,
-      title: notYet("Rename a Sump or replace its key"),
-      onSelect: never,
-    },
-    {
-      label: "Uninstall Sump…",
-      icon: "remove",
-      disabled: true,
-      title: notYet("Remove a Sump"),
-      onSelect: never,
-    },
+    sumpEntry("New Sump…", "new", "new-sump", "Provision a Sump"),
+    sumpEntry("Edit Sump…", "edit", "update-sump", "Rename a Sump or replace its key"),
+    sumpEntry("Uninstall Sump…", "remove", "uninstall-sump", "Remove a Sump"),
     "separator",
     { label: "Current Status", icon: "current-status", onSelect: () => void showStatus() },
   ];

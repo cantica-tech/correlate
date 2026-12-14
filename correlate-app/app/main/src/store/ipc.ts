@@ -18,6 +18,12 @@
  *   selected project.
  * - `store:adopt` (`.correlator` files the OS handed the app): migrated
  *   once each (br-PROJ-000003-sJpO9KMY), and their panels shown.
+ * - Phase 3 (REQ-000069 to REQ-000072-sJpO9KMY): `store:revalidate` (ask a
+ *   Sump, or every Sump of the panels, for its lists now),
+ *   `store:removeNamed` (a disabled stream or event out of its project),
+ *   `store:removeMissing` (a file gone from disk out of its project),
+ *   `store:deleteSump` (uninstalled, then out of its project); and
+ *   `store:remove` uninstalls the project's Sumps first (br-PROJ-000005).
  *
  * Every value from the renderer is checked; a refusal says why.
  */
@@ -26,7 +32,9 @@ import { type OpenFiles, type OpenList, openFiles } from "../analysis/ipc.js";
 import { kindOf } from "../opened.js";
 import type { IpcEventLike, IpcMainLike } from "../sump/ipc.js";
 import { type MigrationReport, reportLines } from "./migrate.js";
+import type { Monitor } from "./monitor.js";
 import type { Tracks } from "./schema.js";
+import { deleteProject, deleteSump, type Step, type UninstallDeps } from "./uninstall.js";
 import type { Conflict, Workspace, WorkspaceView } from "./workspace.js";
 
 export const STORE_CHANNELS = {
@@ -46,6 +54,10 @@ export const STORE_CHANNELS = {
   tracks: "store:tracks",
   setTrack: "store:setTrack",
   adopt: "store:adopt",
+  revalidate: "store:revalidate",
+  removeNamed: "store:removeNamed",
+  removeMissing: "store:removeMissing",
+  deleteSump: "store:deleteSump",
 } as const;
 /** Every window hears the workspace's view after a change. */
 export const STORE_CHANGED_EVENT = "store:changed";
@@ -65,6 +77,8 @@ export interface StoreAnswer {
   orphan?: string;
   /** `store:refresh`: projects changed on disk while they had unsaved changes. */
   conflicts?: Conflict[];
+  /** `store:remove`: each step of the deletion, when one failed. */
+  steps?: Step[];
 }
 
 /** What showing files answers. */
@@ -94,6 +108,10 @@ export interface StoreIpcDeps {
   importCttc?: (chosen: string[]) => ImportResult;
   /** Migrate `.correlator` files into the store (`migrate.ts`). */
   migrate?: (files: string[]) => MigrationReport;
+  /** The discrepancy monitor, for Refresh and Revalidate. */
+  monitor?: Monitor;
+  /** Stopping recordings and uninstalling Sumps, for the deletions. */
+  uninstall?: UninstallDeps;
 }
 
 const text = (value: unknown, what: string): string => {
@@ -122,6 +140,17 @@ export function registerStoreIpc(
     (_event: IpcEventLike, message: unknown): StoreAnswer => {
       try {
         return changed(run(message) ?? {});
+      } catch (error) {
+        return { ok: false, message: (error as Error).message, view: workspace.view() };
+      }
+    };
+  /** The same, for a change that waits (asking Sumps, uninstalling). */
+  const changeLater =
+    (run: (message: unknown) => Promise<Partial<StoreAnswer> | undefined>) =>
+    async (_event: IpcEventLike, message: unknown): Promise<StoreAnswer> => {
+      try {
+        const extra = (await run(message)) ?? {};
+        return { ...changed(extra), ...(extra.ok === false ? { ok: false } : {}) };
       } catch (error) {
         return { ok: false, message: (error as Error).message, view: workspace.view() };
       }
@@ -197,7 +226,49 @@ export function registerStoreIpc(
   );
   ipcMain.handle(
     STORE_CHANNELS.remove,
-    change((m) => ({ orphan: workspace.remove(text(field(m, "id"), "A project")) })),
+    changeLater(async (m) => {
+      const id = text(field(m, "id"), "A project");
+      if (!deps.uninstall) return { orphan: workspace.remove(id) };
+      const name = workspace.store.get(id)?.name ?? "the project";
+      const r = await deleteProject(workspace, id, deps.uninstall);
+      if (r.ok) return { orphan: r.orphan };
+      const failed = r.steps.find((s) => !s.ok);
+      return {
+        ok: false,
+        steps: r.steps,
+        message: `${name} was not deleted: ${failed?.message ?? "a step failed"}`,
+      };
+    }),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.deleteSump,
+    changeLater(async (m) => {
+      if (!deps.uninstall) throw new Error("uninstalling is not available here");
+      const r = await deleteSump(workspace, text(field(m, "sump"), "A Sump"), deps.uninstall);
+      return { ok: r.ok, message: r.message };
+    }),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.revalidate,
+    changeLater(async (m) => {
+      const sump = field(m, "sump");
+      await deps.monitor?.pass(sump === undefined ? undefined : [text(sump, "A Sump")]);
+      return undefined;
+    }),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.removeNamed,
+    change((m) => {
+      const kind = field(m, "kind");
+      if (kind !== "stream" && kind !== "event") throw new Error("A stream or an event");
+      workspace.removeNamed(text(field(m, "sump"), "A Sump"), kind, text(field(m, "id"), "An ID"));
+    }),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.removeMissing,
+    change((m) => {
+      workspace.removeMissing(text(field(m, "id"), "A file"));
+    }),
   );
   ipcMain.handle(
     STORE_CHANNELS.save,
@@ -210,6 +281,8 @@ export function registerStoreIpc(
     STORE_CHANNELS.refresh,
     change(() => {
       const { problems, conflicts } = workspace.refresh();
+      // Refresh also asks the Sumps again (REQ-000072-sJpO9KMY); they answer later.
+      void deps.monitor?.pass();
       return {
         conflicts,
         message: problems.length > 0 ? problems.map((p) => p.text).join(" ") : undefined,

@@ -14,7 +14,7 @@ import {
 } from "react";
 import { ChartBlock } from "../charts/ChartBlock.js";
 import type { ViewState } from "../charts/viewState.js";
-import { ContextMenu } from "../components/index.js";
+import { Button, ContextMenu, Dialog } from "../components/index.js";
 import type { Artifact, SumpEvent } from "../events/api.js";
 import { EventFormDialog } from "../events/EventFormDialog.js";
 import { EventListDialog } from "../events/EventListDialog.js";
@@ -35,18 +35,21 @@ import { setAppearance } from "../theme/appearance.js";
 import type {
   CaptureRequest,
   LayoutChange,
+  ListedSump,
   LiveSettings,
   OpenList,
   RecordingState,
   ShellBridge,
   ShowAnswer,
   SidebarLayout,
+  SidebarTarget,
   ThemeMode,
 } from "./bridge.js";
 import { DelayDialog } from "./DelayDialog.js";
 import { NewSumpDialog } from "./NewSumpDialog.js";
 import { PreferencesDialog } from "./PreferencesDialog.js";
-import { ProjectsArea } from "./projects/ProjectsArea.js";
+import { type NodeAction, ProjectsArea } from "./projects/ProjectsArea.js";
+import { UpdateSumpDialog } from "./projects/UpdateSumpDialog.js";
 import { Sidebar } from "./Sidebar.js";
 
 /** The splitter's bounds, as the main process checks them. */
@@ -55,7 +58,7 @@ const MAX_WIDTH = 480;
 
 /** Apply a change here at once; the main process's answer follows. */
 function applyChange(layout: SidebarLayout, change: LayoutChange): SidebarLayout {
-  return { ...layout, ...change, expanded: { ...layout.expanded, ...(change.expanded ?? {}) } };
+  return { ...layout, ...change };
 }
 
 /** The shell's props. */
@@ -93,7 +96,20 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [eventsVersion, setEventsVersion] = useState(0);
   const [activeStream, setActiveStream] = useState<string | null>(null);
   const [streamsVersion, setStreamsVersion] = useState(0);
-  const streamsChanged = useCallback(() => setStreamsVersion((v) => v + 1), []);
+  // A stream or event changed: the views read again, and the window's Sump
+  // is asked again for its lists (REQ-000069-sJpO9KMY).
+  const streamsChanged = useCallback(() => {
+    setStreamsVersion((v) => v + 1);
+    void bridge.sump.active().then((s) => (s ? bridge.store?.revalidate?.(s.id) : undefined));
+  }, [bridge]);
+  // The Sump menu's Update… and its chart commands (correlate-sidebar Phase 3).
+  const [updating, setUpdating] = useState<ListedSump | null>(null);
+  /** The Sump the status bar's Uninstall Sump… asks about (REQ-000070-sJpO9KMY). */
+  const [uninstalling, setUninstalling] = useState<{ id: string; name: string } | null>(null);
+  const [chartCommand, setChartCommand] = useState<{
+    kind: "capture" | "snapshot";
+    seq: number;
+  } | null>(null);
   const logs = useLogPrefs(bridge);
   // A live view's pause countdown, held in the status bar (REQ-000031-sJpO9KMY).
   const [liveStatus, setLiveStatus] = useState("");
@@ -206,13 +222,17 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
    * a live recording is asked about first, as any switch.
    */
   const goToSump = useCallback(
-    async (sump: string) => {
+    async (sump: string): Promise<boolean> => {
       const current = await bridge.sump.active();
-      if (current?.id === sump) return;
-      if (!(await confirmAbandon("Switching to the project's Sump"))) return;
+      if (current?.id === sump) return true;
+      if (!(await confirmAbandon("Switching to the project's Sump"))) return false;
       const r = await bridge.sump.switchTo({ id: sump, confirmed: true });
-      if (!r.ok) return void bridge.status.add(r.message);
+      if (!r.ok) {
+        void bridge.status.add(r.message);
+        return false;
+      }
       streamsChanged();
+      return true;
     },
     [bridge, confirmAbandon, streamsChanged],
   );
@@ -353,10 +373,70 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     streamsChanged();
   }, [bridge, streamsChanged]);
 
+  /**
+   * A tree node's action (correlate-sidebar Phase 3, REQ-000070-sJpO9KMY): the
+   * window goes to the node's Sump (asking first if a recording runs) and
+   * stream, back to live for the chart's commands, then opens the dialog.
+   */
+  const runNode = useCallback(
+    async (name: string, target: SidebarTarget) => {
+      if (target.sump && !(await goToSump(target.sump))) return;
+      if (target.stream) {
+        const r = await bridge.stream?.setActive(target.stream);
+        if (r && !r.ok && r.message) return void bridge.status.add(r.message);
+        streamsChanged();
+      }
+      if (name === "capture-metrics" || name === "take-snapshot" || name === "use-stream")
+        backToLive();
+      if (name === "update-sump") {
+        const listed = (await bridge.sump.list()).find((s) => s.id === target.sump);
+        if (listed) setUpdating(listed);
+      }
+      if (name === "capture-metrics")
+        setChartCommand((c) => ({ kind: "capture", seq: (c?.seq ?? 0) + 1 }));
+      if (name === "take-snapshot")
+        setChartCommand((c) => ({ kind: "snapshot", seq: (c?.seq ?? 0) + 1 }));
+      if (name === "new-data-stream") setStreams("new");
+      if (name === "edit-data-streams") setStreams("edit");
+      if (name === "remove-data-stream") setRemoving(true);
+      if (name === "promote-data-stream") setPromoting(true);
+      if (name === "create-event" || name === "edit-events" || name === "edit-event")
+        void bridge.stream?.active().then(setActiveStream);
+      if (name === "create-event") setEventForm({ editing: null });
+      if (name === "edit-events") setEventList(true);
+      if (name === "edit-event" && target.event) {
+        const r = await bridge.sump.request({
+          method: "GET",
+          path: `/events/${encodeURIComponent(target.event)}`,
+        });
+        if (r.ok) setEventForm({ editing: r.value as SumpEvent });
+        else void bridge.status.add(`Could not read the event: ${r.error.message}`);
+      }
+    },
+    [bridge, goToSump, streamsChanged, backToLive],
+  );
+
+  /**
+   * The status bar's Uninstall Sump…, confirmed (REQ-000070-sJpO9KMY): the
+   * store's Delete Log Sump…, which also uninstalls a Sump in no project.
+   */
+  const uninstall = useCallback(
+    async (sump: { id: string; name: string }) => {
+      if (!bridge.store?.deleteSump)
+        return void bridge.status.add("Uninstalling a Sump is not available here.");
+      void bridge.status.add(`Uninstalling ${sump.name}…`);
+      const answer = await bridge.store.deleteSump(sump.id);
+      if (answer.message) void bridge.status.add(answer.message);
+      streamsChanged();
+    },
+    [bridge, streamsChanged],
+  );
+
   // The main window runs the actions; the detached one only asks for them.
   useEffect(() => {
     if (detached) return;
-    return bridge.sidebar.onRun((name) => {
+    return bridge.sidebar.onRun((name, target) => {
+      if (target) return void runNode(name, target);
       if (name === "new-data-stream") setStreams("new");
       if (name === "edit-data-streams") setStreams("edit");
       if (name === "remove-data-stream") setRemoving(true);
@@ -372,7 +452,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "use-selected-sump") void goToSelectedSump();
       if (name === "show-live") backToLive();
     });
-  }, [bridge, detached, closeActive, openPreferences, goToSelectedSump, backToLive]);
+  }, [bridge, detached, closeActive, openPreferences, goToSelectedSump, backToLive, runNode]);
 
   /** Keep a live setting; the field shows what the main process kept. */
   const changeLive = useCallback(
@@ -516,7 +596,6 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       layout={layout}
       detached={detached}
       onChange={change}
-      onAction={action}
       projects={
         <ProjectsArea
           bridge={bridge}
@@ -532,6 +611,9 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
             detached ? void bridge.sidebar.action("preferences") : openPreferences()
           }
           onNewSump={() => (detached ? void bridge.sidebar.action("new-sump") : setNewSump(true))}
+          onNode={(name: NodeAction, target: SidebarTarget) =>
+            detached ? void bridge.sidebar.action(name, target) : void runNode(name, target)
+          }
         />
       }
     />
@@ -563,6 +645,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
             recorded={recorded}
             onCapture={capture}
             onCaptureMode={setCaptureArmed}
+            command={chartCommand}
             onLegendMenu={analysis ? (name, x, y) => setTrackMenu({ name, x, y }) : undefined}
             analysis={analysis}
             onBackToLive={backToLive}
@@ -685,7 +768,10 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         request={bridge.sump.request}
         activeStream={activeStream}
         say={say}
-        onSaved={() => setEventsVersion((v) => v + 1)}
+        onSaved={() => {
+          setEventsVersion((v) => v + 1);
+          streamsChanged();
+        }}
         onStale={reloadEvent}
         onClose={() => setEventForm(null)}
       />
@@ -710,14 +796,55 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         onClose={() => setNewSump(false)}
         onAdded={streamsChanged}
       />
+      <UpdateSumpDialog
+        bridge={bridge}
+        sump={updating}
+        onClose={() => setUpdating(null)}
+        say={say}
+        onChanged={streamsChanged}
+      />
       <PromoteDialog
         bridge={bridge}
         open={promoting}
         onClose={() => setPromoting(false)}
         onPromoted={streamsChanged}
       />
+      <Dialog
+        id="dlg-uninstall-sump"
+        open={uninstalling !== null}
+        onClose={() => setUninstalling(null)}
+        title={uninstalling ? `Uninstall ${uninstalling.name}?` : ""}
+        actions={
+          <>
+            <Button autoFocus onClick={() => setUninstalling(null)}>
+              Cancel
+            </Button>
+            <Button
+              kind="danger"
+              onClick={() => {
+                const sump = uninstalling;
+                setUninstalling(null);
+                if (sump) void uninstall(sump);
+              }}
+            >
+              {`Uninstall ${uninstalling?.name ?? ""}`}
+            </Button>
+          </>
+        }
+      >
+        <ol className="dlg-intro pn-steps">
+          <li>{`A recording on ${uninstalling?.name ?? ""} stops and is saved first.`}</li>
+          <li>{`${uninstalling?.name ?? ""} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed.`}</li>
+          <li>{`If a project holds ${uninstalling?.name ?? ""}, it leaves the project.`}</li>
+        </ol>
+      </Dialog>
       <StatusBar
         bridge={bridge}
+        onSumpAction={(name, sump) => {
+          if (name === "new-sump") setNewSump(true);
+          else if (sump && name === "update-sump") void runNode("update-sump", { sump: sump.id });
+          else if (sump) setUninstalling(sump);
+        }}
         onStreamAction={(name) =>
           // Promote… is the pill's own (cttc's sidebar has no such entry).
           name === "promote-data-stream" ? setPromoting(true) : action(name)

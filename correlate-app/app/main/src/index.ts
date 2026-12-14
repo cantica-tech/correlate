@@ -35,7 +35,7 @@ export {
 } from "./analysis/ipc.js";
 export { APPEARANCE_CHANGED_EVENT, registerAppearanceIpc } from "./appearance.js";
 export { writeAtomic } from "./atomic.js";
-export { Auditor } from "./catalog/audit.js";
+export { Auditor, probe as probeSump } from "./catalog/audit.js";
 export { FiringsFollower } from "./events/firings.js";
 export { EVENTS_FIRED_EVENT, registerEventsIpc } from "./events/ipc.js";
 export { registerExportIpc } from "./exports/ipc.js";
@@ -53,6 +53,7 @@ export { fetchSumpLog, registerShipIpc } from "./ownlog/ship.js";
 export { registerPickerIpc } from "./picker.js";
 export { registerPreferencesIpc } from "./preferences.js";
 export { registerProvisionIpc } from "./provision/ipc.js";
+export { uninstallSump } from "./provision/manage.js";
 export { runCommand } from "./provision/runner.js";
 export { connectSsh } from "./provision/ssh.js";
 export {
@@ -72,7 +73,9 @@ export {
 } from "./sidebar.js";
 export { registerStoreIpc, STORE_CHANGED_EVENT, shownTracks } from "./store/ipc.js";
 export { migrate } from "./store/migrate.js";
+export { Monitor } from "./store/monitor.js";
 export { startStore } from "./store/start.js";
+export { recoverUninstalls } from "./store/uninstall.js";
 export { Workspace } from "./store/workspace.js";
 export { ActiveStreams, registerStreamIpc } from "./streams.js";
 export { download, logout, request, stream } from "./sump/client.js";

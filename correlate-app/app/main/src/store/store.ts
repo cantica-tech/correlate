@@ -249,7 +249,7 @@ export class ProjectStore {
    * area under `<name> (deleted YYYY-MM-DD HH-MM)` (a free name), then it
    * leaves the store. If keeping the metrics fails, the project stays.
    * Returns the orphan folder. (Stopping its work and uninstalling its Sumps
-   * come before this, in Phase 3.)
+   * come before this: `store/uninstall.ts`.)
    */
   remove(id: string): string {
     this.writable();
@@ -320,6 +320,34 @@ export class ProjectStore {
       sumps: [...p.sumps.filter((s) => s.id !== sump.id), sump],
       selectedSump: p.selectedSump ?? sump.id,
     }));
+  }
+
+  /**
+   * Change one Sump on disk at once, and in the project's unsaved copy too,
+   * whatever else is unsaved (ADR-000009: the uninstall's mark is written
+   * before the uninstall runs); `null` removes it. A Sump not saved yet
+   * changes in the unsaved copy only.
+   */
+  commitSump(id: string, sumpId: string, change: (sump: StoreSump) => StoreSump | null): void {
+    this.writable();
+    const apply = (p: StoreProject): StoreProject => {
+      const sumps = p.sumps.flatMap((s) => {
+        if (s.id !== sumpId) return [s];
+        const next = change(clone(s));
+        return next ? [next] : [];
+      });
+      const keep = sumps.some((s) => s.id === p.selectedSump);
+      return { ...p, sumps, selectedSump: keep ? p.selectedSump : (sumps[0]?.id ?? null) };
+    };
+    const saved = this.committed.projects.find((p) => p.id === id);
+    if (!saved && !this.working.has(id)) this.require(id);
+    if (saved?.sumps.some((s) => s.id === sumpId))
+      this.commit({
+        ...this.committed,
+        projects: this.committed.projects.map((p) => (p.id === id ? apply(p) : p)),
+      });
+    const unsaved = this.working.get(id);
+    if (unsaved) this.working.set(id, apply(unsaved));
   }
 
   /** Save one project's changes, or every project's; throws (the changes kept) when the write fails. */

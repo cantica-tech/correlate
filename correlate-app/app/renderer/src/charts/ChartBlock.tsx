@@ -145,6 +145,11 @@ export interface ChartBlockProps {
   onCapture?: (request: CaptureRequest) => void;
   /** Capture mode armed or not: the status bar says it (REQ-000041-sJpO9KMY). */
   onCaptureMode?: (armed: boolean) => void;
+  /**
+   * Asked from the Sump menu (correlate-sidebar Phase 3, REQ-000070): arm
+   * Capture Metrics, or open Take Snapshot… at now; each new `seq` runs once.
+   */
+  command?: { kind: "capture" | "snapshot"; seq: number } | null;
   /** What the recording has captured, banded on the live view (REQ-000040-sJpO9KMY). */
   recorded?: Recorded | null;
   /** A legend entry's right-click: the track's menu (REQ-000035-sJpO9KMY). */
@@ -201,6 +206,7 @@ export function ChartBlock({
   recorded = null,
   onCapture,
   onCaptureMode,
+  command = null,
   initialView = null,
   onViewState,
 }: ChartBlockProps) {
@@ -435,6 +441,14 @@ export function ChartBlock({
   const [armed, setArmed] = useState(false);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number; t: number } | null>(null);
   const [snapAt, setSnapAt] = useState<number | null>(null);
+  // The Sump menu's Capture Metrics and Take Snapshot…, as the time menu's.
+  const commandSeq = command?.seq;
+  const commandKind = command?.kind;
+  useEffect(() => {
+    if (commandSeq === undefined) return;
+    if (commandKind === "capture") setArmed(true);
+    else setSnapAt(Date.now());
+  }, [commandSeq, commandKind]);
   const hostShown = withHost && hostOpen;
   const onCaptureRef = useRef(onCapture);
   onCaptureRef.current = onCapture;

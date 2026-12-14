@@ -14,9 +14,7 @@ const found = SIDEBAR_CASES[name];
 const root = document.getElementById("root");
 if (root && found) {
   const noop = () => {};
-  const sidebar = (
-    <Sidebar layout={found.layout} detached={found.detached} onChange={noop} onAction={noop} />
-  );
+  const sidebar = <Sidebar layout={found.layout} detached={found.detached} onChange={noop} />;
   createRoot(root).render(
     found.detached ? (
       <div id="stage" className="detached">

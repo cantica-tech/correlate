@@ -10,14 +10,28 @@
  * window and the detached sidebar agree; every change goes through
  * `window.correlate.store`, and a refusal is said in the status bar with
  * what is unchanged.
+ *
+ * Phase 3 (REQ-000069 to REQ-000072-sJpO9KMY): each Sump's Data Streams and
+ * Events under its row, with their states (⏺ recording, ⏳ uninstalling, ⚠
+ * not answering, ⊘ disabled); the Sump, stream and event menus; Delete Log
+ * Sump… and Delete Project… uninstalling after a confirmation that lists
+ * each step. Actions that open a dialog run in the window showing the live
+ * view, on the node's Sump (`onNode`); Close Data Stream and Delete Event…
+ * are asked of the Sump from here.
  */
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ContextMenu, Dialog, type MenuEntry } from "../../components/index.js";
+import { deleteEvent, type SumpEvent } from "../../events/api.js";
 import { Icon } from "../../icons/Icon.js";
+import { pauseStream } from "../../streams/api.js";
 import type {
+  PanelNamedView,
+  PanelSumpView,
   PanelView,
   ShellBridge,
+  SidebarTarget,
   StoreAnswer,
+  SumpRequester,
   TreeNodeView,
   WorkspaceView,
 } from "../bridge.js";
@@ -40,7 +54,23 @@ export interface ProjectsAreaProps {
   onPreferences: () => void;
   /** New Log Sump…: the New Sump dialog, for the selected project. */
   onNewSump: () => void;
+  /** A node's action that opens a dialog, run on its Sump by the window showing the live view. */
+  onNode?: (action: NodeAction, target: SidebarTarget) => void;
 }
+
+/** The node actions run by the window showing the live view. */
+export type NodeAction =
+  | "update-sump"
+  | "capture-metrics"
+  | "take-snapshot"
+  | "create-event"
+  | "edit-events"
+  | "edit-event"
+  | "new-data-stream"
+  | "edit-data-streams"
+  | "remove-data-stream"
+  | "promote-data-stream"
+  | "use-stream";
 
 /** The toolbar's buttons, in the design's order. */
 const TOOLS = [
@@ -59,10 +89,67 @@ const ARCHIVES_LATER = "comes with project archives (not built yet)";
 /** What is being named: a new project, or a project renamed. */
 type Naming = { kind: "new" } | { kind: "rename"; id: string } | null;
 
-/** The project a row is in (`p:<id>`, `p:<id>/…`, `s:<id>:…`, `f:<id>:…`, `m:<id>:…`, `x:<id>:…`). */
+/** A destructive action waiting for its confirmation: what will happen, in order. */
+interface Confirming {
+  title: string;
+  steps: string[];
+  button: string;
+  run: () => Promise<void>;
+  /** The row the focus goes back to on Cancel. */
+  back: string;
+}
+
+/**
+ * The project a row is in: `p:<id>`, `p:<id>/…`, and `<kind>:<id>:…` for a
+ * Sump (`s`), its Data Streams (`ds`) and Events (`es`) nodes, a stream
+ * (`st`), an event (`ev`), a folder (`f`) or a file (`m`, `x`).
+ */
 export function projectOfRow(row: string): string | null {
-  const m = /^(?:p:([^/]+)|[sfmx]:([^:]+):)/.exec(row);
+  const m = /^(?:p:([^/]+)|(?:s|ds|es|st|ev|f|m|x):([^:]+):)/.exec(row);
   return m ? (m[1] ?? m[2] ?? null) : null;
+}
+
+/** A Sump node's parts: its kind, project, Sump, and stream or event ID. */
+export function sumpRow(
+  row: string,
+): { kind: "s" | "ds" | "es" | "st" | "ev"; project: string; sump: string; item?: string } | null {
+  const m = /^(s|ds|es|st|ev):([^:]+):([^:]+)(?::(.+))?$/.exec(row);
+  if (!m) return null;
+  const [, kind, project, sump, item] = m;
+  return {
+    kind: kind as "s" | "ds" | "es" | "st" | "ev",
+    project: project as string,
+    sump: sump as string,
+    ...(item === undefined ? {} : { item }),
+  };
+}
+
+/** A Sump's mark and state, most telling first. */
+function sumpMark(s: PanelSumpView): { mark?: string; state?: string } {
+  if (s.state === "uninstalling") return { mark: "⏳", state: "uninstalling" };
+  const parts = [
+    s.recording ? "recording" : null,
+    s.problem,
+    s.state === "needs-reconnect" ? "needs reconnect" : null,
+    s.selected ? "selected" : null,
+  ].filter((x): x is string => Boolean(x));
+  const mark = s.recording ? "⏺" : s.problem || s.state === "needs-reconnect" ? "⚠" : undefined;
+  return { mark, state: parts.length > 0 ? parts.join("; ") : undefined };
+}
+
+/** A Sump's data streams or events as rows. */
+function namedItems(
+  list: readonly PanelNamedView[],
+  row: (id: string) => string,
+  stale: boolean,
+): TreeItem[] {
+  return list.map((n) => ({
+    id: row(n.id),
+    label: n.name,
+    mark: n.disabled ? "⊘" : undefined,
+    state: n.disabled ? `disabled: ${n.disabled}` : stale ? "last known" : undefined,
+    dim: Boolean(n.disabled) || stale,
+  }));
 }
 
 /** A tree's folders and files as rows. */
@@ -103,15 +190,20 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
           children: panel.sumps.map((s) => ({
             id: `s:${panel.id}:${s.id}`,
             label: s.label,
-            mark: s.state === "needs-reconnect" ? "⚠" : undefined,
-            state:
-              s.state === "needs-reconnect"
-                ? "needs reconnect"
-                : s.state === "uninstalling"
-                  ? "uninstalling"
-                  : s.selected
-                    ? "selected"
-                    : undefined,
+            ...sumpMark(s),
+            dim: s.state === "uninstalling" || s.problem !== null,
+            children: [
+              {
+                id: `ds:${panel.id}:${s.id}`,
+                label: "Data Streams",
+                children: namedItems(s.streams, (id) => `st:${panel.id}:${s.id}:${id}`, s.stale),
+              },
+              {
+                id: `es:${panel.id}:${s.id}`,
+                label: "Events",
+                children: namedItems(s.events, (id) => `ev:${panel.id}:${s.id}:${id}`, s.stale),
+              },
+            ],
           })),
         },
         {
@@ -145,6 +237,7 @@ export function ProjectsArea({
   onShowLive,
   onPreferences,
   onNewSump,
+  onNode,
 }: ProjectsAreaProps) {
   const store = bridge.store;
   const [view, setView] = useState<WorkspaceView | null>(null);
@@ -152,8 +245,12 @@ export function ProjectsArea({
   const seen = useRef(new Set<string>());
   const [selectedRow, setSelectedRow] = useState<string | null>(null);
   const [naming, setNaming] = useState<Naming>(null);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [deleting, setDeleting] = useState<PanelView | null>(null);
+  const [menu, setMenu] = useState<{ row: string; x: number; y: number } | null>(null);
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
+  const [failedSteps, setFailedSteps] = useState<{
+    name: string;
+    steps: NonNullable<StoreAnswer["steps"]>;
+  } | null>(null);
   const [conflicts, setConflicts] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [focusRequest, setFocusRequest] = useState<{ id: string; seq: number } | null>(null);
@@ -202,6 +299,11 @@ export function ProjectsArea({
     [say],
   );
 
+  /** Requests to a node's Sump, whichever Sump the window is on. */
+  const onSump =
+    (sump: string): SumpRequester =>
+    (m) =>
+      bridge.sump.request({ ...m, sump });
   const writable = view?.mode === "writable";
   const why = view?.why ?? "The project store cannot be changed.";
   const shown = new Set(view?.panels.map((p) => p.id) ?? []);
@@ -235,8 +337,10 @@ export function ProjectsArea({
       setSelectedRow(row);
       const project = projectOfRow(row);
       if (!store || !project) return;
-      const sumpMatch = /^s:[^:]+:(.+)$/.exec(row);
-      const sump = sumpMatch?.[1];
+      const parts = sumpRow(row);
+      const sump = parts?.sump;
+      // A stream row: its Sump, then the stream, become the live view's.
+      if (parts?.kind === "st" && parts.item) onNode?.("use-stream", { sump, stream: parts.item });
       const before = view?.panels
         .find((p) => p.id === view.selected)
         ?.sumps.find((s) => s.selected);
@@ -244,7 +348,7 @@ export function ProjectsArea({
       const answer = take(await store.select(project, sump));
       if (answer?.ok && answer.sump && answer.sump !== before?.id) onUseSump(answer.sump);
     },
-    [store, view, take, onUseSump],
+    [store, view, take, onUseSump, onNode],
   );
 
   const open = useCallback(
@@ -252,6 +356,9 @@ export function ProjectsArea({
       if (!store) return;
       if (row.startsWith("p:") && !row.includes("/")) return onShowLive();
       if (row.startsWith("s:")) return onShowLive();
+      const parts = sumpRow(row);
+      if (parts?.kind === "ev" && parts.item)
+        return onNode?.("edit-event", { sump: parts.sump, event: parts.item });
       if (/^[mxo]:/.test(row)) {
         const answer = await store.open(row);
         if (!answer.ok && answer.message) say(answer.message);
@@ -259,7 +366,7 @@ export function ProjectsArea({
         for (const warning of answer.warnings) say(warning);
       }
     },
-    [store, say, onShowLive],
+    [store, say, onShowLive, onNode],
   );
 
   const commitNew = async (name: string): Promise<string | null> => {
@@ -293,10 +400,116 @@ export function ProjectsArea({
     if (!writable) return say(why);
     setNaming({ kind: "rename", id });
   };
+  /** Delete Project…: its recording, its Sumps' uninstalls and its metrics, in order (ADR-000004). */
   const askDelete = (id: string) => {
     if (!writable) return say(why);
     const panel = view?.panels.find((p) => p.id === id);
-    if (panel) setDeleting(panel);
+    if (!panel) return;
+    setConfirming({
+      title: `Delete ${panel.name}?`,
+      steps: [
+        ...panel.sumps
+          .filter((s) => s.recording)
+          .map(
+            (s) => `The recording on ${s.label} stops and is saved into ${panel.name}'s Metrics.`,
+          ),
+        ...panel.sumps.map(
+          (s) =>
+            `${s.label} is uninstalled from its host: its containers, image and data are removed.`,
+        ),
+        `Its metrics are kept, with its definition, in Orphaned metrics, in a folder named “${panel.name} (deleted …)”.`,
+        "The project leaves the project store.",
+      ],
+      button: `Delete ${panel.name}`,
+      run: () => remove(panel),
+      back: `p:${panel.id}`,
+    });
+  };
+  /** Delete Log Sump…: its recording saved, then uninstalled, then out of the project. */
+  const askDeleteSump = (panel: PanelView, sump: PanelSumpView) => {
+    if (!writable) return say(why);
+    if (sump.state === "uninstalling") return say(`${sump.label} is already being uninstalled.`);
+    setConfirming({
+      title: `Delete ${sump.label}?`,
+      steps: [
+        ...(sump.recording
+          ? [`The recording on ${sump.label} stops and is saved into ${panel.name}'s Metrics.`]
+          : []),
+        `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed.`,
+        `${sump.label} leaves ${panel.name}.`,
+      ],
+      button: `Delete ${sump.label}`,
+      run: async () => {
+        if (!store?.deleteSump) return say("Deleting a Sump is not available here.");
+        say(`Uninstalling ${sump.label}…`);
+        const answer = await store.deleteSump(sump.id);
+        setView(answer.view);
+        if (answer.message) say(answer.message);
+        focusRow(answer.ok ? `p:${panel.id}/sumps` : `s:${panel.id}:${sump.id}`);
+      },
+      back: `s:${panel.id}:${sump.id}`,
+    });
+  };
+  /** Delete Event…: asked of its Sump from here, then the Sump asked again. */
+  const askDeleteEvent = (panel: PanelView, sump: PanelSumpView, event: PanelNamedView) =>
+    setConfirming({
+      title: `Delete ${event.name}?`,
+      steps: [
+        `${sump.label} stops evaluating ${event.name}; what it fired and kept stays.`,
+        `${event.name} leaves ${panel.name}.`,
+      ],
+      button: `Delete ${event.name}`,
+      run: async () => {
+        const request = onSump(sump.id);
+        const got = await request({
+          method: "GET",
+          path: `/events/${encodeURIComponent(event.id)}`,
+        });
+        const r = got.ok
+          ? await deleteEvent(request, got.value as SumpEvent)
+          : { ok: false as const, message: got.error.message };
+        say(
+          r.ok
+            ? `Deleted the event ${event.name}.`
+            : `Could not delete ${event.name}: ${r.message}`,
+        );
+        if (store?.revalidate) take(await store.revalidate(sump.id));
+      },
+      back: `ev:${panel.id}:${sump.id}:${event.id}`,
+    });
+  /** Delete… on a disabled stream or event: out of the project only (its Sump has it no more). */
+  const askForget = (
+    sump: PanelSumpView,
+    kind: "stream" | "event",
+    item: PanelNamedView,
+    back: string,
+  ) =>
+    setConfirming({
+      title: `Delete ${item.name}?`,
+      steps: [
+        `${sump.label} no longer has ${item.name}; it leaves the project. Nothing is asked of the Sump.`,
+      ],
+      button: `Delete ${item.name}`,
+      run: async () => {
+        if (!store?.removeNamed) return;
+        const answer = take(await store.removeNamed(sump.id, kind, item.id));
+        if (answer?.ok) say(`${item.name} left the project.`);
+      },
+      back,
+    });
+  /** Close Data Stream: paused on its Sump, its selection kept. */
+  const closeStream = async (sump: PanelSumpView, stream: PanelNamedView) => {
+    const r = await pauseStream(onSump(sump.id), stream.id, true);
+    say(
+      r.ok
+        ? `Closed data stream ${stream.name}; its selection is kept`
+        : `Could not close ${stream.name}: ${r.message}`,
+    );
+  };
+  const revalidate = async (sump: PanelSumpView) => {
+    if (!store?.revalidate) return;
+    const answer = take(await store.revalidate(sump.id));
+    if (answer?.ok) say(`Asked ${sump.label} again for its data streams and events.`);
   };
   const save = async (id: string) => {
     if (!store) return;
@@ -308,11 +521,12 @@ export function ProjectsArea({
   };
   const remove = async (panel: PanelView) => {
     if (!store) return;
-    setDeleting(null);
     const panels = view?.panels ?? [];
     const at = panels.findIndex((p) => p.id === panel.id);
+    if (panel.sumps.length > 0) say(`Deleting ${panel.name}: uninstalling its Sumps…`);
     const answer = take(await store.remove(panel.id));
     if (!answer?.ok) {
+      if (answer?.steps) setFailedSteps({ name: panel.name, steps: answer.steps });
       focusRow(`p:${panel.id}`);
       return;
     }
@@ -443,13 +657,220 @@ export function ProjectsArea({
     ];
   };
 
+  /** A Sump node's panel, Sump and stream or event, from its row. */
+  const nodeOf = (row: string) => {
+    const parts = sumpRow(row);
+    const panel = parts ? view?.panels.find((p) => p.id === parts.project) : undefined;
+    const sump = parts ? panel?.sumps.find((x) => x.id === parts.sump) : undefined;
+    if (!parts || !panel || !sump) return null;
+    const list = parts.kind === "st" ? sump.streams : parts.kind === "ev" ? sump.events : [];
+    return { parts, panel, sump, item: list.find((n) => n.id === parts.item) };
+  };
+  /** Run a node's dialog on its Sump, in the window showing the live view. */
+  const node = (action: NodeAction, target: SidebarTarget) => {
+    if (!onNode) return say("Not available here.");
+    onNode(action, target);
+  };
+
+  /** The Sump node's menu (design section 3). */
+  const sumpEntries = (panel: PanelView, sump: PanelSumpView): MenuEntry[] => {
+    const busy = sump.state === "uninstalling" ? `${sump.label} is being uninstalled` : undefined;
+    const target = { sump: sump.id };
+    return [
+      {
+        label: "Update…",
+        disabled: Boolean(busy),
+        title: busy ?? `Rename ${sump.label}, or give it another SSH key`,
+        onSelect: () => node("update-sump", target),
+      },
+      {
+        label: "Delete Log Sump…",
+        danger: true,
+        disabled: Boolean(busy) || !writable,
+        title:
+          busy ??
+          (writable ? `Uninstall ${sump.label} from its host; it leaves ${panel.name}` : why),
+        onSelect: () => askDeleteSump(panel, sump),
+      },
+      "separator",
+      {
+        label: "New Log Sump…",
+        disabled: !writable,
+        title: writable ? `Install a Sump on a host over SSH; it joins ${panel.name}` : why,
+        onSelect: () => {
+          void select(`p:${panel.id}`).then(onNewSump);
+        },
+      },
+      "separator",
+      {
+        label: "Capture Metrics",
+        disabled: Boolean(busy),
+        title: busy ?? `Drag a range on ${sump.label}'s charts; saved into ${panel.name}'s Metrics`,
+        onSelect: () => node("capture-metrics", target),
+      },
+      {
+        label: "Take Snapshot…",
+        disabled: Boolean(busy),
+        title: busy ?? `A snapshot of ${sump.label} now, saved where you choose`,
+        onSelect: () => node("take-snapshot", target),
+      },
+      {
+        label: "Import Metrics File…",
+        disabled: true,
+        title: "Not available yet: comes with metric files' import",
+        onSelect: () => {},
+      },
+      "separator",
+      {
+        label: "Create Event…",
+        disabled: Boolean(busy),
+        title: busy ?? `An event ${sump.label} evaluates`,
+        onSelect: () => node("create-event", target),
+      },
+    ];
+  };
+
+  /** The menu of a row, and what it is called; null for rows without one. */
+  const menuFor = (row: string): { label: string; entries: MenuEntry[] } | null => {
+    const project = rootOf(row);
+    if (project)
+      return { label: `Project ${names.get(project) ?? ""}`, entries: menuEntries(project) };
+    const n = nodeOf(row);
+    if (n) {
+      const { parts, panel, sump, item } = n;
+      const target = { sump: sump.id };
+      if (parts.kind === "s")
+        return { label: `Sump ${sump.label}`, entries: sumpEntries(panel, sump) };
+      if (parts.kind === "ds")
+        return {
+          label: `Data Streams of ${sump.label}`,
+          entries: [
+            { label: "New Data Stream…", onSelect: () => node("new-data-stream", target) },
+            { label: "Edit Data Streams…", onSelect: () => node("edit-data-streams", target) },
+          ],
+        };
+      if (parts.kind === "es")
+        return {
+          label: `Events of ${sump.label}`,
+          entries: [
+            { label: "Create Event…", onSelect: () => node("create-event", target) },
+            { label: "Edit Events…", onSelect: () => node("edit-events", target) },
+          ],
+        };
+      if (!item) return null;
+      if (item.disabled)
+        return {
+          label: item.name,
+          entries: [
+            {
+              label: "Revalidate",
+              title: `Ask ${sump.label} again whether it has ${item.name}`,
+              onSelect: () => void revalidate(sump),
+            },
+            {
+              label: "Delete…",
+              danger: true,
+              disabled: !writable,
+              title: writable
+                ? `${item.name} leaves the project; nothing is asked of the Sump`
+                : why,
+              onSelect: () => askForget(sump, parts.kind === "st" ? "stream" : "event", item, row),
+            },
+          ],
+        };
+      if (parts.kind === "st")
+        return {
+          label: `Data stream ${item.name}`,
+          entries: [
+            {
+              label: "Close Data Stream",
+              title: "Stop collecting; what it follows is kept",
+              onSelect: () => void closeStream(sump, item),
+            },
+            {
+              label: "Remove Data Stream…",
+              danger: true,
+              title: "Stop collecting and forget the stream; its records stay",
+              onSelect: () => node("remove-data-stream", { sump: sump.id, stream: item.id }),
+            },
+            "separator",
+            {
+              label: "Promote to a Secondary Sump…",
+              title: "Make this stream's host a Sump of its own",
+              onSelect: () => node("promote-data-stream", { sump: sump.id, stream: item.id }),
+            },
+          ],
+        };
+      return {
+        label: `Event ${item.name}`,
+        entries: [
+          {
+            label: "Edit Event…",
+            onSelect: () => node("edit-event", { sump: sump.id, event: item.id }),
+          },
+          {
+            label: "Delete Event…",
+            danger: true,
+            onSelect: () => askDeleteEvent(panel, sump, item),
+          },
+        ],
+      };
+    }
+    // A file gone from disk: taken out of its project.
+    if (/^[mx]:/.test(row) && missingRows.has(row))
+      return {
+        label: "Missing file",
+        entries: [
+          {
+            label: "Remove from Project",
+            danger: true,
+            disabled: !writable,
+            title: writable ? "The file is gone; take it out of the project" : why,
+            onSelect: () => {
+              void store?.removeMissing?.(row).then((a) => {
+                if (take(a)?.ok) say("The missing file left the project.");
+              });
+            },
+          },
+        ],
+      };
+    return null;
+  };
+
+  /** Delete on a row: a project, a Sump, a stream, an event, or a disabled one. */
+  const deleteRow = (row: string) => {
+    const project = rootOf(row);
+    if (project) return askDelete(project);
+    const n = nodeOf(row);
+    if (!n) return;
+    const { parts, panel, sump, item } = n;
+    if (parts.kind === "s") return askDeleteSump(panel, sump);
+    if (!item) return;
+    if (item.disabled) return askForget(sump, parts.kind === "st" ? "stream" : "event", item, row);
+    if (parts.kind === "st") return node("remove-data-stream", { sump: sump.id, stream: item.id });
+    if (parts.kind === "ev") return askDeleteEvent(panel, sump, item);
+  };
+
+  const missingRows = useMemo(() => {
+    const out = new Set<string>();
+    const walk = (nodes: readonly TreeNodeView[]) => {
+      for (const n of nodes)
+        if (n.kind === "folder") walk(n.children);
+        else if (n.missing) out.add(n.id);
+    };
+    for (const p of view?.panels ?? []) walk(p.metrics);
+    return out;
+  }, [view]);
+
+  function rootOf(row: string) {
+    return row.startsWith("p:") && !row.includes("/") ? row.slice(2) : null;
+  }
   const names = useMemo(() => {
     const m = new Map<string, string>();
     for (const p of view?.panels ?? []) m.set(p.id, p.name);
     return m;
   }, [view]);
 
-  if (!store) return null;
   const toggle = (id: string, isOpen: boolean) =>
     setExpanded((e) => {
       const next = new Set(e);
@@ -457,9 +878,8 @@ export function ProjectsArea({
       else next.delete(id);
       return next;
     });
-  const rootOf = (row: string) =>
-    row.startsWith("p:") && !row.includes("/") ? row.slice(2) : null;
   const inert = naming !== null;
+  if (!store) return null;
 
   const toolbarEl = (
     <div
@@ -565,13 +985,9 @@ export function ProjectsArea({
                 const id = rootOf(row);
                 if (id) startRename(id);
               }}
-              onDelete={(row) => {
-                const id = rootOf(row);
-                if (id) askDelete(id);
-              }}
+              onDelete={deleteRow}
               onMenu={(row, x, y) => {
-                const id = rootOf(row);
-                if (id) setMenu({ id, x, y });
+                if (menuFor(row)) setMenu({ row, x, y });
               }}
               inert={inert && !editing}
               focusRequest={
@@ -611,13 +1027,13 @@ export function ProjectsArea({
           inert={inert}
         />
       </section>
-      {menu ? (
+      {menu && menuFor(menu.row) ? (
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          label={`Project ${names.get(menu.id) ?? ""}`}
+          label={menuFor(menu.row)?.label ?? ""}
           onClose={() => setMenu(null)}
-          entries={menuEntries(menu.id)}
+          entries={menuFor(menu.row)?.entries ?? []}
         />
       ) : null}
       {loading ? (
@@ -631,44 +1047,65 @@ export function ProjectsArea({
         />
       ) : null}
       <Dialog
-        id="dlg-delete-project"
-        open={deleting !== null}
+        id="dlg-confirm-delete"
+        open={confirming !== null}
         onClose={() => {
-          const was = deleting;
-          setDeleting(null);
-          if (was) focusRow(`p:${was.id}`);
+          const was = confirming;
+          setConfirming(null);
+          if (was) focusRow(was.back);
         }}
-        title={`Delete ${deleting?.name ?? "the project"}?`}
+        title={confirming?.title ?? ""}
         actions={
           <>
             <Button
               autoFocus
               onClick={() => {
-                const was = deleting;
-                setDeleting(null);
-                if (was) focusRow(`p:${was.id}`);
+                const was = confirming;
+                setConfirming(null);
+                if (was) focusRow(was.back);
               }}
             >
               Cancel
             </Button>
-            <Button kind="danger" onClick={() => deleting && void remove(deleting)}>
-              Delete {deleting?.name}
+            <Button
+              kind="danger"
+              onClick={() => {
+                const was = confirming;
+                setConfirming(null);
+                if (was) void was.run();
+              }}
+            >
+              {confirming?.button}
             </Button>
           </>
         }
       >
         <ol className="dlg-intro pn-steps">
-          {(deleting?.sumps ?? []).map((s) => (
-            <li key={s.id}>
-              {s.label} leaves the project; it stays installed on its host and in the Sump list.
+          {(confirming?.steps ?? []).map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      </Dialog>
+      <Dialog
+        id="dlg-delete-steps"
+        open={failedSteps !== null}
+        onClose={() => setFailedSteps(null)}
+        title={`${failedSteps?.name ?? "The project"} was not deleted`}
+        actions={
+          <Button autoFocus kind="primary" onClick={() => setFailedSteps(null)}>
+            OK
+          </Button>
+        }
+      >
+        <ol className="dlg-intro pn-steps">
+          {(failedSteps?.steps ?? []).map((step) => (
+            <li key={step.what} data-ok={String(step.ok)}>
+              {step.ok ? "✓" : "✗"} {step.what}
+              {step.message ? `: ${step.message}` : ""}
             </li>
           ))}
-          <li>
-            Its metrics are kept, with its definition, in Orphaned metrics, in a folder named “
-            {deleting?.name} (deleted …)”.
-          </li>
-          <li>The project leaves the project store.</li>
         </ol>
+        <p className="dlg-intro">The project stays; the Sumps already uninstalled have left it.</p>
       </Dialog>
       <Dialog
         id="dlg-store-conflict"

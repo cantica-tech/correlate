@@ -12,11 +12,23 @@
  *   path it chose: `fileOf` gives back only a file the tree holds.
  * - The selected project's Sump is the window's (br-SUMP-000010-sJpO9KMY):
  *   a Sump of another project is never offered (br-PROJ-000004-sJpO9KMY).
+ * - Each Sump's data streams and events (Phase 3, REQ-000069 and
+ *   REQ-000072-sJpO9KMY) are the store's last known lists, merged with what
+ *   the Sump last answered (`applyLists`): what it adds joins the store; what
+ *   it no longer has is shown disabled, never deleted (br-PROJ-000008).
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { kindOf } from "../opened.js";
-import { newId, type StoreProject, type StoreSump, type Track, type Tracks } from "./schema.js";
+import { freeEntry } from "./metrics.js";
+import {
+  type Named,
+  newId,
+  type StoreProject,
+  type StoreSump,
+  type Track,
+  type Tracks,
+} from "./schema.js";
 import { type ProjectStore, StoreError, type StoreMode, type StoreProblem } from "./store.js";
 
 /** A metric file in a tree. */
@@ -43,12 +55,30 @@ export interface TreeFolder {
 /** A node of a tree. */
 export type TreeNode = TreeFile | TreeFolder;
 
+/** A data stream or an event under a Sump. */
+export interface PanelNamed {
+  id: string;
+  name: string;
+  /** Why it is disabled: its Sump answered without it (br-PROJ-000008). */
+  disabled?: string;
+}
+
 /** A Sump in a panel. */
 export interface PanelSump {
   id: string;
   label: string;
   state: StoreSump["state"];
   selected: boolean;
+  /** The lifecycle's state (`active`, `unreachable`, …), if the catalog knows it. */
+  live: string | null;
+  /** Why it is not usable now: unreachable, or its login failed. */
+  problem: string | null;
+  /** A recording runs (or waits to be saved) on it. */
+  recording: boolean;
+  /** Its lists are the last known ones: the Sump has not answered this run. */
+  stale: boolean;
+  streams: PanelNamed[];
+  events: PanelNamed[];
 }
 
 /** A loaded project. */
@@ -76,7 +106,39 @@ export interface WorkspaceView {
 export interface WorkspaceDeps {
   /** The label of a Sump a recording runs on, if one of `sumps` has one. */
   recordingOn?: (sumps: readonly string[]) => string | null;
+  /** The Sump a recording runs on (or waits to be saved from), if any. */
+  recordingSump?: () => string | null;
+  /** A Sump's lifecycle state and its reason (br-SUMP-000011). */
+  sumpState?: (id: string) => { state: string; reason: string } | undefined;
   exists?: (file: string) => boolean;
+}
+
+/** A Sump's lists as it last answered. */
+export interface SumpLists {
+  streams: Named[];
+  events: Named[];
+}
+
+/** Stored and answered, by ID: the stored order, then what the Sump added. */
+function merged(
+  stored: readonly Named[],
+  got: readonly Named[],
+): { list: Named[]; changed: boolean } {
+  let changed = false;
+  const list = stored.map((n) => {
+    const g = got.find((x) => x.id === n.id);
+    if (g && g.name !== n.name) {
+      changed = true;
+      return { id: n.id, name: g.name };
+    }
+    return n;
+  });
+  for (const g of got)
+    if (!stored.some((n) => n.id === g.id)) {
+      list.push({ id: g.id, name: g.name });
+      changed = true;
+    }
+  return { list, changed };
 }
 
 /** A project's change on disk, while it has unsaved changes here. */
@@ -139,6 +201,10 @@ function place(nodes: TreeNode[], folder: string, file: TreeFile): void {
 /** The panels, the selection and the trees over a store. */
 export class Workspace {
   private readonly exists: (file: string) => boolean;
+  /** What each Sump last answered, this run. */
+  private readonly answered = new Map<string, SumpLists>();
+  /** Why a Sump could not be asked (its login failed, it is not connected). */
+  private readonly problems = new Map<string, string>();
 
   constructor(
     readonly store: ProjectStore,
@@ -194,6 +260,18 @@ export class Workspace {
 
   private panel(p: StoreProject, isSelected: boolean): PanelView {
     const metrics = scanFolder(this.store.metrics.projectDir(p.name), (rel) => `m:${p.id}:${rel}`);
+    // A metric file the project keeps data for, gone from disk (br-PROJ-000008).
+    const root = this.store.metrics.projectDir(p.name);
+    for (const m of p.metrics) {
+      if (this.exists(path.join(root, ...m.path.split("/")))) continue;
+      const at = m.path.lastIndexOf("/");
+      place(metrics, at < 0 ? "" : m.path.slice(0, at), {
+        kind: "file",
+        id: `m:${p.id}:${m.path}`,
+        name: at < 0 ? m.path : m.path.slice(at + 1),
+        missing: `${m.path} is not on disk any more`,
+      });
+    }
     for (const x of p.external) {
       const file: TreeFile = {
         kind: "file",
@@ -208,14 +286,140 @@ export class Workspace {
       id: p.id,
       name: p.name,
       dirty: this.store.isDirty(p.id),
-      sumps: p.sumps.map((s) => ({
-        id: s.id,
-        label: s.label,
-        state: s.state,
-        selected: isSelected && s.id === p.selectedSump,
-      })),
+      sumps: p.sumps.map((s) => this.sumpView(s, isSelected && s.id === p.selectedSump)),
       metrics,
     };
+  }
+
+  private sumpView(s: StoreSump, selected: boolean): PanelSump {
+    const live = this.deps.sumpState?.(s.id);
+    const answered = this.answered.get(s.id);
+    const problem =
+      this.problems.get(s.id) ??
+      (live?.state === "unreachable" ? `Not answering: ${live.reason}` : null) ??
+      (live?.state === "retired" ? "Uninstalled: it is not in the Sump list any more." : null);
+    const rows = (stored: Named[], got: Named[] | undefined, what: string): PanelNamed[] =>
+      merged(stored, got ?? []).list.map((n) =>
+        got && !got.some((g) => g.id === n.id)
+          ? {
+              ...n,
+              disabled: `${s.label} no longer has this ${what}: Revalidate once it is back, or delete it from the project.`,
+            }
+          : { ...n },
+      );
+    return {
+      id: s.id,
+      label: s.label,
+      state: s.state,
+      selected,
+      live: live?.state ?? null,
+      problem,
+      recording: this.deps.recordingSump?.() === s.id,
+      stale: answered === undefined || problem !== null,
+      streams: rows(s.streams, answered?.streams, "data stream"),
+      events: rows(s.events, answered?.events, "event"),
+    };
+  }
+
+  /** The Sumps of the loaded panels, in order. */
+  panelSumps(): string[] {
+    return this.panels().flatMap((id) => this.store.get(id)?.sumps.map((s) => s.id) ?? []);
+  }
+
+  /**
+   * What a Sump answered (REQ-000069-sJpO9KMY): its new data streams and
+   * events join its project's lists, kept at once unless the project has
+   * unsaved changes; those it no longer has are shown disabled, never
+   * removed (br-PROJ-000008). False when no project holds the Sump.
+   */
+  applyLists(sump: string, lists: SumpLists): boolean {
+    const owner = this.store.ownerOfSump(sump);
+    if (!owner) return false;
+    this.answered.set(sump, lists);
+    this.problems.delete(sump);
+    const stored = owner.sumps.find((s) => s.id === sump);
+    if (!stored || this.store.mode !== "writable") return true;
+    const streams = merged(stored.streams, lists.streams);
+    const events = merged(stored.events, lists.events);
+    if (streams.changed || events.changed)
+      this.keepNow(owner.id, (p) => ({
+        ...p,
+        sumps: p.sumps.map((s) =>
+          s.id === sump ? { ...s, streams: streams.list, events: events.list } : s,
+        ),
+      }));
+    return true;
+  }
+
+  /** Why a Sump could not be asked; `null` once it answers again. */
+  sumpProblem(sump: string, problem: string | null): void {
+    if (problem === null) this.problems.delete(sump);
+    else this.problems.set(sump, problem);
+  }
+
+  /**
+   * Delete a disabled data stream or event from its project (the Sump has
+   * it no more); refused for one the Sump still has.
+   */
+  removeNamed(sump: string, kind: "stream" | "event", id: string): void {
+    const owner = this.store.ownerOfSump(sump);
+    const stored = owner?.sumps.find((s) => s.id === sump);
+    if (!owner || !stored) throw new StoreError("That Sump is not in a project any more.");
+    const view = this.sumpView(stored, false);
+    const row = (kind === "stream" ? view.streams : view.events).find((n) => n.id === id);
+    if (!row) throw new StoreError("That is not in the project any more.");
+    if (!row.disabled)
+      throw new StoreError(
+        kind === "stream"
+          ? "The Sump still has this data stream: use Remove Data Stream… to remove it."
+          : "The Sump still has this event: use Delete Event… to delete it.",
+      );
+    const key = kind === "stream" ? "streams" : "events";
+    this.keepNow(owner.id, (p) => ({
+      ...p,
+      sumps: p.sumps.map((s) =>
+        s.id === sump ? { ...s, [key]: s[key].filter((n) => n.id !== id) } : s,
+      ),
+    }));
+  }
+
+  /** Take a file gone from disk out of its project (its kept data, or its external entry). */
+  removeMissing(fileId: string): void {
+    const [kind, projectId, ...rest] = fileId.split(":");
+    const project = this.store.get(projectId ?? "");
+    const tail = rest.join(":");
+    if (!project || (kind !== "m" && kind !== "x"))
+      throw new StoreError("That file is not in a project.");
+    const file =
+      kind === "x"
+        ? project.external.find((x) => x.id === tail)?.path
+        : path.join(this.store.metrics.projectDir(project.name), ...tail.split("/"));
+    if (!file) throw new StoreError("That file is not in the project any more.");
+    if (this.exists(file)) throw new StoreError("That file is on disk: it is not missing.");
+    this.keepNow(project.id, (p) =>
+      kind === "x"
+        ? { ...p, external: p.external.filter((x) => x.id !== tail) }
+        : { ...p, metrics: p.metrics.filter((m) => m.path !== tail) },
+    );
+  }
+
+  /** Change a project, kept at once unless it already has unsaved changes. */
+  private keepNow(id: string, change: (p: StoreProject) => StoreProject): void {
+    const wasDirty = this.store.isDirty(id);
+    this.store.update(id, change);
+    if (!wasDirty && this.store.mode === "writable") this.store.save(id);
+  }
+
+  /**
+   * Where a capture or a recording from `sump` is saved (REQ-000068-sJpO9KMY):
+   * a free name in the folder of the project the Sump belongs to, else the
+   * selected project's (a file's slice); null with neither (the user is asked).
+   */
+  saveTarget(sump: string | null, name: string): string | null {
+    const project = (sump ? this.store.ownerOfSump(sump) : undefined) ?? this.selectedProject();
+    if (!project) return null;
+    const dir = this.store.metrics.ensure(project.name);
+    return path.join(dir, freeEntry(dir, name));
   }
 
   /** Keep the panels and the selection. */
@@ -268,9 +472,7 @@ export class Workspace {
 
   /** A project's selected Sump; kept at once unless the project has unsaved changes. */
   private setSelectedSump(id: string, sump: string): void {
-    const wasDirty = this.store.isDirty(id);
-    this.store.update(id, (p) => ({ ...p, selectedSump: sump }));
-    if (!wasDirty && this.store.mode === "writable") this.store.save(id);
+    this.keepNow(id, (p) => ({ ...p, selectedSump: sump }));
   }
 
   /** Rename a project; its folder follows. */
@@ -425,6 +627,9 @@ export class Workspace {
     const project = this.selectedProject();
     if (!project || this.store.mode !== "writable") return;
     if (this.entryOf(project, file)) return;
+    // Already in a project's folder, or the orphaned area: it is in its tree.
+    const root = path.resolve(this.store.metrics.root);
+    if (path.resolve(file).startsWith(root + path.sep)) return;
     this.store.update(project.id, (p) => ({
       ...p,
       external: [

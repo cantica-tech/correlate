@@ -9,20 +9,11 @@ const base: SidebarLayout = {
   lastDock: "left",
   width: 210,
   collapsed: false,
-  expanded: { sump: true, events: false },
 };
 
 export const SIDEBAR_CASES: Record<string, { layout: SidebarLayout; detached?: boolean }> = {
   open: { layout: base },
   rail: { layout: { ...base, collapsed: true } },
-  right: {
-    layout: {
-      ...base,
-      dock: "right",
-      lastDock: "right",
-      width: 260,
-      expanded: { sump: false, events: true },
-    },
-  },
+  right: { layout: { ...base, dock: "right", lastDock: "right", width: 260 } },
   detached: { layout: { ...base, dock: "detached" }, detached: true },
 };

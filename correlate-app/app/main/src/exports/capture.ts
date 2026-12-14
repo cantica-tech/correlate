@@ -88,8 +88,12 @@ export function captureName(from: number): string {
 
 /** What capturing needs. */
 export interface CaptureDeps {
-  /** The save dialog: the chosen path, or null when cancelled. */
-  askSave: (suggested: string) => Promise<string | null>;
+  /**
+   * Where to write: the project's folder (REQ-000068-sJpO9KMY), or the save
+   * dialog's choice; null when cancelled. `view` says whose project: the live
+   * Sump's, or the selected one's for a slice of the shown file.
+   */
+  askSave: (suggested: string, view: "live" | "file") => Promise<string | null>;
   /** The range from the window's Sump: `/records/segment`'s answer. */
   fetchSegment: (
     query: Record<string, string>,
@@ -109,7 +113,7 @@ export type CaptureResult =
 export async function capture(request: CaptureRequest, deps: CaptureDeps): Promise<CaptureResult> {
   const file = request.view === "file" ? deps.shownFile() : undefined;
   if (request.view === "file" && !file) return { ok: false, message: "this window shows no file" };
-  const path = await deps.askSave(captureName(request.from));
+  const path = await deps.askSave(captureName(request.from), request.view);
   if (!path) return { ok: false, cancelled: true };
   try {
     let data: SegmentData;

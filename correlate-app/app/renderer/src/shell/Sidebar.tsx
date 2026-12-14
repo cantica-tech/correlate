@@ -4,14 +4,13 @@
  * rules in `shell.css` style it. It draws a layout and reports what the user
  * asks for; the main process keeps the layout. Under the dock controls, the
  * project panels and their toolbar (correlate-sidebar Phase 2,
- * REQ-000064-sJpO9KMY), then the Sump and Events sections until Phase 3
- * moves their entries to the tree.
+ * REQ-000064-sJpO9KMY); the Sump and Events sections went to the tree's
+ * node menus (Phase 3, REQ-000070-sJpO9KMY).
  */
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "../icons/Icon.js";
 import type { LayoutChange, SidebarLayout } from "./bridge.js";
 import { railArrow } from "./rail.js";
-import { AVAILABLE, type Entry, NOT_YET, SECTIONS, SEPARATOR } from "./sections.js";
 
 export { railArrow };
 
@@ -21,9 +20,6 @@ export interface SidebarProps {
   /** In the detached window: Bring Back in place of the dock controls. */
   detached?: boolean;
   onChange: (change: LayoutChange) => void;
-  onAction: (action: string) => void;
-  /** The actions that work; the others are disabled. */
-  available?: ReadonlySet<string>;
   /** The toolbar and the project panels (correlate-sidebar Phase 2), under the dock controls. */
   projects?: ReactNode;
 }
@@ -34,30 +30,7 @@ const DOCKS = [
 ] as const;
 
 /** The sidebar. */
-export function Sidebar({
-  layout,
-  detached = false,
-  onChange,
-  onAction,
-  available = AVAILABLE,
-  projects,
-}: SidebarProps) {
-  const entry = (e: Entry) => {
-    const works = available.has(e.action);
-    return (
-      <button
-        type="button"
-        key={e.action}
-        data-action={e.action}
-        disabled={!works}
-        title={works ? e.title : `${e.title} (${NOT_YET})`}
-        onClick={() => onAction(e.action)}
-      >
-        <Icon name={e.icon} className="ab-icon" />
-        {e.label}
-      </button>
-    );
-  };
+export function Sidebar({ layout, detached = false, onChange, projects }: SidebarProps) {
   const style: CSSProperties | undefined =
     !detached && !layout.collapsed && layout.dock !== "detached"
       ? { width: `${layout.width}px` }
@@ -120,34 +93,6 @@ export function Sidebar({
         )}
       </div>
       {projects}
-      {SECTIONS.map((section) => {
-        const open = layout.expanded[section.id];
-        return (
-          <div
-            className="ab-group"
-            data-section={section.id}
-            data-expanded={String(open)}
-            key={section.id}
-          >
-            <button
-              type="button"
-              className="ab-group-header"
-              aria-expanded={open}
-              onClick={() => onChange({ expanded: { [section.id]: !open } })}
-            >
-              <Icon name={section.icon} className="ab-group-icon" />
-              <span className="ab-group-title">{section.title}</span>
-              <span className="ab-chevron">▾</span>
-            </button>
-            <div className="ab-group-body" hidden={!open}>
-              {section.entries.map((e, i) =>
-                // biome-ignore lint/suspicious/noArrayIndexKey: separators have no identity but their place.
-                e === SEPARATOR ? <div className="ab-sep" key={`sep-${i}`} /> : entry(e),
-              )}
-            </div>
-          </div>
-        );
-      })}
     </aside>
   );
 }

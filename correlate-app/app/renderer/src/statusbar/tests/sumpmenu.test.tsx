@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+/**
+ * The Sump pill's menu (correlate-sidebar Phase 3, REQ-000070-sJpO9KMY): New
+ * Sump…, Edit Sump… and Uninstall Sump… work once the shell runs them, the
+ * last two on this window's Sump and disabled without one; without the shell
+ * they stay disabled, saying they are not available yet.
+ */
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ShellBridge } from "../../shell/bridge.js";
+import { StatusBar, type StatusBarProps } from "../StatusBar.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+const bridge = (active: { id: string; name: string } | null) =>
+  ({
+    status: {
+      visible: async () => true,
+      history: async () => [],
+      onVisibility: () => () => {},
+      onNotice: () => () => {},
+      add: async () => ({ ok: true }),
+      clear: async () => ({ ok: true }),
+    },
+    sump: {
+      active: async () => active,
+      states: async () => [],
+      onState: () => () => {},
+      list: async () => [],
+    },
+  }) as unknown as ShellBridge;
+
+async function openMenu(
+  props: Partial<StatusBarProps>,
+  active: { id: string; name: string } | null,
+) {
+  await act(async () => root.render(<StatusBar bridge={bridge(active)} {...props} />));
+  const pill = host.querySelector<HTMLButtonElement>("#server-status-btn");
+  await act(async () => {
+    pill?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }));
+  });
+  const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  return (label: string) => entries.find((e) => e.textContent === label);
+}
+
+describe("REQ-000070-sJpO9KMY: the Sump pill's menu", () => {
+  it("runs New, Edit and Uninstall on this window's Sump", async () => {
+    const ran: [string, string | undefined][] = [];
+    const entry = await openMenu(
+      { onSumpAction: (name, sump) => void ran.push([name, sump?.id]) },
+      { id: "s1", name: "Lab" },
+    );
+    for (const label of ["New Sump…", "Edit Sump…", "Uninstall Sump…"]) {
+      expect(entry(label)?.disabled).toBe(false);
+    }
+    await act(async () => entry("Uninstall Sump…")?.click());
+    expect(ran).toEqual([["uninstall-sump", "s1"]]);
+  });
+
+  it("disables Edit and Uninstall with no Sump in the window, New still works", async () => {
+    const entry = await openMenu({ onSumpAction: () => {} }, null);
+    expect(entry("New Sump…")?.disabled).toBe(false);
+    expect(entry("Edit Sump…")?.disabled).toBe(true);
+    expect(entry("Uninstall Sump…")?.title).toBe("Remove a Sump (no Sump in this window)");
+  });
+
+  it("keeps them disabled, not available yet, without the shell", async () => {
+    const entry = await openMenu({}, { id: "s1", name: "Lab" });
+    expect(entry("New Sump…")?.disabled).toBe(true);
+    expect(entry("New Sump…")?.title).toBe("Provision a Sump (Not available yet)");
+  });
+});

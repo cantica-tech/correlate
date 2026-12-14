@@ -289,3 +289,115 @@ describe("deletion and Refresh", () => {
     expect(ws.view().panels[0]?.dirty).toBe(false);
   });
 });
+
+describe("Phase 3: a Sump's streams and events (REQ-000069, br-PROJ-000008-sJpO9KMY)", () => {
+  const lists = (streams: string[], events: string[] = []) => ({
+    streams: streams.map((s) => ({ id: `str-${s}`, name: s })),
+    events: events.map((e) => ({ id: `evt-${e}`, name: e })),
+  });
+  const setup = (deps = {}) => {
+    const store = openStore();
+    const ws = new Workspace(store, deps);
+    const p = ws.create("Payments");
+    store.addSump(p.id, sump("s1"));
+    store.save(p.id);
+    return { store, ws, p };
+  };
+  const sumpOf = (ws: Workspace) => ws.view().panels[0]?.sumps[0];
+
+  it("shows the last known lists, stale, until the Sump answers; what it adds is kept at once", () => {
+    const { ws, store, p } = setup();
+    expect(sumpOf(ws)).toMatchObject({ stale: true, streams: [], events: [] });
+    expect(ws.applyLists("s1", lists(["api", "db"], ["slow"]))).toBe(true);
+    expect(sumpOf(ws)).toMatchObject({
+      stale: false,
+      streams: [{ name: "api" }, { name: "db" }],
+      events: [{ name: "slow" }],
+    });
+    expect(store.isDirty(p.id)).toBe(false);
+    expect(new Workspace(openStore()).view().panels[0]?.sumps[0]?.streams).toHaveLength(2);
+  });
+
+  it("shows disabled, never deletes, what the Sump no longer has; back once it answers with it", () => {
+    const { ws } = setup();
+    ws.applyLists("s1", lists(["api", "db"], ["slow"]));
+    ws.applyLists("s1", lists(["api"]));
+    const s = sumpOf(ws);
+    expect(s?.streams.map((n) => [n.name, Boolean(n.disabled)])).toEqual([
+      ["api", false],
+      ["db", true],
+    ]);
+    expect(s?.streams[1]?.disabled).toMatch(/deploy@s1 no longer has this data stream: Revalidate/);
+    expect(s?.events[0]?.disabled).toBeTruthy();
+    ws.applyLists("s1", lists(["api", "db"], ["slow"]));
+    expect(sumpOf(ws)?.streams.every((n) => !n.disabled)).toBe(true);
+  });
+
+  it("deletes a disabled stream from the project only, and refuses one the Sump still has", () => {
+    const { ws } = setup();
+    ws.applyLists("s1", lists(["api", "db"]));
+    expect(() => ws.removeNamed("s1", "stream", "str-api")).toThrow(/Remove Data Stream/);
+    ws.applyLists("s1", lists(["api"]));
+    ws.removeNamed("s1", "stream", "str-db");
+    expect(sumpOf(ws)?.streams.map((n) => n.name)).toEqual(["api"]);
+  });
+
+  it("says why a Sump could not be asked, and its lifecycle's state and recording", () => {
+    let recordingOn: string | null = null;
+    const { ws } = setup({
+      sumpState: () => ({ state: "unreachable", reason: "timed out after 5 s" }),
+      recordingSump: () => recordingOn,
+    });
+    expect(sumpOf(ws)).toMatchObject({
+      live: "unreachable",
+      problem: "Not answering: timed out after 5 s",
+      recording: false,
+    });
+    ws.sumpProblem("s1", "Could not log in: key refused");
+    recordingOn = "s1";
+    expect(sumpOf(ws)).toMatchObject({ problem: "Could not log in: key refused", recording: true });
+  });
+
+  it("shows a kept metric file gone from disk, which can then be taken out of the project", () => {
+    const { ws, store, p } = setup();
+    touch(metrics("Payments", "a.recording"));
+    ws.setTrack(metrics("Payments", "a.recording"), "web", { delaySecs: 2 });
+    store.save(p.id);
+    rmSync(metrics("Payments", "a.recording"));
+    const file = ws.view().panels[0]?.metrics[0] as TreeFile;
+    expect(file).toMatchObject({
+      name: "a.recording",
+      missing: "a.recording is not on disk any more",
+    });
+    expect(ws.fileOf(file.id)).toBeNull();
+    ws.removeMissing(file.id);
+    expect(ws.view().panels[0]?.metrics).toEqual([]);
+    touch(metrics("Payments", "b.recording"));
+    expect(() => ws.removeMissing(`m:${p.id}:b.recording`)).toThrow(/not missing/);
+  });
+});
+
+describe("Phase 3: where captures and recordings are saved (REQ-000068-sJpO9KMY)", () => {
+  it("into the Sump's own project under a free name, else the selected project's, else nowhere", () => {
+    const store = openStore();
+    const ws = new Workspace(store);
+    expect(ws.saveTarget("s1", "run.recording")).toBeNull();
+    const a = ws.create("Payments");
+    store.addSump(a.id, sump("s1"));
+    ws.create("Billing");
+    touch(metrics("Payments", "run.recording"));
+    expect(ws.saveTarget("s1", "run.recording")).toBe(metrics("Payments", "run (2).recording"));
+    expect(ws.saveTarget(null, "cut.recording")).toBe(metrics("Billing", "cut.recording"));
+    expect(ws.saveTarget("free", "cut.recording")).toBe(metrics("Billing", "cut.recording"));
+  });
+
+  it("never adds a file saved in another project's folder to the selected one", () => {
+    const store = openStore();
+    const ws = new Workspace(store);
+    ws.create("Payments");
+    const b = ws.create("Billing");
+    touch(metrics("Payments", "run.recording"));
+    ws.addFile(metrics("Payments", "run.recording"));
+    expect(store.get(b.id)?.external).toEqual([]);
+  });
+});

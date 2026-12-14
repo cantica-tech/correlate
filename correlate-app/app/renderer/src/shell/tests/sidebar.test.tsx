@@ -1,9 +1,10 @@
 /**
  * The sidebar (REQ-000021-sJpO9KMY Requirement 1): cttc's markup with the
- * sections decided in FEAT-000022-sJpO9KMY, less those correlate-sidebar's
- * Phase 2 moved (FEAT-000070-sJpO9KMY: the Projects section gave way to the
- * project panels, Preferences to their toolbar, About and Quit to the
- * menus), and `shell.css` held to cttc's rules.
+ * sections decided in FEAT-000022-sJpO9KMY gone: correlate-sidebar's Phase 2
+ * moved the Projects section to the project panels, Preferences to their
+ * toolbar, About and Quit to the menus (FEAT-000070-sJpO9KMY), and Phase 3
+ * the Sump and Events sections to the tree's node menus
+ * (REQ-000070-sJpO9KMY); `shell.css` is held to cttc's rules.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -13,7 +14,6 @@ import { describe, expect, it } from "vitest";
 import { bare, cssBlocks, cttcRules } from "../../testing/cttcCss.js";
 import type { SidebarLayout } from "../bridge.js";
 import { railArrow, Sidebar } from "../Sidebar.js";
-import { SECTIONS, SEPARATOR } from "../sections.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const noop = () => {};
@@ -22,34 +22,19 @@ const base: SidebarLayout = {
   lastDock: "left",
   width: 210,
   collapsed: false,
-  expanded: { sump: true, events: false },
 };
 const html = (layout: SidebarLayout, detached = false) =>
-  renderToStaticMarkup(
-    <Sidebar layout={layout} detached={detached} onChange={noop} onAction={noop} />,
-  );
+  renderToStaticMarkup(<Sidebar layout={layout} detached={detached} onChange={noop} />);
 
 describe("br-STYLE-000001-sJpO9KMY: the sidebar", () => {
-  it("has the decided sections and entries, in order", () => {
-    expect(SECTIONS.map((s) => s.title)).toEqual(["Sump", "Events"]);
-    const labels = SECTIONS.map((s) => s.entries.map((e) => (e === SEPARATOR ? "—" : e.label)));
-    expect(labels).toEqual([
-      [
-        "New Sump…",
-        "Edit Sump…",
-        "Uninstall Sump…",
-        "—",
-        "New Data Stream…",
-        "Edit Data Streams…",
-        "Close Data Streams",
-        "Remove Data Stream…",
-        "—",
-      ],
-      ["Create Event…", "Edit Events…", "—"],
-    ]);
+  it("has no sections left: the tree's node menus hold their entries", () => {
+    const out = html(base);
+    expect(out).not.toContain("ab-group");
+    for (const a of ["new-sump", "edit-sump", "uninstall-sump", "create-event", "preferences"])
+      expect(out).not.toContain(`data-action="${a}"`);
   });
 
-  it("is cttc's markup, its width inline, an open section's body shown", () => {
+  it("is cttc's markup, its width inline", () => {
     const out = html(base);
     expect(out).toMatch(/^<aside id="action-bar" data-collapsed="false" style="width:210px">/);
     expect(out).toContain(
@@ -59,37 +44,13 @@ describe("br-STYLE-000001-sJpO9KMY: the sidebar", () => {
     expect(out).toContain(
       'data-dock-to="detached" data-current="false" title="Detach into its own window">⧉</button>',
     );
-    expect(out).toContain(
-      '<div class="ab-group" data-section="sump" data-expanded="true"><button type="button" class="ab-group-header" aria-expanded="true"><span class="icon ab-group-icon" aria-hidden="true">',
-    );
-    expect(out).toContain(
-      '<span class="ab-group-title">Sump</span><span class="ab-chevron">▾</span></button><div class="ab-group-body">',
-    );
-    expect(out).toContain('<div class="ab-group-body" hidden="">');
   });
 
-  it("puts the project panels under the dock controls, before the sections", () => {
+  it("puts the project panels under the dock controls", () => {
     const out = renderToStaticMarkup(
-      <Sidebar
-        layout={base}
-        onChange={noop}
-        onAction={noop}
-        projects={<div className="pn-area">panels</div>}
-      />,
+      <Sidebar layout={base} onChange={noop} projects={<div className="pn-area">panels</div>} />,
     );
     expect(out.indexOf('class="pn-area"')).toBeGreaterThan(out.indexOf("ab-dock-controls"));
-    expect(out.indexOf('class="pn-area"')).toBeLessThan(out.indexOf('data-section="sump"'));
-  });
-
-  it("disables what is not built yet, saying so; Preferences, About and Quit have left it", () => {
-    const out = html(base);
-    expect(out).toContain(
-      '<button type="button" data-action="edit-sump" disabled="" title="Rename a Sump or replace its SSH key (Not available yet)">',
-    );
-    // New Sump is built (REQ-000058-sJpO9KMY).
-    expect(out).toMatch(/<button type="button" data-action="new-sump" title="Install a Sump/);
-    for (const a of ["preferences", "about", "quit"])
-      expect(out).not.toContain(`data-action="${a}"`);
   });
 
   it("is a rail without its width when collapsed", () => {

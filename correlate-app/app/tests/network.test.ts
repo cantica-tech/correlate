@@ -195,6 +195,10 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "addPaths",
       "importCttc",
       "adopt",
+      "revalidate",
+      "removeNamed",
+      "removeMissing",
+      "deleteSump",
       "tracks",
       "setTrack",
       "onChanged",
@@ -206,6 +210,11 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
     await store.open?.("m:prj-1:a.recording");
     await store.addPaths?.(["/r.recording"]);
     await store.adopt?.(["/p.correlator"]);
+    // Phase 3 (REQ-000069 to REQ-000071-sJpO9KMY): the tree's Sump channels.
+    await store.revalidate?.("s1");
+    await store.removeNamed?.("s1", "stream", "st1");
+    await store.removeMissing?.("m:prj-1:gone.recording");
+    await store.deleteSump?.("s1");
     expect(invoked.splice(0)).toEqual([
       ["store:get"],
       ["store:create", { name: "Payments" }],
@@ -213,6 +222,10 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["store:open", { id: "m:prj-1:a.recording" }],
       ["store:addPaths", ["/r.recording"]],
       ["store:adopt", ["/p.correlator"]],
+      ["store:revalidate", { sump: "s1" }],
+      ["store:removeNamed", { sump: "s1", kind: "stream", id: "st1" }],
+      ["store:removeMissing", { id: "m:prj-1:gone.recording" }],
+      ["store:deleteSump", { sump: "s1" }],
     ]);
     // The recording session: only its own channels (REQ-000037-sJpO9KMY).
     const rec = (exposed.correlate as { recording: Record<string, (m?: unknown) => unknown> })

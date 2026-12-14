@@ -72,13 +72,12 @@ function host(windows = fakeWindows(), actions = { quit: () => {}, about: () => 
 }
 
 describe("REQ-000021-sJpO9KMY: the layout", () => {
-  it("starts docked left, 210 px wide, open, every section closed", () => {
+  it("starts docked left, 210 px wide, open", () => {
     expect(host().host.layout()).toEqual({
       dock: "left",
       lastDock: "left",
       width: 210,
       collapsed: false,
-      expanded: { sump: false, events: false },
     });
   });
 
@@ -89,8 +88,6 @@ describe("REQ-000021-sJpO9KMY: the layout", () => {
     [{ width: 481 }, /120 to 480/],
     [{ width: 200.5 }, /whole number/],
     [{ collapsed: "yes" }, /true or false/],
-    [{ expanded: { gateway: true } }, /no section gateway/],
-    [{ expanded: { sump: 1 } }, /expanded.sump/],
     [{ colour: "red" }, /no layout setting colour/],
     ["left", /an object/],
   ])("refuses %j", (change, why) => {
@@ -99,7 +96,7 @@ describe("REQ-000021-sJpO9KMY: the layout", () => {
 
   it("is remembered beside the theme, and the theme beside it", () => {
     const { host: h } = host();
-    h.set({ dock: "right", width: 300, expanded: { events: true } });
+    h.set({ dock: "right", width: 300 });
     const settings = new Settings(file, quiet);
     settings.setThemeMode("dark");
     expect(readLayout(new Settings(file, quiet))).toEqual({
@@ -107,7 +104,6 @@ describe("REQ-000021-sJpO9KMY: the layout", () => {
       dock: "right",
       lastDock: "right",
       width: 300,
-      expanded: { sump: false, events: true },
     });
     expect(JSON.parse(readFileSync(file, "utf8")).themeMode).toBe("dark");
   });
@@ -148,7 +144,7 @@ describe("REQ-000021-sJpO9KMY: detaching", () => {
     expect(windows.opened).toHaveLength(1);
     expect(windows.opened[0]?.focused).toBe(1);
     // A change from inside it does not raise it.
-    h.set({ expanded: { sump: true } });
+    h.set({ width: 250 });
     expect(windows.opened[0]?.focused).toBe(1);
     h.set({ dock: h.layout().lastDock });
     expect(windows.opened[0]?.closed).toBe(true);
@@ -221,12 +217,16 @@ describe("REQ-000021-sJpO9KMY: the bridge", () => {
 });
 
 describe("correlate-sidebar Phase 2: the sidebar after the Projects section", () => {
-  it("reads a saved layout naming the retired Projects section without a warning", () => {
+  it("reads a saved layout naming the retired sections without a warning (REQ-000070)", () => {
     const warnings: string[] = [];
-    const settings = { part: () => ({ expanded: { sump: true, projects: true, events: false } }) };
+    const settings = {
+      part: () => ({ width: 250, expanded: { sump: true, projects: true, events: false } }),
+    };
     const layout = readLayout(settings as never, { warn: (m) => warnings.push(m) });
-    expect(layout.expanded).toEqual({ sump: true, events: false });
+    expect(layout).toEqual({ ...defaultLayout(), width: 250 });
     expect(warnings).toEqual([]);
+    // A change still naming them is taken, the sections left out.
+    expect(() => checkChange({ expanded: { sump: true } })).not.toThrow();
   });
 
   it("asks the window showing the sidebar to start New Project, opening a rail and raising a detached one", () => {

@@ -25,6 +25,8 @@ HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
 /** A store in memory: names unique ignoring case, `default` reserved. */
 function fakeStore(mode: WorkspaceView["mode"] = "writable") {
   let n = 0;
+  /** What the tests change: a disabled stream, a deletion failing part-way. */
+  const opts = { disabled: false, removeFails: false };
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
   let selected: string | null = null;
@@ -37,7 +39,26 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       id,
       name: projects.find((p) => p.id === id)?.name ?? "",
       dirty: false,
-      sumps: [{ id: "s1", label: "deploy@host", state: "active", selected: true }],
+      sumps: [
+        {
+          id: "s1",
+          label: "deploy@host",
+          state: "active",
+          selected: true,
+          live: "active",
+          problem: null,
+          recording: false,
+          stale: false,
+          streams: [
+            {
+              id: "str-api",
+              name: "api",
+              ...(opts.disabled ? { disabled: "deploy@host no longer has this data stream" } : {}),
+            },
+          ],
+          events: [{ id: "evt-1", name: "slow" }],
+        },
+      ],
       metrics: [{ kind: "file", id: `m:${id}:a.recording`, name: "a.recording" }],
     })),
     selected,
@@ -77,6 +98,13 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     }),
     rename: vi.fn(async () => answer()),
     remove: vi.fn(async (id: string) => {
+      if (opts.removeFails)
+        return {
+          ok: false,
+          message: "Payments was not deleted: host refused",
+          steps: [{ what: "Uninstall deploy@host", ok: false, message: "host refused" }],
+          view: view(),
+        };
       panels = panels.filter((p) => p !== id);
       return answer({ orphan: "/m/.orphaned/X (deleted …)" });
     }),
@@ -89,6 +117,11 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       warnings: [],
       open: { files: [], active: null },
     })),
+    deleteSump: vi.fn(async () =>
+      answer({ message: "Uninstalled deploy@host; it left Payments." }),
+    ),
+    removeNamed: vi.fn(async () => answer()),
+    revalidate: vi.fn(async () => answer()),
     addPaths: vi.fn(),
     importCttc: vi.fn(),
     adopt: vi.fn(),
@@ -100,6 +133,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     },
     onShown: () => () => {},
     // Test helpers.
+    opts,
     seed: (name: string, shown: boolean) => {
       const id = `prj-${++n}`;
       projects.push({ id, name });
@@ -120,6 +154,7 @@ const props = {
   onPreferences: vi.fn(),
   onNewSump: vi.fn(),
   onExpand: vi.fn(),
+  onNode: vi.fn(),
 };
 
 const flush = () => act(async () => {});
@@ -189,6 +224,10 @@ describe("REQ-000064-sJpO9KMY: the toolbar and panels", () => {
       "Payments",
       "Log Sumps",
       "deploy@host, selected",
+      "Data Streams",
+      "api",
+      "Events",
+      "slow",
       "Metrics",
       "a.recording",
       "Orphaned metrics",
@@ -335,8 +374,10 @@ describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
     const row = host.querySelector<HTMLElement>(`[data-id="p:${id}"]`);
     await act(async () => row?.focus());
     await key(row, "Delete");
-    const dialog = document.querySelector("#dlg-delete-project");
-    expect(dialog?.textContent).toMatch(/deploy@host leaves the project; it stays installed/);
+    const dialog = document.querySelector("#dlg-confirm-delete");
+    expect(dialog?.textContent).toMatch(
+      /deploy@host is uninstalled from its host: its containers, image and data are removed/,
+    );
     expect(dialog?.textContent).toMatch(
       /Orphaned metrics, in a folder named “Payments \(deleted …\)”/,
     );
@@ -349,5 +390,96 @@ describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
     await flush();
     expect(store.remove).toHaveBeenCalledWith(id);
     expect(said.slice(-1)[0]).toMatch(/Deleted Payments; its metrics are kept/);
+  });
+});
+
+describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9KMY)", () => {
+  const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
+  const menuOf = async (id: string) => {
+    await act(async () =>
+      rowOf(id)?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
+      ),
+    );
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+
+  it("has the Sump menu of the design, each dialog run on that Sump", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    const entries = await menuOf(`s:${id}:s1`);
+    expect(entries.map((e) => e.textContent)).toEqual([
+      "Update…",
+      "Delete Log Sump…",
+      "New Log Sump…",
+      "Capture Metrics",
+      "Take Snapshot…",
+      "Import Metrics File…",
+      "Create Event…",
+    ]);
+    expect(entries[1]?.dataset.danger).toBe("true");
+    expect(entries[5]?.disabled).toBe(true);
+    await act(async () => entries[3]?.click());
+    expect(props.onNode).toHaveBeenCalledWith("capture-metrics", { sump: "s1" });
+  });
+
+  it("deletes a Sump after a confirmation listing the uninstall, Cancel first", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    const entries = await menuOf(`s:${id}:s1`);
+    await act(async () => entries[1]?.click());
+    const dialog = document.querySelector("#dlg-confirm-delete");
+    expect(dialog?.textContent).toMatch(/deploy@host is uninstalled from its host/);
+    expect(dialog?.textContent).toMatch(/deploy@host leaves Payments/);
+    const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
+    expect(buttons.slice(-2).map((b) => b.textContent)).toEqual(["Cancel", "Delete deploy@host"]);
+    await act(async () => buttons.slice(-1)[0]?.click());
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledWith("s1");
+    expect(said.slice(-1)[0]).toBe("Uninstalled deploy@host; it left Payments.");
+  });
+
+  it("selecting a stream makes it the live view's; opening an event edits it", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await act(async () => rowOf(`st:${id}:s1:str-api`)?.click());
+    expect(props.onNode).toHaveBeenCalledWith("use-stream", { sump: "s1", stream: "str-api" });
+    await act(async () =>
+      rowOf(`ev:${id}:s1:evt-1`)?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+    );
+    expect(props.onNode).toHaveBeenCalledWith("edit-event", { sump: "s1", event: "evt-1" });
+  });
+
+  it("shows a disabled stream ⊘ with its reason, offering Revalidate and Delete… (store only)", async () => {
+    store.opts.disabled = true;
+    const id = store.seed("Payments", true);
+    await mount();
+    const row = host.querySelector(`[data-id="st:${id}:s1:str-api"]`);
+    expect(row?.getAttribute("aria-label")).toBe(
+      "api, disabled: deploy@host no longer has this data stream",
+    );
+    const entries = await menuOf(`st:${id}:s1:str-api`);
+    expect(entries.map((e) => e.textContent)).toEqual(["Revalidate", "Delete…"]);
+    await act(async () => entries[1]?.click());
+    const confirm = [...document.querySelectorAll("#dlg-confirm-delete button")].slice(-1)[0];
+    await act(async () => (confirm as HTMLButtonElement | undefined)?.click());
+    await flush();
+    expect(store.removeNamed).toHaveBeenCalledWith("s1", "stream", "str-api");
+  });
+
+  it("lists each step when a project's deletion fails part-way; the project stays", async () => {
+    store.opts.removeFails = true;
+    const id = store.seed("Payments", true);
+    await mount();
+    const row = host.querySelector<HTMLElement>(`[data-id="p:${id}"]`);
+    await act(async () => row?.focus());
+    await key(row, "Delete");
+    const confirm = [...document.querySelectorAll("#dlg-confirm-delete button")].slice(-1)[0];
+    await act(async () => (confirm as HTMLButtonElement | undefined)?.click());
+    await flush();
+    const steps = document.querySelector("#dlg-delete-steps");
+    expect(steps?.hasAttribute("open")).toBe(true);
+    expect(steps?.textContent).toMatch(/✗ Uninstall deploy@host: host refused/);
+    expect(host.querySelector(`[data-id="p:${id}"]`)).not.toBeNull();
   });
 });

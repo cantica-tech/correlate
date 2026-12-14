@@ -4,7 +4,10 @@
  * says why and changes nothing; files shown in the main window by their IDs
  * only; captures and cttc imports shown and joining the selected project
  * (br-ANLYS-000009-sJpO9KMY); `.correlator` files migrated once
- * (br-PROJ-000003-sJpO9KMY); tracks kept for the shown file.
+ * (br-PROJ-000003-sJpO9KMY); tracks kept for the shown file. Phase 3
+ * (REQ-000069 to REQ-000071-sJpO9KMY): Sumps asked again, disabled items
+ * and missing files taken out, Sumps and projects deleted with their Sumps
+ * uninstalled.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +27,7 @@ import {
 } from "../ipc.js";
 import { migrate } from "../migrate.js";
 import { ProjectStore } from "../store.js";
+import type { Outcome } from "../uninstall.js";
 import { Workspace } from "../workspace.js";
 
 let dir: string;
@@ -51,7 +55,10 @@ const archive = () =>
 const MAIN = 1;
 const DETACHED = 2;
 
-function setup(answers: { imports?: string[]; imported?: ImportResult } = {}) {
+function setup(
+  answers: { imports?: string[]; imported?: ImportResult } = {},
+  extra: Partial<Parameters<typeof registerStoreIpc>[3]> = {},
+) {
   const store = new ProjectStore({ dir: path.join(dir, "data") });
   store.open();
   const workspace = new Workspace(store);
@@ -71,6 +78,7 @@ function setup(answers: { imports?: string[]; imported?: ImportResult } = {}) {
         store,
         paths.map((file) => ({ file, isDefault: false })),
       ),
+    ...extra,
   });
   const call = <T = StoreAnswer>(channel: string, m?: unknown, window = MAIN) =>
     Promise.resolve(handlers.get(channel)?.({ sender: { id: window } }, m)) as Promise<T>;
@@ -241,5 +249,81 @@ describe("br-PROJ-000003-sJpO9KMY: a .correlator file the OS hands the app", () 
     expect(again.view.panels.map((p) => p.name)).toEqual(["Work"]);
     expect(again.view.projects).toHaveLength(1);
     expect(readFileSync(source, "utf8")).toBe(text);
+  });
+});
+
+describe("REQ-000069 to REQ-000071-sJpO9KMY: the tree's Sump channels", () => {
+  const sumpIn = (store: ProjectStore, project: string, id = "s1") => {
+    store.addSump(project, {
+      id,
+      label: `u@${id}`,
+      state: "active",
+      streams: [{ id: "st1", name: "web" }],
+      events: [],
+    });
+    store.save(project);
+  };
+  const uninstalled: string[] = [];
+  const uninstall = (fails?: string) => ({
+    stopRecording: async (): Promise<Outcome> => ({ ok: true }),
+    uninstall: async (sump: string): Promise<Outcome> => {
+      uninstalled.push(sump);
+      return fails ? { ok: false, message: fails } : { ok: true };
+    },
+    changed: () => {},
+  });
+  beforeEach(() => {
+    uninstalled.length = 0;
+  });
+
+  it("asks one Sump again on Revalidate, every Sump with none named", async () => {
+    const passes: (string[] | undefined)[] = [];
+    const monitor = { pass: async (only?: string[]) => void passes.push(only) };
+    const { call } = setup({}, { monitor: monitor as never });
+    expect((await call(STORE_CHANNELS.revalidate, { sump: "s1" })).ok).toBe(true);
+    expect((await call(STORE_CHANNELS.revalidate, {})).ok).toBe(true);
+    expect(passes).toEqual([["s1"], undefined]);
+    expect(await call(STORE_CHANNELS.revalidate, { sump: 3 })).toMatchObject({ ok: false });
+  });
+
+  it("refuses to take out a stream the Sump still has, and anything not a stream or event", async () => {
+    const { call, workspace, store } = setup();
+    const p = workspace.create("Payments");
+    sumpIn(store, p.id);
+    const r = await call(STORE_CHANNELS.removeNamed, { sump: "s1", kind: "stream", id: "st1" });
+    expect(r).toMatchObject({ ok: false });
+    expect(r.message).toMatch(/Remove Data Stream/);
+    expect(
+      await call(STORE_CHANNELS.removeNamed, { sump: "s1", kind: "file", id: "st1" }),
+    ).toMatchObject({ ok: false, message: "A stream or an event" });
+    expect(store.get(p.id)?.sumps[0]?.streams).toHaveLength(1);
+  });
+
+  it("deletes a Sump, uninstalled first, and says so; refused when uninstalling is not here", async () => {
+    const without = setup();
+    expect(await without.call(STORE_CHANNELS.deleteSump, { sump: "s1" })).toMatchObject({
+      ok: false,
+      message: "uninstalling is not available here",
+    });
+    const { call, workspace, store, sent } = setup({}, { uninstall: uninstall() });
+    const p = workspace.create("Payments");
+    sumpIn(store, p.id);
+    sent.length = 0;
+    const r = await call(STORE_CHANNELS.deleteSump, { sump: "s1" });
+    expect(r).toMatchObject({ ok: true, message: "Uninstalled u@s1; it left Payments." });
+    expect(uninstalled).toEqual(["s1"]);
+    expect(store.get(p.id)?.sumps).toEqual([]);
+    expect(sent.at(-1)?.[1]).toBe(STORE_CHANGED_EVENT);
+  });
+
+  it("keeps a project whose Sump would not uninstall, with the steps done and failed", async () => {
+    const { call, workspace, store } = setup({}, { uninstall: uninstall("host down") });
+    const p = workspace.create("Payments");
+    sumpIn(store, p.id);
+    const r = await call(STORE_CHANNELS.remove, { id: p.id });
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/^Payments was not deleted: /);
+    expect(r.steps?.some((step) => !step.ok)).toBe(true);
+    expect(store.get(p.id)?.name).toBe("Payments");
   });
 });
