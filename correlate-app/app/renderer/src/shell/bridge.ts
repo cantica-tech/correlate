@@ -375,7 +375,8 @@ export interface ShellBridge {
     refresh(): Promise<StoreAnswer>;
     resolve(id: string, choice: "mine" | "disk"): Promise<StoreAnswer>;
     /** Show a file of the tree in the main window. */
-    open(id: string): Promise<ShowAnswer>;
+    /** Show a tree file in the main window, opening its tab unless `tab` is false. */
+    open(id: string, options?: { tab?: boolean }): Promise<ShowAnswer>;
     /** Show captures, downloads or files the OS handed the app; they join the selected project. */
     addPaths(paths: string[]): Promise<ShowAnswer>;
     importCttc(): Promise<ShowAnswer>;

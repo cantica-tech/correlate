@@ -300,7 +300,8 @@ contextBridge.exposeInMainWorld("correlate", {
     /** Settle a conflict: "mine" or "disk". */
     resolve: (id, choice) => ipcRenderer.invoke(STORE_CHANNELS.resolve, { id, choice }),
     /** Show a file of the tree, by its ID, in the main window. */
-    open: (id) => ipcRenderer.invoke(STORE_CHANNELS.open, { id }),
+    open: (id, options) =>
+      ipcRenderer.invoke(STORE_CHANNELS.open, options?.tab === false ? { id, tab: false } : { id }),
     /** Show captures, downloads or files the OS handed the app; they join the selected project. */
     addPaths: (paths) => ipcRenderer.invoke(STORE_CHANNELS.addPaths, paths),
     /** Import cttc's files as correlate-app's (the open dialog), then show them. */

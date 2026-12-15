@@ -213,7 +213,7 @@ export function registerStoreIpc(
    * file shown gets its tab, the last one active (REQ-000077-sJpO9KMY);
    * `rows` names their tree rows when known (an external file's).
    */
-  const show = async (paths: string[], rows?: string[]): Promise<ShowAnswer> => {
+  const show = async (paths: string[], rows?: string[], tabs = true): Promise<ShowAnswer> => {
     const window = mainId();
     const opened = await openFiles(mainEvent(), files, {
       ask: async () => paths,
@@ -222,6 +222,7 @@ export function registerStoreIpc(
     });
     let tabbed = false;
     paths.forEach((file, i) => {
+      if (!tabs) return;
       const row = rows?.[i] ?? workspace.rowOfFile(file);
       if (!row || !files.has(window, file)) return;
       try {
@@ -406,7 +407,9 @@ export function registerStoreIpc(
         open: files.list(mainId()),
       } satisfies ShowAnswer;
     }
-    return show([file], [id]);
+    // The window showing its active tab's file changes no tab: a tab closed
+    // meanwhile stays closed (REQ-000080-sJpO9KMY).
+    return show([file], [id], field(message, "tab") !== false);
   });
   // The tabs (REQ-000077, REQ-000080-sJpO9KMY): opened from a tree row,
   // activated, closed; a closed file's tab lets its data go.

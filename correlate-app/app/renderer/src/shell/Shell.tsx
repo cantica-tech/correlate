@@ -329,7 +329,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       }
       if (tab.kind === "metric") {
         if (tab.path && openRef.current.active !== tab.path) {
-          const r = await bridge.store?.open(tab.key);
+          const r = await bridge.store?.open(tab.key, { tab: false });
           if (r && !r.ok) return done(r.message ?? `${tab.label} could not be read.`);
         }
         return done();

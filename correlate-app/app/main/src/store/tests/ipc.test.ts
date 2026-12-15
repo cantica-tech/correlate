@@ -517,4 +517,18 @@ describe("REQ-000077, REQ-000080-sJpO9KMY: the tabs' channels", () => {
     expect(await call(STORE_CHANNELS.activateTab, { key: "p:nope" })).toMatchObject({ ok: false });
     expect(await call(STORE_CHANNELS.openTab, { row: "s:x:y" })).toMatchObject({ ok: false });
   });
+
+  it("shows a file for its tab without reopening a tab closed meanwhile", async () => {
+    const { call, files } = setup();
+    const { created } = await call(STORE_CHANNELS.create, { name: "Payments" });
+    const file = metricFile("Payments", "a.recording");
+    const row = `m:${created}:a.recording`;
+    await call(STORE_CHANNELS.openTab, { row });
+    await call(STORE_CHANNELS.closeTab, { key: row });
+    const shown = await call<ShowAnswer>(STORE_CHANNELS.open, { id: row, tab: false });
+    expect(shown.open.active).toBe(file);
+    expect(files.has(MAIN, file)).toBe(true);
+    const view = (await call(STORE_CHANNELS.get)) as unknown as StoreAnswer["view"];
+    expect(view.tabs?.map((t) => t.key)).toEqual([`p:${created}`]);
+  });
 });
