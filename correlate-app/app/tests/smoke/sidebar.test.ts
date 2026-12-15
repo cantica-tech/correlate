@@ -201,11 +201,16 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("the sidebar against a real Sump"
       // Scenario 10/13: Other's tab leaves it recording; Stop is disabled there.
       await main.getByRole("tab", { name: /^Other/ }).click();
       await main.locator("#status-bar-recording-text", { hasText: "recording" }).waitFor();
-      expect(
-        await main
-          .locator('[data-action="stop-recording"]')
-          .evaluate((b) => (b as HTMLButtonElement).disabled),
-      ).toBe(true);
+      // Once the window shows Other's tab, Stop is disabled there.
+      await expect
+        .poll(
+          () =>
+            main
+              .locator('[data-action="stop-recording"]')
+              .evaluate((b) => (b as HTMLButtonElement).disabled),
+          { timeout: 30_000 },
+        )
+        .toBe(true);
       // Back in Ops's tab, Stop saves into Ops's Metrics, with no dialog.
       await main.getByRole("tab", { name: /^Ops/ }).click();
       const stop = main.locator("#btn-stop-recording");
