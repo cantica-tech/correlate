@@ -527,6 +527,15 @@ app.whenReady().then(() => {
     },
     isOpen: (file) => openFiles.showing(file),
   });
+  // The first export's folder: Downloads, or the home folder where the system
+  // cannot say where Downloads is (it throws on some Windows profiles).
+  const downloadsFolder = () => {
+    try {
+      return app.getPath("downloads");
+    } catch {
+      return app.getPath("home");
+    }
+  };
   registerStoreIpc(ipcMain, workspace, openFiles, {
     fileOps,
     // A tab opened from the detached sidebar shows in the main window, brought forward.
@@ -572,7 +581,7 @@ app.whenReady().then(() => {
     // never a key.
     askExportPath: async (event, suggested) => {
       const last = settings.part("lastExportDir");
-      const folder = typeof last === "string" && last ? last : app.getPath("downloads");
+      const folder = typeof last === "string" && last ? last : downloadsFolder();
       const options = {
         title: "Export Project",
         defaultPath: path.join(folder, suggested),

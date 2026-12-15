@@ -94,14 +94,20 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("the sidebar against a real Sump"
       baseUrl: `http://127.0.0.1:${PORT}`,
       token: tokens.get("local"),
     });
-    const targets = await handleSumpRequest(
-      { sump: "local", method: "GET", path: "/streams/self/targets" },
-      reach,
-    );
-    expect(targets.ok, JSON.stringify(targets)).toBe(true);
-    const containers = (
-      (targets as { value: { containers: { name: string }[] } }).value.containers ?? []
-    ).map((c) => c.name);
+    // Right after it starts, the Sump may not have listed its host's
+    // containers yet: asked again until it has, for up to a minute.
+    let containers: string[] = [];
+    for (let i = 0; i < 30 && containers.length === 0; i += 1) {
+      if (i > 0) await new Promise((r) => setTimeout(r, 2_000));
+      const targets = await handleSumpRequest(
+        { sump: "local", method: "GET", path: "/streams/self/targets" },
+        reach,
+      );
+      expect(targets.ok, JSON.stringify(targets)).toBe(true);
+      containers = (
+        (targets as { value: { containers: { name: string }[] } }).value.containers ?? []
+      ).map((c) => c.name);
+    }
     const own = containers.find((n) => n.includes(PROJECT)) ?? containers[0];
     expect(own, JSON.stringify(containers)).toBeTruthy();
     const followed = await handleSumpRequest(
