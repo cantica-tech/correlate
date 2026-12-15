@@ -54,7 +54,7 @@ const key = (el: Element | undefined, k: string) =>
   });
 
 describe("REQ-000077-sJpO9KMY: the tab strip", () => {
-  it("is a tablist of the tabs in order, one selected and tabbable, each with its × named", async () => {
+  it("is a tablist of the tabs in order, one selected and tabbable, each with its × for the pointer", async () => {
     await render(
       <TabStrip tabs={TABS} active="o:run.recording" onActivate={() => {}} onClose={() => {}} />,
     );
@@ -67,9 +67,17 @@ describe("REQ-000077-sJpO9KMY: the tab strip", () => {
     expect(tabs().map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
     expect(tabs().map((t) => t.tabIndex)).toEqual([-1, 0, -1]);
     expect(tabs()[1]?.getAttribute("aria-label")).toBe("run.recording (o:run.recording)");
-    expect(
-      [...host.querySelectorAll(".tab-close")].map((b) => b.getAttribute("aria-label")),
-    ).toEqual(["Close Payments", "Close run.recording", "Close Billing"]);
+    expect([...host.querySelectorAll<HTMLButtonElement>(".tab-close")].map((b) => b.title)).toEqual(
+      ["Close Payments", "Close run.recording", "Close Billing"],
+    );
+    // The × is the pointer's: hidden from assistive technology, out of the tab
+    // order; each tab says Delete or Ctrl+W closes it (FEAT-000083 revised).
+    for (const b of host.querySelectorAll<HTMLButtonElement>(".tab-close")) {
+      expect(b.getAttribute("aria-hidden")).toBe("true");
+      expect(b.tabIndex).toBe(-1);
+    }
+    expect(tabs()[0]?.getAttribute("aria-describedby")).toBe("tab-strip-hint");
+    expect(host.querySelector("#tab-strip-hint")?.textContent).toBe("Delete or Ctrl+W closes it.");
   });
 
   it("moves with the arrows, Home and End, wrapping; Delete and × close", async () => {

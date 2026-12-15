@@ -4,7 +4,15 @@
  * told; closing saves and releases the lock. Scenario 14 of the design for
  * the store's side of a second process.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -37,6 +45,22 @@ describe("the store's lock", () => {
     third.release();
     expect(existsSync(file)).toBe(false);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "is given up without throwing when its folder cannot be written, and taken over at the next start (REQ-000081-sJpO9KMY)",
+    () => {
+      const file = path.join(data, LOCK_FILE);
+      const lock = acquireLock(file, 111, () => true);
+      chmodSync(data, 0o555);
+      try {
+        expect(() => lock.release()).not.toThrow();
+      } finally {
+        chmodSync(data, 0o755);
+      }
+      expect(existsSync(file)).toBe(true);
+      expect(acquireLock(file, 222, () => false).held).toBe(true);
+    },
+  );
 });
 
 describe("startStore", () => {

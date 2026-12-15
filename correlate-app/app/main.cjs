@@ -845,6 +845,9 @@ app.whenReady().then(() => {
     vault,
     env: process.env,
     appVersion: app.getVersion(),
+    // The local Sump's compose project: its own in the real-Sump smoke tests
+    // (REQ-000081), so they never touch the developer's local Sump.
+    localProject: process.env.CORRELATE_LOCAL_PROJECT || undefined,
     catalog,
     active: activeSumps,
     pending: new Map(),

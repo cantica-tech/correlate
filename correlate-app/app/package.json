@@ -17,13 +17,15 @@
     "typecheck": "tsc --noEmit -p renderer/src && tsc --noEmit -p main/src && tsc --noEmit -p build && tsc --noEmit -p tests && tsc --noEmit -p tests/parity/page",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "test": "vitest run",
+    "test": "vitest run --exclude \"tests/e2e/**\" --exclude \"tests/parity/**\" && npm run test:electron",
+    "test:electron": "vitest run tests/e2e tests/parity --no-file-parallelism",
     "css": "node build/cttc-css.js",
     "stamp": "node build/stamp.js",
     "package": "npm run build && npm run stamp && electron-builder --publish never",
     "icon": "node -e \"require('child_process').execFileSync(require('electron'), ['build/app-icon.cjs'], {stdio: 'inherit', env: {...process.env, ELECTRON_RUN_AS_NODE: ''}})\""
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@biomejs/biome": "^2.5.10",
     "@types/node": "^26.5.0",
     "@types/pngjs": "^6.0.5",

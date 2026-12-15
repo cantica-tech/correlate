@@ -1,0 +1,10 @@
+/*
+ * The redesign's pictures' frame (REQ-000083-sJpO9KMY): a small window
+ * holding the sidebar and the view's tab strip.
+ */
+#stage {
+  width: 760px;
+  height: 560px;
+  display: flex;
+  flex-direction: column;
+}

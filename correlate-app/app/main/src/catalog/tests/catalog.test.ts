@@ -135,7 +135,8 @@ describe("br-SUMP-000001-sJpO9KMY: a corrupt catalog is refused and left alone",
     const bytes = readFileSync(file);
     writeFileSync(file, bytes.subarray(0, Math.floor(bytes.length / 2) + 7));
     refusedUntouched();
-  });
+    // Fifty durable writes, each synced to disk: slow on a loaded machine, not wrong.
+  }, 30_000);
 
   it("refuses a document that does not validate", () => {
     const c = catalog();

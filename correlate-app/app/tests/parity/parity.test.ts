@@ -11,7 +11,7 @@
  * to `out/`.
  */
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -86,6 +86,7 @@ async function buildOurs(): Promise<void> {
     entryPoints: [
       path.join(here, "page/ours.tsx"),
       path.join(here, "page/ours-sidebar.tsx"),
+      path.join(here, "page/ours-projects.tsx"),
       path.join(here, "page/ours-statusbar.tsx"),
       path.join(here, "page/ours-menubar.tsx"),
       path.join(here, "page/ours-streams.tsx"),
@@ -735,5 +736,77 @@ describe.skipIf(process.platform !== "darwin")(
         await electron.close();
       }
     }, 60_000);
+  },
+);
+
+/**
+ * The redesign's own pictures (correlate-sidebar Phase 6, REQ-000083-sJpO9KMY;
+ * design section 12): the panels and trees, the toolbar, the tab strip and
+ * the view with no tab have no cttc counterpart, so each is compared with a
+ * reference image of its own in `reference/`, recorded on macOS. A missing
+ * one is recorded and fails until reviewed and committed; after an intended
+ * change, `UPDATE_REFERENCES=1` records them again.
+ */
+const reference = path.join(here, "reference");
+const OWN_CASES = ["tabs", "empty"] as const;
+
+describe.skipIf(process.platform !== "darwin")(
+  "br-STYLE-000001-sJpO9KMY: the redesign's own reference images",
+  () => {
+    const shots = new Map<string, Buffer>();
+    let own: ElectronApplication | undefined;
+    beforeAll(async () => {
+      await buildOurs();
+      const env = { ...process.env } as Record<string, string>;
+      delete env.ELECTRON_RUN_AS_NODE;
+      own = await _electron.launch({
+        executablePath: createRequire(import.meta.url)("electron") as string,
+        args: [path.join(here, "harness/main.cjs")],
+        env,
+      });
+      const p = await own.firstWindow();
+      for (const theme of THEMES) {
+        await p.emulateMedia({ colorScheme: theme });
+        for (const name of OWN_CASES) {
+          const url = pathToFileURL(path.join(here, "page/ours-projects.html"));
+          url.searchParams.set("case", name);
+          await p.goto(url.href);
+          await p.waitForSelector(".pn-panel");
+          await p.evaluate("document.fonts.ready.then(() => true)");
+          shots.set(
+            `projects-${name}-${theme}`,
+            await p.locator("#stage").screenshot({ animations: "disabled", caret: "hide" }),
+          );
+        }
+      }
+    }, 120_000);
+    afterAll(async () => {
+      await own?.close();
+    });
+
+    it.each(OWN_CASES.flatMap((c) => THEMES.map((t) => `projects-${c}-${t}`)))(
+      "%s looks as recorded",
+      (name) => {
+        const actual = shots.get(name);
+        if (!actual) throw new Error(`no picture of ${name}`);
+        const file = path.join(reference, `${name}.png`);
+        const update = process.env.UPDATE_REFERENCES === "1";
+        if (update || !existsSync(file)) {
+          mkdirSync(reference, { recursive: true });
+          writeFileSync(file, actual);
+          if (!update)
+            throw new Error(`${name}: no reference yet; recorded in ${file}, to review and commit`);
+          return;
+        }
+        const result = compare(readPng(readFileSync(file)), readPng(actual), COMPONENT_LIMIT);
+        if (!result.ok) {
+          mkdirSync(out, { recursive: true });
+          writeFileSync(path.join(out, `${name}-reference.png`), readFileSync(file));
+          writeFileSync(path.join(out, `${name}-ours.png`), actual);
+          if (result.diff) writeFileSync(path.join(out, `${name}-diff.png`), writePng(result.diff));
+        }
+        expect(result.ok, `${name}: ${result.reason}; pictures in tests/parity/out/`).toBe(true);
+      },
+    );
   },
 );

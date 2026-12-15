@@ -73,6 +73,9 @@ export function TabStrip({
       aria-label="Open projects and metric files"
       ref={strip}
     >
+      <span id="tab-strip-hint" hidden>
+        Delete or Ctrl+W closes it.
+      </span>
       {tabs.map((tab) => {
         const isActive = tab.key === active;
         const m = marks(tab, dirty, recording);
@@ -80,48 +83,58 @@ export function TabStrip({
           Boolean,
         );
         const name = `${tab.label}${states.length > 0 ? `, ${states.join(", ")}` : ""}`;
+        // The × is for the pointer only: beside the tab, hidden from assistive
+        // technology and out of the tab order; Delete and Ctrl+W close a tab
+        // from the keyboard, as each tab's description says (FEAT-000083
+        // decision 6 as revised 2026-12-15, REQ-000083-sJpO9KMY).
         return (
           <div
             key={tab.key}
-            ref={(el) => {
-              if (el) refs.current.set(tab.key, el);
-              else refs.current.delete(tab.key);
-            }}
-            role="tab"
-            id={`tab-${tab.key}`}
+            role="presentation"
+            className="tab"
             data-key={tab.key}
             data-kind={tab.kind}
-            className="tab"
-            aria-selected={isActive}
-            aria-label={tab.kind === "metric" ? `${name} (${tab.title})` : name}
-            aria-controls="tab-view"
-            tabIndex={isActive ? 0 : -1}
+            data-active={isActive ? "true" : undefined}
             title={tab.title}
-            onClick={() => onActivate(tab.key)}
-            onKeyDown={(event) => keys(event, tab.key)}
             onAuxClick={(event) => {
               // A middle click closes, as in a browser.
               if (event.button === 1) onClose(tab.key);
             }}
           >
-            <span className="tab-icon" aria-hidden="true">
-              {tab.kind === "project" ? "▣" : "∿"}
-            </span>
-            <span className="tab-label">{tab.label}</span>
-            {m.unsaved ? (
-              <span className="tab-mark" aria-hidden="true">
-                •
+            <div
+              ref={(el) => {
+                if (el) refs.current.set(tab.key, el);
+                else refs.current.delete(tab.key);
+              }}
+              role="tab"
+              id={`tab-${tab.key}`}
+              className="tab-main"
+              aria-selected={isActive}
+              aria-label={tab.kind === "metric" ? `${name} (${tab.title})` : name}
+              aria-describedby="tab-strip-hint"
+              tabIndex={isActive ? 0 : -1}
+              onClick={() => onActivate(tab.key)}
+              onKeyDown={(event) => keys(event, tab.key)}
+            >
+              <span className="tab-icon" aria-hidden="true">
+                {tab.kind === "project" ? "▣" : "∿"}
               </span>
-            ) : null}
-            {m.recording ? (
-              <span className="tab-mark tab-rec" aria-hidden="true">
-                ⏺
-              </span>
-            ) : null}
+              <span className="tab-label">{tab.label}</span>
+              {m.unsaved ? (
+                <span className="tab-mark" aria-hidden="true">
+                  •
+                </span>
+              ) : null}
+              {m.recording ? (
+                <span className="tab-mark tab-rec" aria-hidden="true">
+                  ⏺
+                </span>
+              ) : null}
+            </div>
             <button
               type="button"
               className="tab-close"
-              aria-label={`Close ${tab.label}`}
+              aria-hidden="true"
               title={`Close ${tab.label}`}
               tabIndex={-1}
               onClick={(event) => {

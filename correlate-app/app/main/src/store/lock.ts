@@ -58,8 +58,17 @@ export function acquireLock(
 ): StoreLock {
   const mine: LockOwner = { pid, started: now().toISOString() };
   const text = `${JSON.stringify(mine)}\n`;
+  /**
+   * Give the lock up. It never throws: at quit there is nothing left to tell,
+   * and a lock that cannot be removed (its folder made read-only) is taken
+   * over at the next start, its process being gone.
+   */
   const release = (): void => {
-    if (readOwner(file)?.pid === pid) rmSync(file, { force: true });
+    try {
+      if (readOwner(file)?.pid === pid) rmSync(file, { force: true });
+    } catch {
+      // Left for the next start to take over.
+    }
   };
   try {
     writeFileSync(file, text, { flag: "wx" });

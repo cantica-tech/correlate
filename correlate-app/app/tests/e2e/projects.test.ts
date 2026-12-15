@@ -8,81 +8,30 @@
  * with a throwaway data folder and home, so the user's own projects, catalog
  * and settings are never read or written. Skipped on Linux without a display.
  */
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { zip } from "../../main/src/analysis/tests/zipWriter.js";
 import type {} from "../../renderer/src/shell/bridge.js";
-
-const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const ELECTRON = createRequire(import.meta.url)("electron") as unknown as string;
-const headless = process.platform === "linux" && !process.env.DISPLAY;
+import {
+  archive,
+  buildBundles,
+  create,
+  headless,
+  row,
+  start as startOn,
+  storeText as storeOf,
+} from "./harness.js";
 
 let home: string;
-
-/** Starts the app on the throwaway folders; each start keeps the previous one's store. */
-async function start(): Promise<{ app: ElectronApplication; main: Page }> {
-  const env = {
-    ...process.env,
-    HOME: home,
-    USERPROFILE: home,
-    CORRELATE_SETTINGS: path.join(home, ".correlate", "settings.json"),
-  } as Record<string, string>;
-  if (process.platform === "win32") {
-    env.APPDATA = path.join(home, "AppData", "Roaming");
-    env.LOCALAPPDATA = path.join(home, "AppData", "Local");
-    // Chromium will not start on Windows when these are missing.
-    mkdirSync(env.APPDATA, { recursive: true });
-    mkdirSync(env.LOCALAPPDATA, { recursive: true });
-  }
-  delete env.ELECTRON_RUN_AS_NODE;
-  const args = process.platform === "linux" ? ["--no-sandbox", APP] : [APP];
-  const app = await _electron.launch({ executablePath: ELECTRON, args, env });
-  const main = await app.firstWindow();
-  await main.waitForSelector("#action-bar .pn-toolbar");
-  return { app, main };
-}
-
-/** The project's row, by its name as the tree says it (`Payments, unsaved` while dirty). */
-const row = (page: Page, label: string) =>
-  page.locator(`[role="treeitem"][aria-level="1"][aria-label="${label}"]`);
-
-/** Creates a project from the toolbar, typing its name. */
-async function create(page: Page, name: string) {
-  await page.getByRole("button", { name: "Create a new project" }).click();
-  await page.getByRole("textbox", { name: "New project name" }).fill(name);
-  await page.keyboard.press("Enter");
-  await row(page, name).waitFor();
-}
-
-/** A capture of one container's log. */
-const archive = () =>
-  zip({
-    "manifest.json": JSON.stringify({
-      version: 3,
-      segments: [
-        {
-          from: 1_000_000,
-          to: 2_000_000,
-          sources: [{ type: "log", name: "web", file: "l.jsonl" }],
-        },
-      ],
-    }),
-    "l.jsonl": JSON.stringify({ ts: 1_500_000, text: "hello" }),
-  });
-
-const storeText = () => readFileSync(path.join(home, ".correlate", "store.yaml"), "utf8");
+const start = () => startOn(home);
+const storeText = () => storeOf(home);
 
 describe.skipIf(headless)("correlate-sidebar Phase 2: the project panels in the app", () => {
   beforeAll(() => {
     home = mkdtempSync(path.join(tmpdir(), "correlate-e2e-"));
-    execFileSync(process.execPath, ["build/build-main.js"], { cwd: APP, stdio: "ignore" });
-    execFileSync(process.execPath, ["build/build-renderer.js"], { cwd: APP, stdio: "ignore" });
+    buildBundles();
   }, 60_000);
   afterAll(() => rmSync(home, { recursive: true, force: true }));
 
@@ -178,7 +127,7 @@ describe.skipIf(headless)("correlate-sidebar Phase 2: the project panels in the 
       expect(at("alpha-run.recording")).toBeGreaterThan(at("Alpha"));
       expect(await tab(main, /^Alpha$/).getAttribute("aria-selected")).toBe("true");
       // × closes a tab; Ctrl+W the active one; with none left, the empty view.
-      await main.getByRole("button", { name: "Close alpha-run.recording" }).click();
+      await main.locator('.tab-close[title="Close alpha-run.recording"]').click();
       await tab(main, /^alpha-run\.recording/).waitFor({ state: "detached" });
       await tab(main, /^Alpha$/).click();
       const closeKey = process.platform === "darwin" ? "Meta+W" : "Control+W";

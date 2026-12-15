@@ -1,0 +1,133 @@
+# Projects, Sumps and metrics
+
+This guide is for people who use correlate-app. It explains how the sidebar
+organizes your work: projects, their Log Sumps, their metric files, and the
+tabs that show them.
+
+## Projects
+
+A project groups the Log Sumps you collect from and the metric files you
+keep. Every project you have lives in the **project store**. The sidebar
+shows a panel for each project you have loaded.
+
+- **New Project** (the toolbar's first button, or File > New Project) asks
+  for a name in place. Names are unique, ignoring case. `default` is reserved,
+  and names a file system cannot hold are refused, with the reason.
+- **Load Project…** (Ctrl+O, ⌘O on macOS) shows a project from the store
+  that has no panel yet.
+- **Rename** (F2 on a project's row) renames it in place.
+- **Save Project** (Ctrl+S) saves the active tab's project. A project with
+  unsaved changes shows •.
+- **Close Panel** (the project's menu) takes the panel away. The project
+  stays in the store, and Load Project… brings it back.
+- **Delete Project…** asks first, listing what will happen:
+  1. A recording on one of its Sumps is stopped and saved.
+  1. Each of its Sumps is uninstalled from its host.
+  1. Its metric files are kept in Orphaned metrics, in a folder named
+     `<project> (deleted <date> <time>)`, with a `project.yaml` describing
+     the project.
+
+  If any step fails, the project stays, and a dialog lists which steps
+  passed and which failed. Files outside the store that the project
+  referenced are never touched; the confirmation says how many there are.
+
+## Log Sumps
+
+A Log Sump collects your containers' logs and telemetry. Each Sump belongs to
+exactly one project.
+
+- **New Log Sump…** (the project's menu) installs a Sump on a host over SSH;
+  it joins that project.
+- The status bar's Sump switcher lists the active project's Sumps, then the
+  Sumps in no project. Choosing a Sump in no project adds it to the active
+  project.
+- A Sump's row shows its state: ⚠ when it cannot be reached or needs
+  reconnecting, ⏺ while it records.
+- Its data streams and events appear under it. A stream the Sump no longer
+  has is shown disabled, with the reason, and offers Revalidate and Delete…
+  (from the project only). Nothing is ever deleted on its own.
+- **Delete Log Sump…** uninstalls the Sump from its host, then takes it out of
+  the project.
+
+## Metrics
+
+A project's **Metrics** node shows its metric files (`.recording`, `.track`,
+and cttc's files), in folders that are real folders on disk.
+
+- **New Folder…**, **Rename**, **Move to…**, drag and drop, **Duplicate** and
+  **Delete…** work as in a file explorer.
+- A move onto a name already taken asks: Keep both (the moved one becomes
+  `<name> (2)`) or Cancel. Nothing is ever overwritten.
+- **Delete…** sends to the system trash. Where a system has no trash for that
+  file, nothing is deleted and the status bar says why.
+- A file's settings (each track's delay and visibility) follow it when it is
+  renamed or moved, even to another project. Duplicate copies them.
+
+### Orphaned metrics
+
+Files brought in from outside the store (File > Import Metrics File…, a
+file dropped on the window, a file opened from your system) are **copied**
+into **Orphaned metrics**. The original is never changed. **Move to
+Project…** gives an orphaned file to a project.
+
+Captures and recordings are saved straight into the project of the Sump
+they came from.
+
+## Tabs
+
+Projects and metric files open in tabs above the view.
+
+- **Enter** or a **double click** on a project, Sump or stream opens the
+  project's tab on that Sump and stream. On a metric file, it opens the
+  file's tab. An item already open has its tab shown instead.
+- A single click only selects a row. If the row's item has a tab, the click
+  shows that tab.
+- Tabs keep the order you opened them in. ← and → move between them, Home and
+  End go to the ends, Delete closes one. **Ctrl+Tab** and **Ctrl+Shift+Tab**
+  move to the next and previous tab from anywhere, Ctrl on macOS too, since
+  ⌘Tab belongs to the system.
+- **Ctrl+W** (⌘W) closes the active tab. It closes the window only when no
+  tab is left.
+- A tab in the background keeps its time window, cursor and log searches,
+  but does not poll its Sump.
+- Your tabs and the active one come back the next time you start the app.
+
+### Recording
+
+The app records one thing at a time. The recording items (File > Start,
+Pause and Stop Recording, and the chart's ⏺ ⏸ ⏹) act on the active tab:
+
+- In a metric file's tab, or with no tab, they are disabled: recording needs
+  a live view of a Sump.
+- While a recording runs in one project, the other projects' tabs cannot
+  pause or stop it; their items say where it runs. Click the status bar's
+  recording text to go to its tab.
+- Switching tabs, Sumps or data streams never stops a recording. Closing its
+  tab doesn't either. Removing or editing the recording's own data stream
+  asks first.
+
+## Import and export
+
+- **Export Project…** (Ctrl+Shift+S) writes the active project as a `.zip`:
+  its `project.yaml` and its metric files, in their folders. It holds no key,
+  token or password. Files outside the store that the project referenced are
+  copied in. If some are missing, you are asked whether to export without
+  them. Unsaved changes are included, and the status bar says so.
+- **Import Project…** checks the whole archive before writing anything. It
+  refuses an archive with paths leaving it, links, encrypted entries or names
+  that differ only by case, with more than 20,000 entries, that unpacks to
+  more than 4 GiB in all or more than 2 GiB for one entry, or to more than
+  200 times its packed size.
+
+  Archives over 4 GiB (zip64) are not read. If the project's name is taken,
+  the new panel opens with its name ready to edit, `<name> (2)`, and Escape
+  imports nothing.
+- An imported project's Sumps show **needs reconnecting**. Reconnecting this
+  computer to a Sump it did not install is not built yet. Until then
+  Reconnect… is shown disabled, and Delete Log Sump only takes such a Sump
+  out of the project.
+
+## If something goes wrong
+
+See [store-recovery.md](store-recovery.md) for where the store lives, how to
+back it up and recover it, and what each message means.

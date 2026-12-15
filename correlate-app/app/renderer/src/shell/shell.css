@@ -592,7 +592,8 @@
   background: var(--surface-3);
 }
 #action-bar .pn-row[data-selected="true"] {
-  background: var(--accent);
+  /* Darker than the accent, so white text keeps a 4.5:1 contrast (REQ-000083-sJpO9KMY). */
+  background: color-mix(in srgb, var(--accent) 82%, #000);
   color: #fff;
 }
 /* A folder a dragged file or folder would move into (REQ-000073-sJpO9KMY). */
@@ -747,15 +748,22 @@
 .tab:hover {
   color: var(--text-primary);
 }
-.tab[aria-selected="true"] {
+.tab[data-active="true"] {
   color: var(--text-primary);
   background: var(--page);
   margin-bottom: -1px;
   padding-bottom: 5px;
 }
-.tab:focus-visible {
+.tab-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tab-main:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 .tab-label {
   overflow: hidden;

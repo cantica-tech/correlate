@@ -177,7 +177,8 @@ the name in place, in the row:
 
 ## 5. Tabs
 
-Tabs sit above the view, in the order they were opened, with × to close:
+Tabs sit above the view, in the order they were opened, with × to close (for
+the pointer; section 14):
 
 - **Opening.** Opening a project node (Enter or double click) opens its tab,
   which shows the live view of the Sump selected in its tree. Opening a metric
@@ -224,7 +225,8 @@ the window only when no tab is left.
 | Ctrl+Tab, Ctrl+Shift+Tab | next and previous tab |
 | Ctrl+W | close the active tab |
 
-On macOS, Ctrl is ⌘. The existing shortcuts keep their keys.
+On macOS, Ctrl is ⌘, except Ctrl+Tab and Ctrl+Shift+Tab (section 14). The
+existing shortcuts keep their keys.
 
 ## 7. Keyboard and assistive technology
 
@@ -477,3 +479,29 @@ app on each supported system.
 16. **Keyboard only.** In the running app, without a pointer: create, rename,
     open, delete and export a project; open a metric file; use each context
     menu.
+
+## 14. Changes while building
+
+What was built differs from the sections above in these points, each decided
+by the user on the date given.
+
+- **Reconnect… is deferred** (2026-12-15, `FEAT-000080-sJpO9KMY` revision):
+  no flow connects this app to a Sump it did not install. An imported Sump
+  shows "needs reconnecting", Reconnect… is listed disabled, and Delete Log
+  Sump only takes it out of its project. The work is `RM-000093-sJpO9KMY`.
+- **Switching never abandons a recording** (2026-12-15, `FEAT-000085-sJpO9KMY`
+  revision; `br-REC-000001` narrowed): a recording is bound to the Sump and
+  stream it started on, so switching tabs, Sumps or streams asks nothing.
+  Editing or removing its own Sump or stream still asks.
+- **Ctrl+Tab is Ctrl on macOS too** (2026-12-15, `FEAT-000083-sJpO9KMY`):
+  ⌘Tab belongs to the system.
+- **Create and Load open the project's tab** (2026-12-15, Phase 5), as
+  opening a file does.
+- **The log panels' sort order stays the app's** (2026-12-15, Phase 5); their
+  search and scroll are kept per tab.
+- **The tab's × is for the pointer** (2026-12-15, `FEAT-000083-sJpO9KMY`
+  revision): hidden from assistive technology; Delete or Ctrl+W closes a tab
+  from the keyboard, as each tab's description says.
+- **Accessibility of the cttc-styled parts** (2026-12-15,
+  `RM-000094-sJpO9KMY`): the scan's findings in parts drawn as cttc draws them
+  wait on a decision about how far to depart from cttc's look.

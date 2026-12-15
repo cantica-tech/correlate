@@ -273,3 +273,33 @@ describe("REQ-000080-sJpO9KMY: tabs follow the files", () => {
     expect(ws.view().tabs.some((t) => t.kind === "metric")).toBe(false);
   });
 });
+
+describe("REQ-000083-sJpO9KMY: the same file behavior on every system", () => {
+  it("takes a name differing only by case as taken, on case-sensitive disks too", () => {
+    const { ops, a, put, root } = setup();
+    put("Payments", "Run.recording", "top");
+    put("Payments", "incidents/run.recording", "inside");
+    expect(ops.move([`m:${a.id}:Run.recording`], `f:${a.id}:incidents`)).toEqual({
+      conflicts: ["Run.recording"],
+    });
+    expect(ops.move([`m:${a.id}:Run.recording`], `f:${a.id}:incidents`, true)).toEqual({
+      done: [`m:${a.id}:incidents/Run (2).recording`],
+    });
+    expect(readFileSync(path.join(root("Payments"), "incidents", "run.recording"), "utf8")).toBe(
+      "inside",
+    );
+  });
+
+  it("moves and trashes a file whose path is longer than Windows' old 260 characters", async () => {
+    const { ops, ws, a, put, root } = setup();
+    const deep = Array.from({ length: 6 }, (_, i) => `folder-${i}-${"x".repeat(40)}`).join("/");
+    const file = put("Payments", `${deep}/run.recording`, "deep");
+    expect(file.length).toBeGreaterThan(260);
+    expect(ops.move([`m:${a.id}:${deep}/run.recording`], `p:${a.id}/metrics`)).toEqual({
+      done: [`m:${a.id}:run.recording`],
+    });
+    expect(readFileSync(path.join(root("Payments"), "run.recording"), "utf8")).toBe("deep");
+    await ops.trash(`f:${a.id}:${deep.split("/")[0]}`);
+    expect(ws.view().panels[0]?.metrics.some((n) => n.kind === "folder")).toBe(false);
+  });
+});

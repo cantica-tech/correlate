@@ -75,6 +75,8 @@ tasks:
         1. The version: app/package.json (and package-lock.json's own two lines), server/pyproject.toml and
            correlate_sump/__init__.py carry the new version; `task versions` agrees (br-BUILD-000007).
         2. `task ci` passes; committed and pushed to main; CI green on that commit.
+           Then the manual checks of docs/release-checks.md on macOS, the real-Sump smoke included
+           (REQ-000083-sJpO9KMY).
         3. `task release:tag`: tags v<version> and pushes it. The Release workflow checks the tag against the
            version, runs the checks, builds the installers on each system (starting each packaged app), pushes
            the Sump image ghcr.io/cantica-tech/correlate-sump:<version>, and makes a draft release

@@ -66,6 +66,9 @@ describe("br-SUMP-000005-sJpO9KMY: the truth table", () => {
   });
 });
 
+/** How long an answering or refusing Sump is given: long enough for a loaded machine. */
+const ANSWER_MS = 5_000;
+
 describe("br-SUMP-000005-sJpO9KMY: probing local Sumps", () => {
   it("finds an answering Sump existing, a closed port absent once confirmed, a silent one unknown", async () => {
     const up = await answering();
@@ -74,7 +77,9 @@ describe("br-SUMP-000005-sJpO9KMY: probing local Sumps", () => {
     const gone = await closedPort();
     catalog.recordConnect({ kind: "local", sumpPort: portOf(up) });
     const a = catalog.recordConnect({ kind: "remote", sumpPort: 1, sshTarget: "a" });
-    const results = await auditSumps({ catalog }, { timeoutMs: 300 });
+    // An answer or a refusal is waited for generously, so a loaded machine
+    // does not turn it into silence; only the silent case needs the short wait.
+    const results = await auditSumps({ catalog }, { timeoutMs: ANSWER_MS });
     expect(results.find((r) => r.id === "local")).toMatchObject({
       existence: "existing",
       lastContactResult: "ok",
@@ -84,7 +89,8 @@ describe("br-SUMP-000005-sJpO9KMY: probing local Sumps", () => {
 
     catalog.recordConnect({ kind: "local", sumpPort: gone });
     expect(
-      (await auditSumps({ catalog }, { timeoutMs: 300 })).find((r) => r.id === "local")?.existence,
+      (await auditSumps({ catalog }, { timeoutMs: ANSWER_MS })).find((r) => r.id === "local")
+        ?.existence,
     ).toBe("absent");
     catalog.recordConnect({ kind: "local", sumpPort: portOf(silent) });
     catalog.amend("local", { existence: "existing" });
