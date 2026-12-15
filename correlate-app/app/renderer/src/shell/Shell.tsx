@@ -22,7 +22,7 @@ import { ExportMetricsDialog, type MetricsChoice } from "../exports/ExportMetric
 import { Lanes } from "../logs/Lanes.js";
 import { Panels, useLogPrefs } from "../logs/Panels.js";
 import { MenuBar } from "../menubar/MenuBar.js";
-import { AbandonProvider, useConfirmAbandon } from "../recording/Abandon.js";
+import { AbandonProvider } from "../recording/Abandon.js";
 import { bandsAt, type Recorded, recordedOf } from "../recording/bands.js";
 import { RecoveryDialog } from "../recording/RecoveryDialog.js";
 import { Transport } from "../recording/Transport.js";
@@ -44,6 +44,7 @@ import type {
   SidebarLayout,
   SidebarTarget,
   ThemeMode,
+  WorkspaceView,
 } from "./bridge.js";
 import { DelayDialog } from "./DelayDialog.js";
 import { NewSumpDialog } from "./NewSumpDialog.js";
@@ -51,6 +52,9 @@ import { PreferencesDialog } from "./PreferencesDialog.js";
 import { type NodeAction, ProjectsArea } from "./projects/ProjectsArea.js";
 import { UpdateSumpDialog } from "./projects/UpdateSumpDialog.js";
 import { Sidebar } from "./Sidebar.js";
+import { EmptyView, TabStrip } from "./TabStrip.js";
+import { forgetTab, TabMemoryProvider } from "./tabMemory.js";
+import { recordingBlock, stepTab } from "./tabs.js";
 
 /** The splitter's bounds, as the main process checks them. */
 const MIN_WIDTH = 120;
@@ -79,7 +83,6 @@ export function Shell(props: ShellProps) {
 
 /** The shell's body. */
 function ShellBody({ bridge, detached = false }: ShellProps) {
-  const confirmAbandon = useConfirmAbandon();
   const [layout, setLayout] = useState<SidebarLayout | null>(null);
   const [preferences, setPreferences] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>("system");
@@ -125,6 +128,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [delaying, setDelaying] = useState<{ name: string; secs: number } | null>(null);
   // The recording session (REQ-000037-sJpO9KMY), and what Start would record.
   const [recording, setRecording] = useState<RecordingState["status"]>("idle");
+  // The Sump it records from: its tab is its project's (REQ-000079-sJpO9KMY).
+  const [recordingSump, setRecordingSump] = useState<string | null>(null);
   // The Export metrics dialog, of the shown file (REQ-000042-sJpO9KMY).
   const [exportOpen, setExportOpen] = useState(false);
   // Capture mode, said in the status bar while armed (REQ-000041-sJpO9KMY).
@@ -135,6 +140,63 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [interrupted, setInterrupted] = useState<{ sumpGone: boolean } | null>(null);
   const recordTarget = useRef<{ stream: string; containers: string[]; host: boolean } | null>(null);
   const analysis = open.files.find((f) => f.path === open.active) ?? null;
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  // The tabs (correlate-sidebar Phase 5, REQ-000077 to REQ-000080-sJpO9KMY),
+  // as the main process keeps them in the store's view.
+  const [workspace, setWorkspace] = useState<WorkspaceView | null>(null);
+  useEffect(() => {
+    if (detached || !bridge.store) return;
+    let live = true;
+    void bridge.store.get().then((v) => {
+      if (live) setWorkspace(v);
+    });
+    const stop = bridge.store.onChanged(setWorkspace);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [bridge, detached]);
+  const tabs = workspace?.tabs ?? [];
+  const activeKey = workspace?.activeTab ?? null;
+  const activeTab = tabs.find((t) => t.key === activeKey) ?? null;
+  const tabPanel = activeTab?.project
+    ? workspace?.panels.find((p) => p.id === activeTab.project)
+    : undefined;
+  /** The active project tab's Sump: its project's selected one. */
+  const tabSump =
+    activeTab?.kind === "project" ? (tabPanel?.sumps.find((s) => s.selected)?.id ?? null) : null;
+  /** The tab whose view is ready (its Sump switched to, or its file read), and why one is not. */
+  const [shownKey, setShownKey] = useState<string | null>(null);
+  const [tabProblem, setTabProblem] = useState<{ key: string; text: string } | null>(null);
+  // Each tab's kept view state (REQ-000078-sJpO9KMY): its time window, and what its components keep.
+  const viewStates = useRef(new Map<string, ViewState>()).current;
+  const tabMemory = useRef(new Map<string, unknown>()).current;
+  const keepTabView = useCallback(
+    (state: ViewState) => {
+      if (activeKey) viewStates.set(activeKey, state);
+    },
+    [activeKey, viewStates],
+  );
+  // The recording's tab: the loaded project holding its Sump (REQ-000079-sJpO9KMY).
+  const recordingPanel =
+    recording !== "idle" && recordingSump
+      ? workspace?.panels.find((p) => p.sumps.some((s) => s.id === recordingSump))
+      : undefined;
+  const recordingLabel = recordingPanel?.sumps.find((s) => s.id === recordingSump)?.label;
+  const recordingTab = recordingPanel ? `p:${recordingPanel.id}` : null;
+  /** Why the active tab cannot act on the recording, or null when it can. */
+  const recordBlock = recordingBlock(
+    activeTab,
+    recordingPanel
+      ? {
+          project: recordingPanel.id,
+          projectName: recordingPanel.name,
+          sump: recordingLabel ?? "a Sump",
+        }
+      : null,
+  );
   // The live view, kept while a file is shown, restored on the way back.
   const liveView = useRef<ViewState | null>(null);
   const keepLiveView = useCallback((state: ViewState) => {
@@ -208,7 +270,9 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   /** Save the selected project (File > Save Project, Ctrl+S). */
   const saveSelected = useCallback(async () => {
     const view = await bridge.store?.get();
-    const panel = view?.panels.find((p) => p.id === view.selected);
+    // The active tab's project (design section 6), else the selected one.
+    const tab = view?.tabs?.find((t) => t.key === view.activeTab);
+    const panel = view?.panels.find((p) => p.id === (tab?.project ?? view.selected));
     if (!bridge.store || !panel) return void bridge.status.add("No project is selected to save");
     const r = await bridge.store.save(panel.id);
     void bridge.status.add(
@@ -218,23 +282,20 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     );
   }, [bridge]);
   /**
-   * The selected project's Sump becomes the window's (br-SUMP-000010-sJpO9KMY):
-   * a live recording is asked about first, as any switch.
+   * A project tab's Sump becomes the window's (br-SUMP-000010-sJpO9KMY). A
+   * recording is bound to its own Sump, so nothing is asked
+   * (br-REC-000001 as narrowed 2026-12-15, REQ-000079-sJpO9KMY).
    */
   const goToSump = useCallback(
-    async (sump: string): Promise<boolean> => {
+    async (sump: string): Promise<{ ok: boolean; message?: string }> => {
       const current = await bridge.sump.active();
-      if (current?.id === sump) return true;
-      if (!(await confirmAbandon("Switching to the project's Sump"))) return false;
+      if (current?.id === sump) return { ok: true };
       const r = await bridge.sump.switchTo({ id: sump, confirmed: true });
-      if (!r.ok) {
-        void bridge.status.add(r.message);
-        return false;
-      }
+      if (!r.ok) return { ok: false, message: r.message };
       streamsChanged();
-      return true;
+      return { ok: true };
     },
-    [bridge, confirmAbandon, streamsChanged],
+    [bridge, streamsChanged],
   );
   /** The detached sidebar asked for the selected project's Sump. */
   const goToSelectedSump = useCallback(async () => {
@@ -242,6 +303,95 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     const sump = view?.panels.find((p) => p.id === view.selected)?.sumps.find((s) => s.selected);
     if (sump) await goToSump(sump.id);
   }, [bridge, goToSump]);
+
+  /**
+   * Show the active tab (REQ-000077, REQ-000078-sJpO9KMY): a project tab's
+   * Sump and stream become the window's and the live view is shown; a file
+   * tab's file is read if needed and shown; with no tab, nothing. Only the
+   * shown tab's view is mounted, so background tabs neither poll nor draw.
+   */
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the tab's identity, Sump, stream and file drive it.
+  useEffect(() => {
+    if (detached || !workspace) return;
+    let cancelled = false;
+    const tab = activeTab;
+    const done = (problem?: string) => {
+      if (cancelled || !tab) return;
+      setTabProblem(problem ? { key: tab.key, text: problem } : null);
+      setShownKey(tab.key);
+    };
+    void (async () => {
+      if (!tab) {
+        if (openRef.current.active) void bridge.analysis?.close();
+        setOpen((o) => ({ ...o, active: null }));
+        setShownKey(null);
+        return;
+      }
+      if (tab.kind === "metric") {
+        if (tab.path && openRef.current.active !== tab.path) {
+          const r = await bridge.store?.open(tab.key);
+          if (r && !r.ok) return done(r.message ?? `${tab.label} could not be read.`);
+        }
+        return done();
+      }
+      if (openRef.current.active) {
+        void bridge.analysis?.close();
+        setOpen((o) => ({ ...o, active: null }));
+      }
+      if (!tabSump) return done();
+      const went = await goToSump(tabSump);
+      if (!went.ok) return done(went.message ?? "Its Sump cannot be reached now.");
+      if (tab.stream && (await bridge.stream?.active()) !== tab.stream) {
+        const r = await bridge.stream?.setActive(tab.stream, true);
+        if (r?.ok) streamsChanged();
+      }
+      done();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeKey, tabSump, activeTab?.stream, activeTab?.path, workspace !== null, detached]);
+
+  // Capture mode is the shown view's: another tab disarms it (REQ-000079-sJpO9KMY).
+  const lastKey = useRef(activeKey);
+  useEffect(() => {
+    if (lastKey.current === activeKey) return;
+    lastKey.current = activeKey;
+    setCaptureArmed((armed) => {
+      if (armed) void bridge.status.add("Capture mode is off: another tab is shown.");
+      return false;
+    });
+  }, [activeKey, bridge]);
+
+  /** Activate a tab. */
+  const activateTab = useCallback((key: string) => void bridge.store?.activateTab?.(key), [bridge]);
+  /** Close a tab (REQ-000080-sJpO9KMY); a recording in it goes on, said. */
+  const closeTab = useCallback(
+    async (key: string) => {
+      const tab = tabs.find((t) => t.key === key);
+      const r = await bridge.store?.closeTab?.(key);
+      if (r && !r.ok) return void bridge.status.add(r.message ?? "The tab was not closed.");
+      forgetTab(tabMemory, key);
+      viewStates.delete(key);
+      if (tab && key === recordingTab)
+        void bridge.status.add(
+          `The recording on ${recordingLabel ?? "its Sump"} continues; ${tab.label} shows ⏺.`,
+        );
+    },
+    [bridge, tabs, tabMemory, viewStates, recordingTab, recordingLabel],
+  );
+  /** The next or previous tab (Ctrl+Tab, Ctrl+Shift+Tab; Ctrl on macOS too). */
+  useEffect(() => {
+    if (detached) return;
+    const keys = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.key !== "Tab" || tabs.length === 0) return;
+      event.preventDefault();
+      const next = stepTab(tabs, activeKey, event.shiftKey ? -1 : 1);
+      if (next) activateTab(next.key);
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [detached, tabs, activeKey, activateTab]);
 
   // A bridge answering from the shown file: the views ask it as they ask a Sump,
   // and nothing of it reaches one (br-ANLYS-000001-sJpO9KMY). Its tracks'
@@ -290,6 +440,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     };
     void bridge.recording.get().then((r) => {
       setRecording(r.status);
+      setRecordingSump(r.target?.sump ?? null);
       setRecorded(recordedOf(r));
       offer(r);
     });
@@ -297,12 +448,14 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       offer(r);
       setRecorded(recordedOf(r));
       setRecording(r.status);
+      setRecordingSump(r.target?.sump ?? null);
     });
   }, [bridge, detached]);
   const startRecording = useCallback(() => {
+    if (recordBlock) return void bridge.status.add(recordBlock);
     const target = recordTarget.current;
     void bridge.recording?.start(target ?? undefined);
-  }, [bridge]);
+  }, [bridge, recordBlock]);
   // A captured range (br-EXPORT-000003-sJpO9KMY): saved where the user chooses,
   // then added to the project, which shows it in the analysis view.
   const capture = useCallback(
@@ -322,14 +475,30 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     },
     [bridge, takeShown],
   );
-  const pauseRecording = useCallback(() => void bridge.recording?.pause(), [bridge]);
-  const stopRecording = useCallback(() => void bridge.recording?.stop(), [bridge]);
+  const pauseRecording = useCallback(() => {
+    if (recordBlock) return void bridge.status.add(recordBlock);
+    void bridge.recording?.pause();
+  }, [bridge, recordBlock]);
+  const stopRecording = useCallback(() => {
+    if (recordBlock) return void bridge.status.add(recordBlock);
+    void bridge.recording?.stop();
+  }, [bridge, recordBlock]);
+  /** The status bar's recording text: its tab, opened if closed (REQ-000079-sJpO9KMY). */
+  const goToRecording = useCallback(() => {
+    if (recordingPanel) void bridge.store?.openTab?.(`p:${recordingPanel.id}`);
+  }, [bridge, recordingPanel]);
 
-  /** Back to live tracking: the files stay open. */
+  /**
+   * Back to live (REQ-000077-sJpO9KMY): the live view is a project's tab, so
+   * the tab of the shown file's project, or of the selected project, is
+   * opened; the files stay open in theirs.
+   */
   const backToLive = useCallback(() => {
-    void bridge.analysis?.close();
-    setOpen((o) => ({ ...o, active: null }));
-  }, [bridge]);
+    const project = activeTab?.project ?? workspace?.selected ?? null;
+    if (!project || !bridge.store?.openTab)
+      return void bridge.status.add("Open a project to see its live view.");
+    void bridge.store.openTab(`p:${project}`);
+  }, [bridge, activeTab, workspace]);
   /** A track's delay, set from its legend entry's menu. */
   const setDelay = useCallback(
     async (name: string, secs: number) => {
@@ -380,7 +549,13 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
    */
   const runNode = useCallback(
     async (name: string, target: SidebarTarget) => {
-      if (target.sump && !(await goToSump(target.sump))) return;
+      if (target.sump) {
+        // The node's project's tab, on that Sump (REQ-000077-sJpO9KMY).
+        const owner = workspace?.panels.find((p) => p.sumps.some((s) => s.id === target.sump));
+        if (owner) await bridge.store?.openTab?.(`p:${owner.id}`, target.sump, target.stream);
+        const went = await goToSump(target.sump);
+        if (!went.ok) return void bridge.status.add(went.message ?? "That Sump cannot be reached.");
+      }
       if (target.stream) {
         const r = await bridge.stream?.setActive(target.stream);
         if (r && !r.ok && r.message) return void bridge.status.add(r.message);
@@ -413,7 +588,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         else void bridge.status.add(`Could not read the event: ${r.error.message}`);
       }
     },
-    [bridge, goToSump, streamsChanged, backToLive],
+    [bridge, goToSump, streamsChanged, backToLive, workspace],
   );
 
   /**
@@ -553,9 +728,13 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "stop-recording") return stopRecording();
       if (name === "export-metrics") return openExport();
       if (name === "ship-logs") return void shipLogs();
+      // Ctrl+W closes the active tab, and the window only with no tab left (design section 6).
+      if (name === "close" && activeKey) return void closeTab(activeKey);
       void bridge.menu.action(name);
     },
     [
+      activeKey,
+      closeTab,
       openExport,
       shipLogs,
       bridge,
@@ -592,6 +771,85 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     window.addEventListener("mouseup", up, { once: true });
   };
 
+  // With the project store, the view is the active tab's (REQ-000077-sJpO9KMY);
+  // without it (a component alone), the one live view, as before.
+  const tabbed = Boolean(bridge.store);
+  const dirtyProjects = new Set((workspace?.panels ?? []).filter((p) => p.dirty).map((p) => p.id));
+  const recordingMenu: Record<string, string> =
+    tabbed && recordBlock
+      ? {
+          "start-recording": recordBlock,
+          "pause-recording": recordBlock,
+          "stop-recording": recordBlock,
+        }
+      : {};
+  const chart = (
+    <ChartBlock
+      key={tabbed ? `tab:${activeKey}` : analysis ? `file:${analysis.path}:${shown}` : "live"}
+      bridge={fileBridge ?? bridge}
+      version={streamsVersion + tracksVersion}
+      transport={(target) => {
+        recordTarget.current = target;
+        return (
+          <Transport
+            status={recording}
+            onStart={startRecording}
+            onPause={pauseRecording}
+            onStop={stopRecording}
+            blocked={tabbed ? recordBlock : null}
+          />
+        );
+      }}
+      recorded={recorded}
+      onCapture={capture}
+      onCaptureMode={setCaptureArmed}
+      command={chartCommand}
+      onLegendMenu={analysis ? (name, x, y) => setTrackMenu({ name, x, y }) : undefined}
+      analysis={analysis}
+      onBackToLive={backToLive}
+      onExportMetrics={analysis ? openExport : undefined}
+      initialView={
+        tabbed ? (viewStates.get(activeKey ?? "") ?? null) : analysis ? null : liveView.current
+      }
+      onViewState={tabbed ? keepTabView : analysis ? undefined : keepLiveView}
+      onLiveStatus={setLiveStatus}
+      hostOpen={logs.hostOpen}
+      onHostToggle={logs.setHostOpen}
+      lanes={(shown) => (
+        <Lanes
+          request={(fileBridge ?? bridge).sump.request}
+          stream={shown.stream.id}
+          containers={shown.containers}
+          slots={shown.slots}
+          view={shown.view}
+          open={logs.lanesOpen}
+          onToggle={logs.setLanesOpen}
+          shownView={shown.shownView}
+          nowT={shown.nowT}
+          bands={
+            analysis ? undefined : bandsAt(recorded, shown.stream.id, shown.nowT ?? Date.now())
+          }
+          cursorT={shown.cursorT}
+          cursorLive={shown.cursorLive}
+          onCursor={shown.setCursor}
+          onRecenter={shown.recenterAt}
+          onZoom={shown.zoomTo}
+          captureArmed={shown.captureArmed}
+          onCapture={shown.capture}
+          onTimeMenu={shown.timeMenu}
+        />
+      )}
+      panels={(shown) => (
+        <Panels
+          bridge={fileBridge ?? bridge}
+          shown={shown}
+          order={logs.order}
+          onOrder={logs.setOrder}
+        />
+      )}
+    />
+  );
+
   if (!layout) return null;
   const sidebar = (
     <Sidebar
@@ -605,10 +863,6 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
           onExpand={() => change({ collapsed: false })}
           say={say}
           // The main window runs these; the detached one asks it to.
-          onUseSump={(sump) =>
-            detached ? void bridge.sidebar.action("use-selected-sump") : void goToSump(sump)
-          }
-          onShowLive={() => (detached ? void bridge.sidebar.action("show-live") : backToLive())}
           onPreferences={() =>
             detached ? void bridge.sidebar.action("preferences") : openPreferences()
           }
@@ -623,75 +877,44 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   if (detached) return sidebar;
   return (
     <>
-      <MenuBar onAction={menuAction} />
+      <MenuBar onAction={menuAction} disabled={recordingMenu} />
       <div id="app-body" data-dock={layout.dock}>
         {sidebar}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: cttc's splitter; the sidebar keeps its size without it. */}
         <div id="action-bar-splitter" title="Drag to resize the sidebar" onMouseDown={drag} />
         <div id="main-content">
-          <ChartBlock
-            key={analysis ? `file:${analysis.path}:${shown}` : "live"}
-            bridge={fileBridge ?? bridge}
-            version={streamsVersion + tracksVersion}
-            transport={(target) => {
-              recordTarget.current = target;
-              return (
-                <Transport
-                  status={recording}
-                  onStart={startRecording}
-                  onPause={pauseRecording}
-                  onStop={stopRecording}
-                />
-              );
-            }}
-            recorded={recorded}
-            onCapture={capture}
-            onCaptureMode={setCaptureArmed}
-            command={chartCommand}
-            onLegendMenu={analysis ? (name, x, y) => setTrackMenu({ name, x, y }) : undefined}
-            analysis={analysis}
-            onBackToLive={backToLive}
-            onExportMetrics={analysis ? openExport : undefined}
-            initialView={analysis ? null : liveView.current}
-            onViewState={analysis ? undefined : keepLiveView}
-            onLiveStatus={setLiveStatus}
-            hostOpen={logs.hostOpen}
-            onHostToggle={logs.setHostOpen}
-            lanes={(shown) => (
-              <Lanes
-                request={(fileBridge ?? bridge).sump.request}
-                stream={shown.stream.id}
-                containers={shown.containers}
-                slots={shown.slots}
-                view={shown.view}
-                open={logs.lanesOpen}
-                onToggle={logs.setLanesOpen}
-                shownView={shown.shownView}
-                nowT={shown.nowT}
-                bands={
-                  analysis
-                    ? undefined
-                    : bandsAt(recorded, shown.stream.id, shown.nowT ?? Date.now())
-                }
-                cursorT={shown.cursorT}
-                cursorLive={shown.cursorLive}
-                onCursor={shown.setCursor}
-                onRecenter={shown.recenterAt}
-                onZoom={shown.zoomTo}
-                captureArmed={shown.captureArmed}
-                onCapture={shown.capture}
-                onTimeMenu={shown.timeMenu}
-              />
-            )}
-            panels={(shown) => (
-              <Panels
-                bridge={fileBridge ?? bridge}
-                shown={shown}
-                order={logs.order}
-                onOrder={logs.setOrder}
-              />
-            )}
-          />
+          {tabbed ? (
+            <TabStrip
+              tabs={tabs}
+              active={activeKey}
+              dirty={dirtyProjects}
+              recording={recordingTab}
+              onActivate={activateTab}
+              onClose={(key) => void closeTab(key)}
+            />
+          ) : null}
+          {!tabbed ? (
+            chart
+          ) : !activeTab ? (
+            <EmptyView />
+          ) : shownKey !== activeTab.key ||
+            (activeTab.kind === "metric" && analysis?.path !== activeTab.path && !tabProblem) ? (
+            <div className="tab-note" id="tab-view" role="tabpanel" aria-busy="true">
+              {`Opening ${activeTab.label}…`}
+            </div>
+          ) : tabProblem?.key === activeTab.key ? (
+            <div className="tab-note" id="tab-view" role="tabpanel">
+              {tabProblem.text}
+            </div>
+          ) : activeTab.kind === "project" && (tabPanel?.sumps.length ?? 0) === 0 ? (
+            <div className="tab-note" id="tab-view" role="tabpanel">
+              {`${activeTab.label} has no Log Sump yet: New Log Sump… on its menu adds one.`}
+            </div>
+          ) : (
+            <TabMemoryProvider tab={activeTab.key} values={tabMemory}>
+              {chart}
+            </TabMemoryProvider>
+          )}
         </div>
         <PreferencesDialog
           open={preferences}
@@ -857,6 +1080,12 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         mode={analysis ? "analysis" : "live"}
         recording={recording}
         onBackToLive={backToLive}
+        onRecording={recordingPanel ? goToRecording : undefined}
+        sumpLocked={
+          tabbed && activeTab?.kind === "metric"
+            ? `${activeTab.label} is ${activeTab.project ? `in ${workspace?.panels.find((p) => p.id === activeTab.project)?.name ?? "its project"}` : "in Orphaned metrics"}: the Sump switcher acts in a project's tab`
+            : null
+        }
       />
     </>
   );

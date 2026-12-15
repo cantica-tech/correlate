@@ -15,7 +15,6 @@ import {
 } from "react";
 import { ContextMenu, type MenuEntry } from "../components/index.js";
 import { Icon } from "../icons/Icon.js";
-import { useConfirmAbandon } from "../recording/Abandon.js";
 import type { ShellBridge } from "../shell/bridge.js";
 import { healActive, streamPillState, streamRows, streamWhere } from "./active.js";
 import { listStreams, type Stream, secondaryStatus } from "./api.js";
@@ -44,7 +43,6 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
   const [active, setActive] = useState<string | null>(null);
   const [open, setOpen] = useState<Open>({ kind: "none" });
   const ref = useRef<HTMLDivElement>(null);
-  const confirmAbandon = useConfirmAbandon();
   /** A promoted stream's secondary, as its parent reaches it now (br-FED-000004). */
   const [reach, setReach] = useState<string | null>(null);
 
@@ -60,9 +58,11 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
     setActive(healed);
   }, [bridge]);
 
-  /** Switch to `s`, asking first while a recording is live (REQ-000039-sJpO9KMY). */
+  /**
+   * Switch to `s`. A recording is bound to the stream it started on, so
+   * nothing is asked (br-REC-000001 as narrowed 2026-12-15, REQ-000079-sJpO9KMY).
+   */
   const switchStream = async (s: Stream) => {
-    if (!(await confirmAbandon(`Switching to data stream ${s.label}`))) return;
     const r = await bridge.stream?.setActive(s.id, true);
     if (r && !r.ok) return void bridge.status.add(r.message ?? "Could not switch data streams");
     setActive(s.id);

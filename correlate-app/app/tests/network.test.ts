@@ -208,6 +208,9 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "folders",
       "exportProject",
       "importProject",
+      "openTab",
+      "activateTab",
+      "closeTab",
       "tracks",
       "setTrack",
       "onChanged",
@@ -234,6 +237,10 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
     await store.folders?.("m:prj-1:a.recording");
     await store.exportProject?.("prj-1", true);
     await store.importProject?.("/p.zip", "Copy");
+    // Phase 5 (REQ-000077-sJpO9KMY): the tabs.
+    await store.openTab?.("p:prj-1", "s1", "api");
+    await store.activateTab?.("p:prj-1");
+    await store.closeTab?.("p:prj-1");
     expect(invoked.splice(0)).toEqual([
       ["store:get"],
       ["store:create", { name: "Payments" }],
@@ -257,6 +264,9 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["store:folders", { row: "m:prj-1:a.recording" }],
       ["store:exportProject", { id: "prj-1", goOn: true }],
       ["store:importProject", { file: "/p.zip", name: "Copy" }],
+      ["store:openTab", { row: "p:prj-1", sump: "s1", stream: "api" }],
+      ["store:activateTab", { key: "p:prj-1" }],
+      ["store:closeTab", { key: "p:prj-1" }],
     ]);
     // The recording session: only its own channels (REQ-000037-sJpO9KMY).
     const rec = (exposed.correlate as { recording: Record<string, (m?: unknown) => unknown> })

@@ -83,3 +83,34 @@ describe("REQ-000070-sJpO9KMY: the Sump pill's menu", () => {
     expect(entry("New Sump…")?.title).toBe("Provision a Sump (Not available yet)");
   });
 });
+
+describe("Phase 5: the status bar in a tab (REQ-000077, REQ-000079-sJpO9KMY)", () => {
+  it("in a file's tab, the switcher does not open and says the file's project", async () => {
+    const said: string[] = [];
+    const b = bridge({ id: "s1", name: "Lab" });
+    b.status.add = async (text: string) => {
+      said.push(text);
+      return { ok: true };
+    };
+    const why = "run.recording is in Payments: the Sump switcher acts in a project's tab";
+    await act(async () => root.render(<StatusBar bridge={b} sumpLocked={why} />));
+    const pill = host.querySelector<HTMLButtonElement>("#server-status-btn");
+    expect(pill?.getAttribute("aria-label")).toBe(why);
+    await act(async () => pill?.click());
+    expect(host.querySelector("#gateway-dropdown")).toBeNull();
+    expect(said).toEqual([why]);
+  });
+
+  it("the recording's text goes to its tab when the shell can", async () => {
+    let went = 0;
+    await act(async () =>
+      root.render(
+        <StatusBar bridge={bridge(null)} recording="recording" onRecording={() => void went++} />,
+      ),
+    );
+    const link = host.querySelector<HTMLButtonElement>("button#status-bar-recording-text");
+    expect(link?.title).toBe("Go to the recording's tab");
+    await act(async () => link?.click());
+    expect(went).toBe(1);
+  });
+});

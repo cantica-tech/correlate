@@ -48,10 +48,6 @@ export interface ProjectsAreaProps {
   onExpand: () => void;
   /** Tell the user, in the status bar's live region. */
   say: (text: string) => void;
-  /** The selected project's Sump should be the window's. */
-  onUseSump: (sump: string) => void;
-  /** Show the live view (a project was opened). */
-  onShowLive: () => void;
   onPreferences: () => void;
   /** New Log Sump…: the New Sump dialog, for the selected project. */
   onNewSump: () => void;
@@ -231,6 +227,18 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
 }
 
 /** Every expandable row of a panel, to open new panels fully. */
+/** The rows above `id` in a tree, outermost first; empty when it is not there. */
+export function ancestorsOf(items: readonly TreeItem[], id: string): string[] {
+  for (const item of items) {
+    if (item.id === id) return [];
+    if (item.children) {
+      const below = ancestorsOf(item.children, id);
+      if (below.length > 0 || item.children.some((c) => c.id === id)) return [item.id, ...below];
+    }
+  }
+  return [];
+}
+
 function expandableRows(items: readonly TreeItem[], into: string[] = []): string[] {
   for (const item of items) {
     if (item.children) {
@@ -247,8 +255,6 @@ export function ProjectsArea({
   collapsed,
   onExpand,
   say,
-  onUseSump,
-  onShowLive,
   onPreferences,
   onNewSump,
   onNode,
@@ -295,6 +301,22 @@ export function ProjectsArea({
       stop();
     };
   }, [store]);
+
+  // The active tab's row selected and revealed, its folders unfolded (REQ-000077-sJpO9KMY).
+  const shownTab = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const key = view?.activeTab ?? null;
+    if (!view || key === shownTab.current) return;
+    shownTab.current = key;
+    if (!key) return;
+    setSelectedRow(key);
+    const items = [
+      ...view.panels.flatMap((p) => panelItems(p, null)),
+      { id: "orphans", label: "", children: nodeItems(view.orphans, (p) => `of:${p}`) },
+    ];
+    const above = ancestorsOf(items, key);
+    if (above.length > 0) setExpanded((e) => new Set([...e, ...above]));
+  }, [view]);
 
   // New panels open fully, once; what the user folds stays folded.
   useEffect(() => {
@@ -397,31 +419,68 @@ export function ProjectsArea({
   );
 
   /** Select a row: its project becomes the selected one, a Sump row its Sump. */
+  /** A project's tab opened (or activated), so what follows acts in it (New Log Sump…). */
+  const openProjectTab = useCallback(
+    async (id: string) => {
+      setSelectedRow(`p:${id}`);
+      if (store?.openTab) take(await store.openTab(`p:${id}`));
+    },
+    [store, take],
+  );
+
+  /** Select a row (by pointer or keys): its project becomes the tree's selected one; no tab changes. */
   const select = useCallback(
     async (row: string) => {
       setSelectedRow(row);
       const project = projectOfRow(row);
-      if (!store || !project) return;
-      const parts = sumpRow(row);
-      const sump = parts?.sump;
-      // A stream row: its Sump, then the stream, become the live view's.
-      if (parts?.kind === "st" && parts.item) onNode?.("use-stream", { sump, stream: parts.item });
-      const before = view?.panels
-        .find((p) => p.id === view.selected)
-        ?.sumps.find((s) => s.selected);
-      if (project === view?.selected && sump === undefined) return;
-      const answer = take(await store.select(project, sump));
-      if (answer?.ok && answer.sump && answer.sump !== before?.id) onUseSump(answer.sump);
+      if (!store || !project || project === view?.selected) return;
+      take(await store.select(project));
     },
-    [store, view, take, onUseSump, onNode],
+    [store, view, take],
+  );
+
+  /**
+   * A row clicked (REQ-000077-sJpO9KMY): a tab open for its item is
+   * activated: a project's, on the Sump or stream clicked; a file's. A row
+   * with no tab is only selected, and a Sump row becomes its project's
+   * selected Sump.
+   */
+  const clickRow = useCallback(
+    async (row: string) => {
+      if (!store) return;
+      const tabs = view?.tabs ?? [];
+      const parts = sumpRow(row);
+      const project =
+        parts?.project ?? (row.startsWith("p:") ? (row.slice(2).split("/")[0] ?? null) : null);
+      const projectTab = project ? tabs.some((t) => t.key === `p:${project}`) : false;
+      if (row.startsWith("p:") && !row.includes("/") && projectTab)
+        return void take(await store.activateTab?.(row));
+      if (parts && (parts.kind === "s" || parts.kind === "st")) {
+        const stream = parts.kind === "st" ? parts.item : undefined;
+        if (projectTab)
+          return void take(await store.openTab?.(`p:${parts.project}`, parts.sump, stream));
+        return void take(await store.select(parts.project, parts.sump));
+      }
+      if (/^[mxo]:/.test(row) && tabs.some((t) => t.key === row))
+        take(await store.activateTab?.(row));
+    },
+    [store, view, take],
   );
 
   const open = useCallback(
     async (row: string) => {
       if (!store) return;
-      if (row.startsWith("p:") && !row.includes("/")) return onShowLive();
-      if (row.startsWith("s:")) return onShowLive();
+      // A project, Sump or stream row opens the project's tab (REQ-000077-sJpO9KMY).
+      if (row.startsWith("p:") && !row.includes("/")) return void take(await store.openTab?.(row));
       const parts = sumpRow(row);
+      if (parts && (parts.kind === "s" || parts.kind === "st"))
+        return void take(
+          await store.openTab?.(
+            `p:${parts.project}`,
+            parts.sump,
+            parts.kind === "st" ? parts.item : undefined,
+          ),
+        );
       if (parts?.kind === "ev" && parts.item)
         return onNode?.("edit-event", { sump: parts.sump, event: parts.item });
       if (/^[mxo]:/.test(row)) {
@@ -431,7 +490,7 @@ export function ProjectsArea({
         for (const warning of answer.warnings) say(warning);
       }
     },
-    [store, say, onShowLive, onNode],
+    [store, say, take, onNode],
   );
 
   /**
@@ -686,8 +745,6 @@ export function ProjectsArea({
     if (answer?.ok) {
       setSelectedRow(`p:${id}`);
       focusRow(`p:${id}`);
-      const sump = answer.view.panels.find((p) => p.id === id)?.sumps.find((s) => s.selected);
-      if (sump) onUseSump(sump.id);
     }
   };
 
@@ -756,7 +813,7 @@ export function ProjectsArea({
         disabled: !writable,
         title: cannot ?? "Install a Sump on a host over SSH; it joins this project",
         onSelect: () => {
-          void select(`p:${id}`).then(onNewSump);
+          void openProjectTab(id).then(onNewSump);
         },
       },
       "separator",
@@ -831,7 +888,7 @@ export function ProjectsArea({
         disabled: !writable,
         title: writable ? `Install a Sump on a host over SSH; it joins ${panel.name}` : why,
         onSelect: () => {
-          void select(`p:${panel.id}`).then(onNewSump);
+          void openProjectTab(panel.id).then(onNewSump);
         },
       },
       "separator",
@@ -1119,6 +1176,7 @@ export function ProjectsArea({
               onToggle={toggle}
               selected={selectedRowShown}
               onSelect={(row) => void select(row)}
+              onClickRow={(row) => void clickRow(row)}
               onOpen={(row) => void open(row)}
               onRename={(row) => {
                 const id = rootOf(row);
@@ -1177,6 +1235,7 @@ export function ProjectsArea({
           onToggle={toggle}
           selected={selectedRow}
           onSelect={setSelectedRow}
+          onClickRow={(row) => void clickRow(row)}
           onOpen={(row) => void open(row)}
           onRename={explorer.rename}
           onDelete={explorer.remove}

@@ -370,14 +370,15 @@ app.whenReady().then(() => {
   const afterConnect = () => auditor?.soon();
   const relogin = reloginWith(vault, sumps, tokens, process.env, catalog, lifecycle, afterConnect);
   registerSumpIpc(ipcMain, sumps, tokens, relogin, activeSumps, lifecycle);
-  // A live recording is abandoned only once the user confirms
-  // (br-REC-000001, REQ-000039): the session below answers.
-  const recordingGuard = {
-    liveRecording: () => recording.live(),
-    abandon: () => recording.discard(),
-  };
-  // Each window's active data stream, on its active Sump (REQ-000027).
-  registerStreamIpc(ipcMain, activeStreams, activeSumps, recordingGuard);
+  // Each window's active data stream, on its active Sump (REQ-000027). A
+  // recording is bound to the Sump and stream it started on: switching
+  // never abandons it (br-REC-000001 as narrowed 2026-12-15, REQ-000079), so
+  // no guard asks. The main window's choice is its active tab's (REQ-000080).
+  registerStreamIpc(ipcMain, activeStreams, activeSumps, undefined, (window, stream) => {
+    if (!workspace || window !== mainWindow?.webContents.id) return;
+    workspace.tabStream(stream);
+    broadcast(STORE_CHANGED_EVENT, workspace.view());
+  });
   registerOpenIpc(ipcMain, inbox);
   // Each stream's containers: their order and those hidden (REQ-000030).
   registerSeriesIpc(ipcMain, settings, activeSumps);
@@ -462,6 +463,9 @@ app.whenReady().then(() => {
     sumpState: (id) => lifecycle.get(id),
   });
   const storeChanged = () => broadcast(STORE_CHANGED_EVENT, workspace.view());
+  // The tabs of the last run (REQ-000080): those whose project or file is
+  // gone left out, said once.
+  for (const text of workspace.restoreTabs()) notifications.add(text);
   // A Sump's data streams and events, from the Sump itself (REQ-000069,
   // REQ-000072): one request each, logging in as a switch does.
   const askSump = (sump, path) =>
@@ -525,6 +529,13 @@ app.whenReady().then(() => {
   });
   registerStoreIpc(ipcMain, workspace, openFiles, {
     fileOps,
+    // A tab opened from the detached sidebar shows in the main window, brought forward.
+    focusMain: () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    },
     moved: (from, to) => {
       if (openFiles.rename(from, to).length > 0) shownChanged();
     },
@@ -590,7 +601,7 @@ app.whenReady().then(() => {
     },
     describeSump: (id) => {
       const entry = catalog?.get(id);
-      if (!entry || entry.kind !== "remote" || !entry.sshTarget) return undefined;
+      if (entry?.kind !== "remote" || !entry.sshTarget) return undefined;
       const target =
         entry.sshTarget.includes("@") || !entry.user
           ? entry.sshTarget
@@ -841,7 +852,6 @@ app.whenReady().then(() => {
     forwards,
     afterConnect,
     audit: auditor ? () => auditor.run() : undefined,
-    guard: recordingGuard,
   };
   // The New Sump dialog's file choosers (REQ-058): an SSH key, or a Sump image file.
   registerProvisionIpc(ipcMain, remoteCtx, {

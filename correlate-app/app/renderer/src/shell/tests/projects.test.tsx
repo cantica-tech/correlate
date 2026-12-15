@@ -42,6 +42,9 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
   let selected: string | null = null;
+  /** The open tabs' keys and the active one (REQ-000077-sJpO9KMY). */
+  let tabs: string[] = [];
+  let activeTab: string | null = null;
   const listeners: ((v: WorkspaceView) => void)[] = [];
   const view = (): WorkspaceView => ({
     mode,
@@ -80,6 +83,16 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     })),
     selected,
     orphans: [{ kind: "file", id: "o:loose.recording", name: "loose.recording" }],
+    tabs: tabs.map((key) => ({
+      key,
+      kind: key.startsWith("p:") ? ("project" as const) : ("metric" as const),
+      label: key,
+      title: key,
+      project: key.startsWith("p:") ? key.slice(2) : null,
+      path: null,
+      stream: null,
+    })),
+    activeTab,
   });
   const answer = (extra: Partial<StoreAnswer> = {}): StoreAnswer => {
     const v = view();
@@ -199,6 +212,21 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
         message: `Imported ${wanted}. Its Sump needs reconnecting on this machine.`,
       });
     }),
+    // The tabs (REQ-000077-sJpO9KMY).
+    openTab: vi.fn(async (row: string) => {
+      if (!tabs.includes(row)) tabs.push(row);
+      activeTab = row;
+      return answer({ row });
+    }),
+    activateTab: vi.fn(async (key: string) => {
+      activeTab = key;
+      return answer();
+    }),
+    closeTab: vi.fn(async (key: string) => {
+      tabs = tabs.filter((t) => t !== key);
+      if (activeTab === key) activeTab = tabs[0] ?? null;
+      return answer();
+    }),
     adopt: vi.fn(),
     tracks: vi.fn(),
     setTrack: vi.fn(),
@@ -224,8 +252,6 @@ let root: Root;
 let store: ReturnType<typeof fakeStore>;
 const said: string[] = [];
 const props = {
-  onUseSump: vi.fn(),
-  onShowLive: vi.fn(),
   onPreferences: vi.fn(),
   onNewSump: vi.fn(),
   onExpand: vi.fn(),
@@ -310,14 +336,16 @@ describe("REQ-000064-sJpO9KMY: the toolbar and panels", () => {
     ]);
   });
 
-  it("selecting a project row asks for its Sump; opening a metric file shows it", async () => {
+  it("a click only selects; Enter or a double click opens a project's or a file's tab (REQ-000077)", async () => {
     store.seed("A", true);
     const b = store.seed("B", true);
     await mount();
     const row = host.querySelector<HTMLElement>(`[data-id="p:${b}"] > .pn-row`);
     await act(async () => row?.click());
-    expect(store.select).toHaveBeenCalledWith(b, undefined);
-    expect(props.onUseSump).toHaveBeenCalledWith("s1");
+    expect(store.select).toHaveBeenCalledWith(b);
+    expect(store.openTab).not.toHaveBeenCalled();
+    await act(async () => row?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    expect(store.openTab).toHaveBeenCalledWith(`p:${b}`);
     const file = host.querySelector<HTMLElement>(`[data-id="m:${b}:a.recording"] > .pn-row`);
     await act(async () => file?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
     expect(store.open).toHaveBeenCalledWith(`m:${b}:a.recording`);
@@ -516,11 +544,17 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(said.slice(-1)[0]).toBe("Uninstalled deploy@host; it left Payments.");
   });
 
-  it("selecting a stream makes it the live view's; opening an event edits it", async () => {
+  it("a stream's click goes to it in the project's open tab; opening an event edits it", async () => {
     const id = store.seed("Payments", true);
     await mount();
     await act(async () => rowOf(`st:${id}:s1:str-api`)?.click());
-    expect(props.onNode).toHaveBeenCalledWith("use-stream", { sump: "s1", stream: "str-api" });
+    expect(store.openTab).not.toHaveBeenCalled();
+    expect(store.select).toHaveBeenCalledWith(id, "s1");
+    await act(async () =>
+      rowOf(`p:${id}`)?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+    );
+    await act(async () => rowOf(`st:${id}:s1:str-api`)?.click());
+    expect(store.openTab).toHaveBeenLastCalledWith(`p:${id}`, "s1", "str-api");
     await act(async () =>
       rowOf(`ev:${id}:s1:evt-1`)?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
     );

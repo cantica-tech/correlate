@@ -112,6 +112,9 @@ const STORE_CHANNELS = {
   folders: "store:folders",
   exportProject: "store:exportProject",
   importProject: "store:importProject",
+  openTab: "store:openTab",
+  activateTab: "store:activateTab",
+  closeTab: "store:closeTab",
 };
 const STORE_CHANGED_EVENT = "store:changed";
 const STORE_SHOWN_EVENT = "store:shown";
@@ -332,6 +335,13 @@ contextBridge.exposeInMainWorld("correlate", {
     exportProject: (id, goOn) => ipcRenderer.invoke(STORE_CHANNELS.exportProject, { id, goOn }),
     /** Bring an archive in as a new project, under `name` if given; asks for the file unless given. */
     importProject: (file, name) => ipcRenderer.invoke(STORE_CHANNELS.importProject, { file, name }),
+    /** Open a tree row's tab (a project's on `sump` and `stream` if given), or activate it. */
+    openTab: (row, sump, stream) =>
+      ipcRenderer.invoke(STORE_CHANNELS.openTab, { row, sump, stream }),
+    /** Activate an open tab. */
+    activateTab: (key) => ipcRenderer.invoke(STORE_CHANNELS.activateTab, { key }),
+    /** Close a tab; a file's lets its data go. */
+    closeTab: (key) => ipcRenderer.invoke(STORE_CHANNELS.closeTab, { key }),
     /** The shown file's tracks: `{ file, kept, tracks }`. */
     tracks: () => ipcRenderer.invoke(STORE_CHANNELS.tracks),
     /** Change one of the shown file's tracks: `{ container, delaySecs?, hidden? }`. */

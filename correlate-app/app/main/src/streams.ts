@@ -54,6 +54,8 @@ export function registerStreamIpc(
   streams: ActiveStreams,
   sumps: Pick<ActiveSumps, "get">,
   guard?: SwitchGuard,
+  /** A window chose a stream (the main window's active tab keeps it, REQ-000080-sJpO9KMY). */
+  chosen?: (window: number, stream: string) => void,
 ): void {
   const windowOf = (event: IpcEventLike) => event?.sender?.id ?? -1;
   ipcMain.handle(STREAM_ACTIVE_CHANNEL, (event) => {
@@ -76,7 +78,9 @@ export function registerStreamIpc(
       await abandonIfLive(guard);
     }
     try {
-      return { ok: true, stream: streams.set(window, sump, stream) };
+      const set = streams.set(window, sump, stream);
+      chosen?.(window, set);
+      return { ok: true, stream: set };
     } catch (error) {
       return { ok: false, message: (error as Error).message };
     }

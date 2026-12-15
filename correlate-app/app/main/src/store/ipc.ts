@@ -31,6 +31,10 @@
  *   `store:describe` and `store:folders` only read. A file from outside
  *   (`store:addPaths`, `store:importCttc`, now Import Metrics File…) is
  *   copied into the orphaned area and shown, its `row` answered to select it.
+ * - Phase 5, the tabs (REQ-000077, REQ-000080-sJpO9KMY): `store:openTab` (a
+ *   project or file row, a project's on a given Sump and stream),
+ *   `store:activateTab`, `store:closeTab`; a file shown opens its tab. The
+ *   tabs are in the view (`tabs`, `activeTab`), kept in the session at once.
  *
  * Every value from the renderer is checked; a refusal says why.
  */
@@ -76,6 +80,9 @@ export const STORE_CHANNELS = {
   trash: "store:trash",
   describe: "store:describe",
   folders: "store:folders",
+  openTab: "store:openTab",
+  activateTab: "store:activateTab",
+  closeTab: "store:closeTab",
   exportProject: "store:exportProject",
   importProject: "store:importProject",
 } as const;
@@ -148,6 +155,8 @@ export interface StoreIpcDeps {
   uninstall?: UninstallDeps;
   /** The metric file explorer (REQ-000073-sJpO9KMY). */
   fileOps?: FileOps;
+  /** Bring the main window forward: a tab opened from the detached sidebar (REQ-000077-sJpO9KMY). */
+  focusMain?: () => void;
   /** A deleted project's folder moved to its orphan folder: its open views follow (FEAT-000082). */
   moved?: (from: string, to: string) => void;
   /** Project archives (REQ-000074-sJpO9KMY): the save and open dialogs, and Sump addresses. */
@@ -199,14 +208,30 @@ export function registerStoreIpc(
     };
   const mainId = () => deps.mainWindow() ?? -1;
   const mainEvent = (): IpcEventLike => ({ sender: { id: mainId() } });
-  /** Read and show `paths` in the main window; it hears its open list. */
-  const show = async (paths: string[]): Promise<ShowAnswer> => {
+  /**
+   * Read and show `paths` in the main window; it hears its open list. Each
+   * file shown gets its tab, the last one active (REQ-000077-sJpO9KMY);
+   * `rows` names their tree rows when known (an external file's).
+   */
+  const show = async (paths: string[], rows?: string[]): Promise<ShowAnswer> => {
     const window = mainId();
     const opened = await openFiles(mainEvent(), files, {
       ask: async () => paths,
       size: deps.size,
       read: deps.read,
     });
+    let tabbed = false;
+    paths.forEach((file, i) => {
+      const row = rows?.[i] ?? workspace.rowOfFile(file);
+      if (!row || !files.has(window, file)) return;
+      try {
+        workspace.openTab(row);
+        tabbed = true;
+      } catch {
+        // A file the tree does not hold keeps no tab.
+      }
+    });
+    if (tabbed) deps.broadcast(STORE_CHANGED_EVENT, workspace.view());
     const open = files.list(window);
     if (opened.ok) deps.toMain(STORE_SHOWN_EVENT, open);
     return {
@@ -368,7 +393,8 @@ export function registerStoreIpc(
       workspace.resolve(text(field(m, "id"), "A project"), choice);
     }),
   );
-  ipcMain.handle(STORE_CHANNELS.open, async (_event, message) => {
+  ipcMain.handle(STORE_CHANNELS.open, async (event, message) => {
+    if (event?.sender?.id !== mainId()) deps.focusMain?.();
     const id = typeof field(message, "id") === "string" ? (field(message, "id") as string) : "";
     const file = workspace.fileOf(id);
     if (!file) {
@@ -380,8 +406,52 @@ export function registerStoreIpc(
         open: files.list(mainId()),
       } satisfies ShowAnswer;
     }
-    return show([file]);
+    return show([file], [id]);
   });
+  // The tabs (REQ-000077, REQ-000080-sJpO9KMY): opened from a tree row,
+  // activated, closed; a closed file's tab lets its data go.
+  const fromAside =
+    <T>(handler: (event: IpcEventLike, message: unknown) => T) =>
+    (event: IpcEventLike, message: unknown): T => {
+      const answer = handler(event, message);
+      if (event?.sender?.id !== mainId()) deps.focusMain?.();
+      return answer;
+    };
+  ipcMain.handle(
+    STORE_CHANNELS.openTab,
+    fromAside(
+      change((m) => {
+        const sump = field(m, "sump");
+        const stream = field(m, "stream");
+        return {
+          row: workspace.openTab(text(field(m, "row"), "A row"), {
+            ...(typeof sump === "string" && sump ? { sump } : {}),
+            ...(typeof stream === "string" && stream ? { stream } : {}),
+          }),
+        };
+      }),
+    ),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.activateTab,
+    fromAside(
+      change((m) => {
+        workspace.activateTab(text(field(m, "key"), "A tab"));
+      }),
+    ),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.closeTab,
+    change((m) => {
+      const key = text(field(m, "key"), "A tab");
+      const file = workspace.view().tabs.find((t) => t.key === key)?.path;
+      workspace.closeTab(key);
+      if (file) {
+        files.remove(mainId(), file);
+        deps.toMain(STORE_SHOWN_EVENT, files.list(mainId()));
+      }
+    }),
+  );
   // Files the OS handed the app, captures, downloads: shown, and joining the selected project.
   ipcMain.handle(STORE_CHANNELS.addPaths, (_event, paths) =>
     addPaths(

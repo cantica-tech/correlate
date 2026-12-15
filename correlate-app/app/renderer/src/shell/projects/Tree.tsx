@@ -56,6 +56,8 @@ export interface TreeProps {
   onToggle: (id: string, open: boolean) => void;
   selected?: string | null;
   onSelect?: (id: string) => void;
+  /** A row clicked with the pointer (after `onSelect`): a tab open for it is activated. */
+  onClickRow?: (id: string) => void;
   onOpen?: (id: string) => void;
   onRename?: (id: string) => void;
   onDelete?: (id: string) => void;
@@ -96,6 +98,7 @@ export function Tree({
   onToggle,
   selected = null,
   onSelect,
+  onClickRow,
   onOpen,
   onRename,
   onDelete,
@@ -222,6 +225,7 @@ export function Tree({
         if (inert) return;
         focus(item.id);
         onSelect?.(item.id);
+        onClickRow?.(item.id);
       };
       return (
         <div

@@ -38,6 +38,7 @@ import { type SnapshotOptions, takeSnapshot } from "../exports/snapshot.js";
 import { Icon } from "../icons/Icon.js";
 import { bandsAt, type Recorded } from "../recording/bands.js";
 import type { CaptureRequest, LiveSettings, ShellBridge } from "../shell/bridge.js";
+import { useTabMemory } from "../shell/tabMemory.js";
 import { listStreams, type Stream } from "../streams/api.js";
 import { type Arranged, arrange, DRAG_TYPE, moveBy, moveTo } from "./arrange.js";
 import { HOST_NAME, hostCollected, hostTitle } from "./host.js";
@@ -216,13 +217,18 @@ export function ChartBlock({
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [data, setData] = useState<StripData>({});
   const [hostData, setHostData] = useState<StripData>({});
+  // A tab shown again starts from its kept view, a file's within the file (REQ-000078-sJpO9KMY).
   const [vs, setVsState] = useState<ViewState>(() =>
-    analysis ? fileState(analysis) : (initialView ?? initialState(Date.now())),
+    analysis
+      ? initialView
+        ? { view: bounded(initialView.view, frameOf(analysis)), live: false, resumeAt: null }
+        : fileState(analysis)
+      : (initialView ?? initialState(Date.now())),
   );
   const [dataView, setDataView] = useState<Viewport>(() => vs.view);
   const [dataRange, setDataRange] = useState<{ from: number; to: number } | null>(null);
   const [nowT, setNowT] = useState(() => Date.now());
-  const [cursor, setCursorState] = useState<Cursor | null>(null);
+  const [cursor, setCursorState] = useTabMemory<Cursor | null>("chart:cursor", null);
   const [live, setLive] = useState<LiveSettings>(LIVE_DEFAULTS);
   const chartsBox = useRef<HTMLDivElement>(null);
   const vsRef = useRef(vs);
@@ -334,7 +340,7 @@ export function ChartBlock({
       }
     }, TICK_MS);
     return () => clearInterval(timer);
-  }, [read, setVs]);
+  }, [read, setVs, setCursorState]);
 
   /** Keep the arrangement for this stream, here at once and in the settings. */
   const keep = useCallback(
@@ -366,7 +372,10 @@ export function ChartBlock({
     },
     [keep],
   );
-  const setCursor = useCallback((t: number) => setCursorState({ t, live: false }), []);
+  const setCursor = useCallback(
+    (t: number) => setCursorState({ t, live: false }),
+    [setCursorState],
+  );
   /** A pan or zoom: the view stops following now, and is read at once. */
   const pan = useCallback(
     (next: Viewport) => {
@@ -397,7 +406,7 @@ export function ChartBlock({
       setCursorState({ t, live: false });
       recenterAt(t);
     },
-    [recenterAt],
+    [recenterAt, setCursorState],
   );
   const zoomTo = useCallback(
     (ta: number, tb: number) => {

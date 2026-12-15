@@ -16,7 +16,6 @@ import {
 import { ContextMenu, type MenuEntry } from "../components/index.js";
 import { Icon } from "../icons/Icon.js";
 import type { IconName } from "../icons/icons.generated.js";
-import { useConfirmAbandon } from "../recording/Abandon.js";
 import { recordingText } from "../recording/Transport.js";
 import type {
   ListedSump,
@@ -78,6 +77,13 @@ export interface StatusBarProps {
   onBackToLive?: () => void;
   /** The recording session's state: cttc's dot, pause glyph and text (REQ-000037-sJpO9KMY). */
   recording?: RecordingState["status"];
+  /** A click on the recording's text goes to its tab (REQ-000079-sJpO9KMY). */
+  onRecording?: () => void;
+  /**
+   * In a metric file's tab the Sump switcher does not open: this says the
+   * file's project and why (REQ-000077-sJpO9KMY).
+   */
+  sumpLocked?: string | null;
 }
 
 /** The status bar. */
@@ -92,6 +98,8 @@ export function StatusBar({
   mode = "live",
   onBackToLive,
   recording = "idle",
+  onRecording,
+  sumpLocked = null,
 }: StatusBarProps) {
   const [visible, setVisible] = useState(true);
   const [history, setHistory] = useState<Notice[]>([]);
@@ -99,7 +107,6 @@ export function StatusBar({
   const [active, setActive] = useState<{ id: string; name: string } | null>(null);
   const [states, setStates] = useState<ReadonlyMap<string, StateRecord>>(new Map());
   const [open, setOpen] = useState<Open>({ kind: "none" });
-  const confirmAbandon = useConfirmAbandon();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pill = useRef<HTMLDivElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
@@ -153,18 +160,17 @@ export function StatusBar({
     };
   }, [open.kind]);
 
-  /** Switch to `sump`, asking first while a recording is live (REQ-000039-sJpO9KMY). */
-  const switchTo = async (sump: ListedSump, confirmed = false) => {
+  /**
+   * Switch to `sump`. A recording is bound to the Sump it started on, so
+   * nothing is asked (br-REC-000001 as narrowed 2026-12-15, REQ-000079-sJpO9KMY).
+   */
+  const switchTo = async (sump: ListedSump) => {
     setOpen({ kind: "none" });
-    if (!confirmed && !(await confirmAbandon(`Switching to Sump ${sump.name}`))) return;
-    const result = await bridge.sump.switchTo({ id: sump.id, confirmed });
+    const result = await bridge.sump.switchTo({ id: sump.id, confirmed: true });
     if (result.ok) {
       await refreshActive();
       onSwitched?.(sump.id);
       void bridge.status.add(`Switched to Sump ${sump.name}`);
-    } else if (result.step === "confirm") {
-      // A recording started meanwhile: ask again.
-      if (await confirmAbandon(`Switching to Sump ${sump.name}`)) void switchTo(sump, true);
     } else {
       void bridge.status.add(
         `Switch to Sump ${sump.name} refused: ${result.message}`.slice(0, 500),
@@ -173,6 +179,7 @@ export function StatusBar({
   };
 
   const openSwitcher = async () => {
+    if (sumpLocked) return void bridge.status.add(sumpLocked);
     if (open.kind === "switcher") return setOpen({ kind: "none" });
     setOpen({ kind: "switcher", sumps: null });
     const sumps = await bridge.sump.list();
@@ -192,9 +199,9 @@ export function StatusBar({
   };
 
   const state = pillState(active?.id, states);
-  const label = active
-    ? `Sump ${active.name}: ${PILL_WORDS[state]}`
-    : `No Sump: ${PILL_WORDS[state]}`;
+  const label =
+    sumpLocked ??
+    (active ? `Sump ${active.name}: ${PILL_WORDS[state]}` : `No Sump: ${PILL_WORDS[state]}`);
   const notYet = (title: string) => `${title} (${NOT_YET})`;
   const sumpEntry = (
     label: string,
@@ -263,9 +270,22 @@ export function StatusBar({
       >
         ⏸
       </span>
-      <span id="status-bar-recording-text" hidden={recording === "idle"}>
-        {recordingText(recording)}
-      </span>
+      {onRecording ? (
+        <button
+          type="button"
+          id="status-bar-recording-text"
+          className="status-bar-link"
+          hidden={recording === "idle"}
+          title="Go to the recording's tab"
+          onClick={onRecording}
+        >
+          {recordingText(recording)}
+        </button>
+      ) : (
+        <span id="status-bar-recording-text" hidden={recording === "idle"}>
+          {recordingText(recording)}
+        </span>
+      )}
       <span
         id="app-status-bar-text"
         className={blink && persistent ? "status-bar-blink" : undefined}

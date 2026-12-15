@@ -259,6 +259,17 @@ export interface PanelView {
   metrics: TreeNodeView[];
 }
 
+/** An open tab (REQ-000077-sJpO9KMY), keyed by its tree row. */
+export interface TabView {
+  key: string;
+  kind: "project" | "metric";
+  label: string;
+  title: string;
+  project: string | null;
+  path: string | null;
+  stream: string | null;
+}
+
 /** What the sidebar's projects draw, as the main process keeps it. */
 export interface WorkspaceView {
   mode: "writable" | "read-only" | "unavailable";
@@ -267,6 +278,9 @@ export interface WorkspaceView {
   panels: PanelView[];
   selected: string | null;
   orphans: TreeNodeView[];
+  /** The main window's tabs, in the order opened. */
+  tabs?: TabView[];
+  activeTab?: string | null;
 }
 
 /** What a change of the store answers. */
@@ -385,6 +399,10 @@ export interface ShellBridge {
     exportProject?(id: string, goOn?: boolean): Promise<StoreAnswer>;
     /** Bring an archive in as a new project; asks for the file unless given. */
     importProject?(file?: string, name?: string): Promise<StoreAnswer>;
+    /** The tabs (REQ-000077-sJpO9KMY): open a row's tab, activate or close one. */
+    openTab?(row: string, sump?: string, stream?: string): Promise<StoreAnswer>;
+    activateTab?(key: string): Promise<StoreAnswer>;
+    closeTab?(key: string): Promise<StoreAnswer>;
     describe?(
       row: string,
     ): Promise<{ ok: boolean; message?: string; name?: string; folder?: boolean; open?: boolean }>;

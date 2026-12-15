@@ -100,10 +100,15 @@ export interface StoreProject {
   external: StoreExternal[];
 }
 
-/** An open tab. */
+/**
+ * An open tab (REQ-000077-sJpO9KMY): a project's (`id` its ID) or a metric
+ * file's (`id` its tree row, `m:…`, `o:…` or `x:…`).
+ */
 export interface StoreTab {
   kind: "project" | "metric";
   id: string;
+  /** A project tab's data stream, to restore (REQ-000080-sJpO9KMY). */
+  stream?: string;
 }
 
 /** What was open, to restore. */
@@ -111,6 +116,8 @@ export interface StoreSession {
   panels: string[];
   tabs: StoreTab[];
   active: number;
+  /** The project selected in the tree, apart from the tabs (REQ-000077-sJpO9KMY). */
+  selected?: string | null;
 }
 
 /** A `.correlator` file migrated, and the content it had (sha-256). */
@@ -295,9 +302,10 @@ export function parseStore(text: string): StoreData {
   const sess = r.session == null ? {} : obj(r.session, "the session");
   const tabs = list(sess.tabs, "the tabs").flatMap((t) => {
     const o = obj(t, "a tab");
-    return o.kind === "project" || o.kind === "metric"
-      ? [{ kind: o.kind, id: str(o.id, "a tab's id") }]
-      : [];
+    if (o.kind !== "project" && o.kind !== "metric") return [];
+    const tab: StoreTab = { kind: o.kind, id: str(o.id, "a tab's id") };
+    if (typeof o.stream === "string" && o.stream) tab.stream = o.stream;
+    return [tab];
   }) as StoreTab[];
   const active = Number(sess.active ?? 0);
   return {
@@ -309,6 +317,7 @@ export function parseStore(text: string): StoreData {
       tabs,
       active:
         Number.isInteger(active) && active >= 0 && active < Math.max(tabs.length, 1) ? active : 0,
+      ...(typeof sess.selected === "string" ? { selected: sess.selected } : {}),
     },
     migrated: list(r.migrated, "the migrations").map((m, i) => {
       const o = obj(m, `migration ${i + 1}`);

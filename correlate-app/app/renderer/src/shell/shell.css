@@ -712,3 +712,107 @@
   border: 1px solid var(--border);
   border-radius: 4px;
 }
+
+/* The tabs above the view (correlate-sidebar Phase 5, REQ-000077-sJpO9KMY):
+   browser-like, in the order opened, the active one joined to the view; the
+   strip scrolls sideways when they do not fit. */
+.tab-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 4px 6px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.tab {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 4px 6px 4px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  cursor: default;
+  user-select: none;
+}
+.tab:hover {
+  color: var(--text-primary);
+}
+.tab[aria-selected="true"] {
+  color: var(--text-primary);
+  background: var(--page);
+  margin-bottom: -1px;
+  padding-bottom: 5px;
+}
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-icon {
+  color: var(--muted);
+}
+.tab-mark {
+  color: var(--text-secondary);
+}
+.tab-rec {
+  color: var(--critical);
+}
+.tab-close {
+  font: inherit;
+  line-height: 1;
+  padding: 0 3px;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+}
+.tab-close:hover {
+  color: var(--text-primary);
+  background: var(--surface-2);
+}
+/* No tab, or a tab whose view cannot be shown yet: a quiet note in its place. */
+.tab-empty,
+.tab-note {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.tab-empty-title {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+.tab-empty-how {
+  margin: 0;
+  font-size: 12px;
+}
+/* The status bar's recording text, a way to its tab. */
+.status-bar-link {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}

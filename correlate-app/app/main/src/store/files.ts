@@ -236,6 +236,8 @@ export class FileOps {
     }
     this.store.moveData(entry.place, target);
     this.store.pending.done(op);
+    // Its tabs follow it (REQ-000080-sJpO9KMY), as its open views do.
+    this.workspace.tabsMoved(entry.abs, to);
     this.deps.moved?.(entry.abs, to);
   }
 
@@ -298,6 +300,7 @@ export class FileOps {
     }
     this.store.dropData(entry.place);
     this.store.pending.done(op);
+    this.workspace.tabsClosedUnder(entry.abs);
   }
 
   /** The folders a row can move to in its own area (Move to…), as rows with their paths. */

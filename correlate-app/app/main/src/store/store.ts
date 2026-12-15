@@ -505,6 +505,7 @@ export class ProjectStore {
       panels: session.panels.filter((id) => known.has(id)),
       tabs: session.tabs.filter((t) => t.kind !== "project" || known.has(t.id)),
       active: session.active,
+      ...(session.selected && known.has(session.selected) ? { selected: session.selected } : {}),
     };
     if (this.modeValue !== "writable") {
       this.committed = { ...this.committed, session: next };

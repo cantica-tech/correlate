@@ -257,3 +257,19 @@ describe("REQ-000073-sJpO9KMY: a stop in the middle", () => {
     expect(store).toBeDefined();
   });
 });
+
+describe("REQ-000080-sJpO9KMY: tabs follow the files", () => {
+  it("a renamed or moved file's tab follows it; a trashed one's closes", async () => {
+    const { ws, ops, a, b, put } = setup();
+    put("Payments", "runs/a.recording");
+    ws.openTab(`m:${a.id}:runs/a.recording`);
+    const renamed = ops.rename(`m:${a.id}:runs/a.recording`, "b");
+    expect(renamed).toBe(`m:${a.id}:runs/b.recording`);
+    expect(ws.view().activeTab).toBe(renamed);
+    ops.move([`f:${a.id}:runs`], `p:${b.id}/metrics`, false);
+    expect(ws.view().activeTab).toBe(`m:${b.id}:runs/b.recording`);
+    expect(ws.view().tabs.find((t) => t.kind === "metric")?.label).toBe("b.recording");
+    await ops.trash(`f:${b.id}:runs`);
+    expect(ws.view().tabs.some((t) => t.kind === "metric")).toBe(false);
+  });
+});

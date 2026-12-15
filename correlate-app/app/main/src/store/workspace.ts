@@ -26,6 +26,7 @@ import {
   newId,
   type StoreProject,
   type StoreSump,
+  type StoreTab,
   type Track,
   type Tracks,
 } from "./schema.js";
@@ -90,6 +91,25 @@ export interface PanelView {
   metrics: TreeNode[];
 }
 
+/**
+ * An open tab (REQ-000077-sJpO9KMY), keyed by its tree row: `p:<project>`
+ * for a project's, the file's row (`m:…`, `o:…`, `x:…`) for a metric file's.
+ */
+export interface TabView {
+  key: string;
+  kind: "project" | "metric";
+  /** The project name, or the file name (with its project when two open files share it). */
+  label: string;
+  /** The full path of a file, or the project's name: the tooltip. */
+  title: string;
+  /** The project it belongs to; null for an orphaned file. */
+  project: string | null;
+  /** A metric tab's file. */
+  path: string | null;
+  /** A project tab's data stream, as last chosen in it. */
+  stream: string | null;
+}
+
 /** What the sidebar draws. */
 export interface WorkspaceView {
   mode: StoreMode;
@@ -100,6 +120,10 @@ export interface WorkspaceView {
   panels: PanelView[];
   selected: string | null;
   orphans: TreeNode[];
+  /** The main window's tabs, in the order opened (REQ-000077-sJpO9KMY). */
+  tabs: TabView[];
+  /** The active tab's key; null with no tab. */
+  activeTab: string | null;
 }
 
 /** What the workspace asks of the rest of the app. */
@@ -219,12 +243,54 @@ export class Workspace {
     return this.store.session().panels.filter((id) => known.has(id));
   }
 
-  /** The selected project, if it is loaded. */
+  /**
+   * The project selected in the tree, if it is loaded: the one last clicked,
+   * else the active tab's (activating a tab selects its project).
+   */
   selected(): string | null {
-    const session = this.store.session();
-    const tab = session.tabs[session.active] ?? session.tabs[0];
-    const id = tab?.kind === "project" ? tab.id : null;
+    const panels = this.panels();
+    const chosen = this.store.session().selected;
+    if (chosen && panels.includes(chosen)) return chosen;
+    return this.viewProject();
+  }
+
+  /**
+   * The active tab's project (REQ-000077-sJpO9KMY): the context of the
+   * status bar, the File menu and the window's Sump. Null with no tab, or for
+   * an orphaned file's tab.
+   */
+  viewProject(): string | null {
+    const tab = this.activeTab();
+    if (!tab) return null;
+    const id = Workspace.projectOfKey(Workspace.keyOf(tab));
     return id && this.panels().includes(id) ? id : null;
+  }
+
+  /** The project a tab key or tree row belongs to: `p:`, `m:` and `x:` rows name it. */
+  static projectOfKey(key: string): string | null {
+    const [kind, rest = ""] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+    if (kind === "p") return rest.split("/")[0] ?? null;
+    if (kind === "m" || kind === "x") return rest.split(":")[0] ?? null;
+    return null;
+  }
+
+  /** A stored tab's key: its tree row. */
+  static keyOf(tab: StoreTab): string {
+    return tab.kind === "project" ? `p:${tab.id}` : tab.id;
+  }
+
+  /** The open tabs, in order (a project tab only while its panel is shown). */
+  tabs(): StoreTab[] {
+    const panels = this.panels();
+    return this.store.session().tabs.filter((t) => t.kind !== "project" || panels.includes(t.id));
+  }
+
+  /** The active tab, if any. */
+  activeTab(): StoreTab | null {
+    const session = this.store.session();
+    const tab = session.tabs[session.active];
+    if (!tab) return null;
+    return this.tabs().some((t) => Workspace.keyOf(t) === Workspace.keyOf(tab)) ? tab : null;
   }
 
   /** The selected project. */
@@ -255,7 +321,234 @@ export class Workspace {
         .map((p) => this.panel(p, p.id === selected)),
       selected,
       orphans: scanFolder(this.store.metrics.orphanDir(), (rel) => `o:${rel}`),
+      tabs: this.tabViews(),
+      activeTab: (() => {
+        const tab = this.activeTab();
+        return tab ? Workspace.keyOf(tab) : null;
+      })(),
     };
+  }
+
+  /** The tabs as the strip draws them; two files of the same name are told apart. */
+  private tabViews(): TabView[] {
+    const views = this.tabs().map((t): TabView => {
+      const key = Workspace.keyOf(t);
+      const project = Workspace.projectOfKey(key);
+      const name = project ? (this.store.get(project)?.name ?? "") : "";
+      if (t.kind === "project")
+        return {
+          key,
+          kind: "project",
+          label: name,
+          title: name,
+          project,
+          path: null,
+          stream: t.stream ?? null,
+        };
+      const file = this.rowPath(key);
+      return {
+        key,
+        kind: "metric",
+        label: file ? path.basename(file) : key,
+        title: file ?? key,
+        project,
+        path: file,
+        stream: null,
+      };
+    });
+    const count = new Map<string, number>();
+    for (const v of views)
+      if (v.kind === "metric") count.set(v.label, (count.get(v.label) ?? 0) + 1);
+    return views.map((v) =>
+      v.kind === "metric" && (count.get(v.label) ?? 0) > 1
+        ? {
+            ...v,
+            label: `${v.label} — ${v.project ? (this.store.get(v.project)?.name ?? "") : "Orphaned metrics"}`,
+          }
+        : v,
+    );
+  }
+
+  /** The file a metric tab's row names, whether or not it is on disk. */
+  private rowPath(row: string): string | null {
+    const [kind, ...rest] = row.split(":");
+    const tail = (n: number) => rest.slice(n).join(":");
+    if (kind === "o") return path.join(this.store.metrics.orphanDir(), ...tail(0).split("/"));
+    const project = this.store.get(rest[0] ?? "");
+    if (!project) return null;
+    if (kind === "m")
+      return path.join(this.store.metrics.projectDir(project.name), ...tail(1).split("/"));
+    if (kind === "x") return project.external.find((x) => x.id === tail(1))?.path ?? null;
+    return null;
+  }
+
+  /** Change the session's tabs and active index; committed at once (REQ-000080-sJpO9KMY). */
+  private keepTabs(tabs: StoreTab[], active: string | null, selected?: string | null): void {
+    const session = this.store.session();
+    const at = active ? tabs.findIndex((t) => Workspace.keyOf(t) === active) : -1;
+    const next = { ...session, tabs, active: Math.max(at, 0) };
+    if (selected !== undefined) next.selected = selected;
+    this.store.setSession(next);
+  }
+
+  /**
+   * Open a tab for a tree row, or activate it when open (REQ-000077-sJpO9KMY):
+   * a project row (`p:<id>`) on its selected Sump, or on `sump` and `stream`
+   * when given; a metric file's row. The tab's project becomes the selected one.
+   */
+  openTab(row: string, options: { sump?: string; stream?: string } = {}): string {
+    const project = Workspace.projectOfKey(row);
+    const tabs = this.tabs();
+    let key: string;
+    let tab: StoreTab;
+    if (row.startsWith("p:")) {
+      if (!project || !this.panels().includes(project))
+        throw new StoreError("That project is not shown.");
+      if (options.sump !== undefined) this.select(project, options.sump);
+      key = `p:${project}`;
+      tab = { kind: "project", id: project };
+    } else if (/^[mox]:/.test(row)) {
+      if (!this.fileOf(row)) throw new StoreError("That file is not there any more.");
+      key = row;
+      tab = { kind: "metric", id: row };
+    } else throw new StoreError("Only a project or a metric file opens in a tab.");
+    const found = tabs.find((t) => Workspace.keyOf(t) === key);
+    const base = found ?? tab;
+    const kept = options.stream ? { ...base, stream: options.stream } : base;
+    const next = found ? tabs.map((t) => (Workspace.keyOf(t) === key ? kept : t)) : [...tabs, kept];
+    this.keepTabs(next, key, project ?? this.store.session().selected ?? null);
+    return key;
+  }
+
+  /** Activate an open tab; its project becomes the selected one. */
+  activateTab(key: string): void {
+    const tabs = this.tabs();
+    if (!tabs.some((t) => Workspace.keyOf(t) === key))
+      throw new StoreError("That tab is not open.");
+    const project = Workspace.projectOfKey(key);
+    this.keepTabs(tabs, key, project ?? this.store.session().selected ?? null);
+  }
+
+  /**
+   * Close a tab (REQ-000080-sJpO9KMY): when it was the active one, the next
+   * to its right becomes active, else the one to its left, else none.
+   */
+  closeTab(key: string): void {
+    const tabs = this.tabs();
+    const at = tabs.findIndex((t) => Workspace.keyOf(t) === key);
+    if (at < 0) return;
+    const active = this.activeTab();
+    const left = tabs.filter((_, i) => i !== at);
+    const wasActive = active !== null && Workspace.keyOf(active) === key;
+    const next = wasActive ? (left[at] ?? left[at - 1] ?? null) : active;
+    this.keepTabs(left, next ? Workspace.keyOf(next) : null);
+  }
+
+  /** The active project tab's data stream, chosen in it (restored with it). */
+  tabStream(stream: string): void {
+    const active = this.activeTab();
+    if (active?.kind !== "project" || active.stream === stream) return;
+    const key = Workspace.keyOf(active);
+    this.keepTabs(
+      this.tabs().map((t) => (Workspace.keyOf(t) === key ? { ...t, stream } : t)),
+      key,
+    );
+  }
+
+  /** Close a project's tab and its files' tabs (Close Panel). */
+  private closeTabsOf(project: string): void {
+    const tabs = this.tabs();
+    const active = this.activeTab();
+    const mine = (t: StoreTab) => Workspace.projectOfKey(Workspace.keyOf(t)) === project;
+    if (!tabs.some(mine)) return;
+    const left = tabs.filter((t) => !mine(t));
+    let next: StoreTab | null = active;
+    if (active && mine(active)) {
+      const at = tabs.findIndex((t) => Workspace.keyOf(t) === Workspace.keyOf(active));
+      next =
+        tabs.slice(at + 1).find((t) => !mine(t)) ??
+        tabs
+          .slice(0, at)
+          .reverse()
+          .find((t) => !mine(t)) ??
+        null;
+    }
+    this.keepTabs(left, next ? Workspace.keyOf(next) : null);
+  }
+
+  /**
+   * Files moved on disk from `from` to `to` (a file or a folder): their tabs
+   * follow, keyed by their new rows (REQ-000080-sJpO9KMY). Returns whether
+   * one moved.
+   */
+  tabsMoved(from: string, to: string): boolean {
+    const src = path.resolve(from);
+    let moved = false;
+    const tabs = this.store.session().tabs.map((t) => {
+      if (t.kind !== "metric" || t.id.startsWith("x:")) return t;
+      const file = this.rowPath(t.id);
+      if (!file) return t;
+      const abs = path.resolve(file);
+      if (abs !== src && !abs.startsWith(src + path.sep)) return t;
+      const row = this.rowOfFile(path.join(to, path.relative(src, abs)));
+      if (!row) return t;
+      moved = true;
+      return { ...t, id: row };
+    });
+    if (moved) this.retab(tabs);
+    return moved;
+  }
+
+  /** Files under `file` are gone (sent to the trash): their tabs close. */
+  tabsClosedUnder(file: string): boolean {
+    const src = path.resolve(file);
+    const gone = (t: StoreTab) => {
+      if (t.kind !== "metric") return false;
+      const f = this.rowPath(t.id);
+      if (!f) return false;
+      const abs = path.resolve(f);
+      return abs === src || abs.startsWith(src + path.sep);
+    };
+    const closing = this.tabs().filter(gone);
+    for (const t of closing) this.closeTab(Workspace.keyOf(t));
+    return closing.length > 0;
+  }
+
+  /** Keep re-keyed tabs, the active one followed by its index. */
+  private retab(tabs: StoreTab[]): void {
+    const session = this.store.session();
+    this.store.setSession({ ...session, tabs, active: session.active });
+  }
+
+  /**
+   * At start (REQ-000080-sJpO9KMY): leave out the tabs of a project no longer
+   * shown and of a file that is gone; what was left out, said once.
+   */
+  restoreTabs(): string[] {
+    const session = this.store.session();
+    const panels = this.panels();
+    const told: string[] = [];
+    const kept = session.tabs.filter((t) => {
+      if (t.kind === "project") {
+        if (panels.includes(t.id)) return true;
+        told.push(`A tab of a project no longer shown was not restored.`);
+        return false;
+      }
+      if (this.fileOf(t.id)) return true;
+      told.push(`${path.basename(this.rowPath(t.id) ?? t.id)} is gone: its tab was not restored.`);
+      return false;
+    });
+    if (kept.length !== session.tabs.length) {
+      const active = session.tabs[session.active];
+      const key =
+        active && kept.includes(active)
+          ? Workspace.keyOf(active)
+          : kept[0]
+            ? Workspace.keyOf(kept[0])
+            : null;
+      this.keepTabs(kept, key);
+    }
+    return told;
   }
 
   private panel(p: StoreProject, isSelected: boolean): PanelView {
@@ -416,42 +709,44 @@ export class Workspace {
    * selected project's (a file's slice); null with neither (the user is asked).
    */
   saveTarget(sump: string | null, name: string): string | null {
-    const project = (sump ? this.store.ownerOfSump(sump) : undefined) ?? this.selectedProject();
+    const view = this.viewProject();
+    const project =
+      (sump ? this.store.ownerOfSump(sump) : undefined) ??
+      (view ? this.store.get(view) : undefined) ??
+      this.selectedProject();
     if (!project) return null;
     const dir = this.store.metrics.ensure(project.name);
     return path.join(dir, freeEntry(dir, name));
   }
 
-  /** Keep the panels and the selection. */
+  /** Keep the panels and the tree's selected project; the tabs stay. */
   private keep(panels: string[], selected: string | null): void {
     const session = this.store.session();
-    this.store.setSession({
-      ...session,
-      panels,
-      tabs: selected ? [{ kind: "project", id: selected }] : [],
-      active: 0,
-    });
+    this.store.setSession({ ...session, panels, selected });
   }
 
-  /** Create a project, show its panel and select it. */
+  /** Create a project, show its panel and its tab, and select it. */
   create(name: string): StoreProject {
     const project = this.store.create(name);
     this.keep([...this.panels(), project.id], project.id);
+    this.openTab(`p:${project.id}`);
     return project;
   }
 
-  /** Show a stored project's panel and select it; nothing is created. */
+  /** Show a stored project's panel and its tab, and select it; nothing is created. */
   load(id: string): void {
     if (!this.store.get(id)) throw new StoreError("That project is not in the store any more.");
     const panels = this.panels();
     this.keep(panels.includes(id) ? panels : [...panels, id], id);
+    this.openTab(`p:${id}`);
   }
 
-  /** Take a panel away; the project stays in the store. */
+  /** Take a panel away, with its project's tabs; the project stays in the store. */
   close(id: string): void {
+    this.closeTabsOf(id);
     const panels = this.panels().filter((p) => p !== id);
     const selected = this.selected();
-    this.keep(panels, selected === id ? (panels[0] ?? null) : selected);
+    this.keep(panels, selected === id ? (this.viewProject() ?? panels[0] ?? null) : selected);
   }
 
   /**
@@ -492,7 +787,44 @@ export class Workspace {
     const panels = this.panels();
     const selected = this.selected();
     const at = panels.indexOf(id);
+    // Its files' tabs follow them to the orphan folder; its own tab and its
+    // external files' close (REQ-000080-sJpO9KMY).
+    const tabs = this.tabs();
+    const active = this.activeTab();
+    const activeKey = active ? Workspace.keyOf(active) : null;
+    const files = new Map(
+      tabs
+        .filter((t) => t.kind === "metric" && t.id.startsWith(`m:${id}:`))
+        .map((t) => [t.id, this.rowPath(t.id)] as const),
+    );
+    const from = path.resolve(this.store.metrics.projectDir(project.name));
     const orphan = this.store.remove(id);
+    const keys = new Map<string, string | null>();
+    for (const t of tabs) {
+      const key = Workspace.keyOf(t);
+      if (Workspace.projectOfKey(key) !== id) keys.set(key, key);
+      else {
+        const f = files.get(t.id);
+        keys.set(
+          key,
+          f ? this.rowOfFile(path.join(orphan, path.relative(from, path.resolve(f)))) : null,
+        );
+      }
+    }
+    const kept = tabs.flatMap((t): StoreTab[] => {
+      const row = keys.get(Workspace.keyOf(t));
+      if (!row) return [];
+      return t.kind === "metric" ? [{ ...t, id: row }] : [t];
+    });
+    let next: string | null = activeKey ? (keys.get(activeKey) ?? null) : null;
+    if (activeKey && !next) {
+      const at2 = tabs.findIndex((t) => Workspace.keyOf(t) === activeKey);
+      const near = [...tabs.slice(at2 + 1), ...tabs.slice(0, at2).reverse()]
+        .map((t) => keys.get(Workspace.keyOf(t)))
+        .find((k): k is string => Boolean(k));
+      next = near ?? null;
+    }
+    this.keepTabs(kept, next);
     const left = panels.filter((p) => p !== id);
     this.keep(left, selected === id ? (left[at] ?? left[at - 1] ?? null) : selected);
     return orphan;
@@ -575,11 +907,20 @@ export class Workspace {
       : null;
   }
 
-  /** A file's tracks: in the orphaned area's data, or in the selected project. */
+  /** The project a file belongs to: the one whose folder holds it, or that references it. */
+  private ownerOfFile(file: string): StoreProject | undefined {
+    const row = this.rowOfFile(file);
+    const id = row ? Workspace.projectOfKey(row) : null;
+    if (id) return this.store.get(id);
+    const abs = path.resolve(file);
+    return this.store.list().find((p) => p.external.some((x) => path.resolve(x.path) === abs));
+  }
+
+  /** A file's tracks: in the orphaned area's data, or in its project. */
   tracksOf(file: string): Tracks {
     const orphan = this.orphanRel(file);
     if (orphan !== null) return this.store.orphans().find((o) => o.path === orphan)?.tracks ?? {};
-    const project = this.selectedProject();
+    const project = this.ownerOfFile(file);
     if (!project) return {};
     const entry = this.entryOf(project, file);
     if (!entry) return {};
@@ -588,10 +929,10 @@ export class Workspace {
     return project.metrics.find((m) => m.path === entry.rel)?.tracks ?? {};
   }
 
-  /** Whether a file is in the orphaned area or the selected project, so its tracks can be kept. */
+  /** Whether a file is in the orphaned area or a project, so its tracks can be kept. */
   hasFile(file: string): boolean {
     if (this.orphanRel(file) !== null) return true;
-    const project = this.selectedProject();
+    const project = this.ownerOfFile(file);
     return project ? this.entryOf(project, file) !== null : false;
   }
 
@@ -617,10 +958,10 @@ export class Workspace {
       );
       return;
     }
-    const project = this.selectedProject();
-    if (!project) throw new StoreError("No project is selected.");
+    const project = this.ownerOfFile(file);
+    if (!project) throw new StoreError("That file is in no project.");
     const entry = this.entryOf(project, file);
-    if (!entry) throw new StoreError("That file is not in the selected project.");
+    if (!entry) throw new StoreError("That file is in no project.");
     this.store.update(project.id, (p) => {
       if (entry.kind === "external")
         return {
@@ -667,16 +1008,22 @@ export class Workspace {
     return null;
   }
 
-  /** The Sumps the window may be on: the selected project's, and those in no project. */
+  /** The Sumps the window may be on: the active tab's project's, and those in no project. */
   allowedSump(id: string): "project" | "free" | "other" {
     const owner = this.store.ownerOfSump(id);
     if (!owner) return "free";
-    return owner.id === this.selected() ? "project" : "other";
+    return owner.id === this.viewProject() ? "project" : "other";
   }
 
-  /** A Sump in no project joins the selected project, selected in it; unsaved until Save. */
+  /** The active tab's project, else the selected one. */
+  private contextProject(): StoreProject | undefined {
+    const id = this.viewProject();
+    return id ? this.store.get(id) : this.selectedProject();
+  }
+
+  /** A Sump in no project joins the active tab's project, selected in it; unsaved until Save. */
   adoptSump(id: string, label: string): boolean {
-    const project = this.selectedProject();
+    const project = this.contextProject();
     if (!project || this.store.mode !== "writable") return false;
     if (this.store.ownerOfSump(id)) return false;
     this.store.addSump(project.id, { id, label, state: "active", streams: [], events: [] });
@@ -684,14 +1031,16 @@ export class Workspace {
     return true;
   }
 
-  /** The selected project's selected Sump. */
+  /** The active tab's project's selected Sump. */
   selectedSump(): string | null {
-    return this.selectedProject()?.selectedSump ?? null;
+    const id = this.viewProject();
+    return id ? (this.store.get(id)?.selectedSump ?? null) : null;
   }
 
-  /** The selected Sump moved to `id` (the status bar's switcher). */
+  /** The active tab's Sump moved to `id` (the status bar's switcher). */
   sumpChosen(id: string): void {
-    const project = this.selectedProject();
+    const view = this.viewProject();
+    const project = view ? this.store.get(view) : undefined;
     if (!project || this.store.mode !== "writable") return;
     if (project.sumps.some((s) => s.id === id) && project.selectedSump !== id)
       this.setSelectedSump(project.id, id);

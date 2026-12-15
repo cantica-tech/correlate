@@ -418,3 +418,126 @@ describe("Phase 3: where captures and recordings are saved (REQ-000068-sJpO9KMY)
     expect(store.get(b.id)?.external).toEqual([]);
   });
 });
+
+describe("Phase 5: tabs (REQ-000077, REQ-000080-sJpO9KMY)", () => {
+  const keys = (ws: Workspace) => ws.view().tabs.map((t) => t.key);
+
+  it("opens a tab per project and file, focusing one already open, its project selected", () => {
+    const ws = new Workspace(openStore());
+    const a = ws.create("Payments");
+    const b = ws.create("Billing");
+    touch(metrics("Payments", "run.recording"));
+    expect(keys(ws)).toEqual([`p:${a.id}`, `p:${b.id}`]);
+    ws.openTab(`m:${a.id}:run.recording`);
+    ws.openTab(`p:${a.id}`);
+    expect(keys(ws)).toEqual([`p:${a.id}`, `p:${b.id}`, `m:${a.id}:run.recording`]);
+    expect(ws.view()).toMatchObject({ activeTab: `p:${a.id}`, selected: a.id });
+    expect(() => ws.openTab(`m:${a.id}:gone.recording`)).toThrow(StoreError);
+    expect(() => ws.openTab(`s:${a.id}:s1`)).toThrow(StoreError);
+  });
+
+  it("tells apart two open files of the same name by their project", () => {
+    const ws = new Workspace(openStore());
+    const a = ws.create("Payments");
+    const b = ws.create("Billing");
+    touch(metrics("Payments", "run.recording"));
+    touch(metrics("Billing", "run.recording"));
+    ws.openTab(`m:${a.id}:run.recording`);
+    ws.openTab(`m:${b.id}:run.recording`);
+    expect(
+      ws
+        .view()
+        .tabs.filter((t) => t.kind === "metric")
+        .map((t) => t.label),
+    ).toEqual(["run.recording — Payments", "run.recording — Billing"]);
+  });
+
+  it("selecting a project in the tree changes no tab; the view's project is the active tab's", () => {
+    const ws = new Workspace(openStore());
+    const a = ws.create("Payments");
+    ws.store.addSump(a.id, sump("s1"));
+    const b = ws.create("Billing");
+    ws.select(a.id);
+    expect(ws.view()).toMatchObject({ selected: a.id, activeTab: `p:${b.id}` });
+    expect(ws.viewProject()).toBe(b.id);
+    expect(ws.allowedSump("s1")).toBe("other");
+    ws.activateTab(`p:${a.id}`);
+    expect(ws.allowedSump("s1")).toBe("project");
+  });
+
+  it("closes to the right, else the left, else none; Close Panel closes its project's tabs", () => {
+    const ws = new Workspace(openStore());
+    const a = ws.create("Payments");
+    const b = ws.create("Billing");
+    const c = ws.create("Ops");
+    touch(metrics("Payments", "run.recording"));
+    ws.openTab(`m:${a.id}:run.recording`);
+    ws.activateTab(`p:${b.id}`);
+    ws.closeTab(`p:${b.id}`);
+    expect(ws.view().activeTab).toBe(`p:${c.id}`);
+    ws.activateTab(`m:${a.id}:run.recording`);
+    ws.closeTab(`m:${a.id}:run.recording`);
+    expect(ws.view().activeTab).toBe(`p:${c.id}`);
+    ws.openTab(`m:${a.id}:run.recording`);
+    ws.close(a.id);
+    expect(keys(ws)).toEqual([`p:${c.id}`]);
+    ws.closeTab(`p:${c.id}`);
+    expect(ws.view()).toMatchObject({ tabs: [], activeTab: null });
+    expect(ws.panels()).toEqual([b.id, c.id]);
+  });
+
+  it("keeps the tabs, the active one and a project tab's stream across a restart, at once", () => {
+    const ws = new Workspace(openStore());
+    const a = ws.create("Payments");
+    touch(metrics("Payments", "run.recording"));
+    ws.openTab(`p:${a.id}`, { stream: "api" });
+    ws.openTab(`m:${a.id}:run.recording`);
+    const again = new Workspace(openStore());
+    expect(again.restoreTabs()).toEqual([]);
+    expect(again.view()).toMatchObject({
+      tabs: [
+        { key: `p:${a.id}`, stream: "api" },
+        { key: `m:${a.id}:run.recording`, path: metrics("Payments", "run.recording") },
+      ],
+      activeTab: `m:${a.id}:run.recording`,
+    });
+  });
+
+  it("leaves out at start a file gone since, saying so once", () => {
+    const ws = new Workspace(openStore());
+    const a = ws.create("Payments");
+    touch(metrics("Payments", "run.recording"));
+    ws.openTab(`m:${a.id}:run.recording`);
+    rmSync(metrics("Payments", "run.recording"));
+    const again = new Workspace(openStore());
+    expect(again.restoreTabs()).toEqual(["run.recording is gone: its tab was not restored."]);
+    expect(again.view()).toMatchObject({ tabs: [{ key: `p:${a.id}` }], activeTab: `p:${a.id}` });
+    expect(new Workspace(openStore()).restoreTabs()).toEqual([]);
+  });
+
+  it("follows a moved folder's files and closes the tabs of files trashed", () => {
+    const ws = new Workspace(openStore());
+    const a = ws.create("Payments");
+    touch(metrics("Payments", "runs", "a.recording"));
+    ws.openTab(`m:${a.id}:runs/a.recording`);
+    rmSync(metrics("Payments", "runs"), { recursive: true });
+    touch(metrics("Payments", "old", "a.recording"));
+    expect(ws.tabsMoved(metrics("Payments", "runs"), metrics("Payments", "old"))).toBe(true);
+    expect(ws.view().activeTab).toBe(`m:${a.id}:old/a.recording`);
+    expect(ws.tabsClosedUnder(metrics("Payments", "old"))).toBe(true);
+    expect(ws.view().activeTab).toBe(`p:${a.id}`);
+  });
+
+  it("a deleted project's tab closes; its files' tabs follow to the orphan folder", () => {
+    const ws = new Workspace(openStore());
+    const a = ws.create("Payments");
+    touch(metrics("Payments", "run.recording"));
+    ws.openTab(`m:${a.id}:run.recording`);
+    ws.activateTab(`p:${a.id}`);
+    const orphan = ws.remove(a.id);
+    const view = ws.view();
+    expect(view.tabs.map((t) => t.key)).toEqual([`o:${path.basename(orphan)}/run.recording`]);
+    expect(view.activeTab).toBe(`o:${path.basename(orphan)}/run.recording`);
+    expect(view.tabs[0]).toMatchObject({ project: null, label: "run.recording" });
+  });
+});

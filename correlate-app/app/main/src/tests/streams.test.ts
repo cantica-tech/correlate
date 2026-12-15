@@ -72,4 +72,28 @@ describe("REQ-000027-sJpO9KMY: the active stream", () => {
     // Idle: no question.
     expect(await set("self")).toEqual({ ok: true, stream: "self" });
   });
+
+  it("tells which window chose which stream, so the main window's tab keeps it (REQ-000080-sJpO9KMY)", async () => {
+    const handlers = new Map<string, (event: unknown, message: unknown) => unknown>();
+    const chosen: [number, string][] = [];
+    registerStreamIpc(
+      { handle: (c, f) => void handlers.set(c, f as never) },
+      new ActiveStreams(),
+      { get: () => "local" },
+      undefined,
+      (window, stream) => void chosen.push([window, stream]),
+    );
+    const set = (m: unknown) =>
+      (handlers.get(STREAM_SET_ACTIVE_CHANNEL) as (e: unknown, m: unknown) => unknown)(
+        { sender: { id: 1 } },
+        m,
+      );
+    await set("self");
+    await set({ stream: "api", confirmed: true });
+    await set("bad stream\n");
+    expect(chosen).toEqual([
+      [1, "self"],
+      [1, "api"],
+    ]);
+  });
 });

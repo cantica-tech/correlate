@@ -20,6 +20,7 @@ import { visibleRange } from "../correlate/logWindow.js";
 import { isHighlighted } from "../correlate/timeMapping.js";
 import { Icon } from "../icons/Icon.js";
 import type { SumpRequester } from "../shell/bridge.js";
+import { useRemembered, useTabMemory } from "../shell/tabMemory.js";
 import { clock, findRow, levelOf, nearestRow, type Order, pageFetcher } from "./api.js";
 import { PAGE, PageCache } from "./pages.js";
 
@@ -76,8 +77,11 @@ export function LogPanel({
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
+  // The search and the scroll, kept for the tab while it is in the background (REQ-000078-sJpO9KMY).
+  const [searching, setSearching] = useTabMemory(`log:${name}:searching`, false);
+  const [query, setQuery] = useTabMemory(`log:${name}:query`, "");
+  const scrollKept = useRemembered<number>(`log:${name}:scroll`);
+  const restoreTop = useRef(scrollKept.get() ?? 0);
   const [status, setStatus] = useState("");
   const [cursorIdx, setCursorIdxState] = useState<number | null>(null);
   const cursorIdxRef = useRef<number | null>(null);
@@ -136,6 +140,15 @@ export function LogPanel({
   useEffect(() => {
     cache.want(i0, Math.max(i0, i1));
   });
+  // Back on its tab, the panel scrolled where it was, once its rows are counted.
+  useEffect(() => {
+    const body = bodyRef.current;
+    const top = restoreTop.current;
+    if (!body || top <= 0 || total * ROW_HEIGHT <= top) return;
+    restoreTop.current = 0;
+    body.scrollTop = top;
+    setScrollTop(top);
+  }, [total]);
 
   /** Mark row `index` as the cursor's and scroll it to the middle. */
   function centre(index: number) {
@@ -391,7 +404,10 @@ export function LogPanel({
         ref={bodyRef}
         role="list"
         aria-label={`${name}: ${total} entries`}
-        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onScroll={(e) => {
+          setScrollTop(e.currentTarget.scrollTop);
+          scrollKept.set(e.currentTarget.scrollTop);
+        }}
       >
         <div
           className="panel-spacer"

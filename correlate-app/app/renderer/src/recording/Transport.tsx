@@ -13,23 +13,29 @@ export interface TransportProps {
   onStart: () => void;
   onPause: () => void;
   onStop: () => void;
+  /**
+   * Why the active tab cannot act on the recording (REQ-000079-sJpO9KMY):
+   * every button disabled, saying it.
+   */
+  blocked?: string | null;
 }
 
 /** The transport. */
-export function Transport({ status, onStart, onPause, onStop }: TransportProps) {
+export function Transport({ status, onStart, onPause, onStop, blocked = null }: TransportProps) {
   return (
     <span className="btn-group" id="recording-transport">
       <button
         type="button"
         id="btn-start-recording"
         data-state={status}
-        disabled={status === "recording" || status === "stopped"}
+        disabled={blocked !== null || status === "recording" || status === "stopped"}
         title={
-          status === "recording"
+          blocked ??
+          (status === "recording"
             ? "Recording"
             : status === "paused"
               ? "Resume Recording"
-              : "Start Recording"
+              : "Start Recording")
         }
         onClick={onStart}
       >
@@ -40,8 +46,8 @@ export function Transport({ status, onStart, onPause, onStop }: TransportProps) 
         type="button"
         id="btn-pause-recording"
         data-state={status}
-        disabled={status !== "recording"}
-        title={status === "paused" ? "Recording Paused" : "Pause Recording"}
+        disabled={blocked !== null || status !== "recording"}
+        title={blocked ?? (status === "paused" ? "Recording Paused" : "Pause Recording")}
         onClick={onPause}
       >
         <span id="pause-glyph">⏸</span>
@@ -49,8 +55,8 @@ export function Transport({ status, onStart, onPause, onStop }: TransportProps) 
       <button
         type="button"
         id="btn-stop-recording"
-        disabled={status === "idle"}
-        title="Stop Recording"
+        disabled={blocked !== null || status === "idle"}
+        title={blocked ?? "Stop Recording"}
         onClick={onStop}
       >
         ⏹

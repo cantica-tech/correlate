@@ -128,6 +128,80 @@ describe.skipIf(headless)("correlate-sidebar Phase 2: the project panels in the 
     }
   }, 120_000);
 
+  it("opens, switches and closes project and file tabs; they come back after a restart (REQ-000077, REQ-000080-sJpO9KMY)", async () => {
+    const tab = (page: Page, name: RegExp) => page.getByRole("tab", { name });
+    let { app, main } = await start();
+    try {
+      // A new project opens its tab; with no Sump yet, the view says so.
+      await create(main, "Alpha");
+      await tab(main, /^Alpha$/).waitFor();
+      expect(await tab(main, /^Alpha$/).getAttribute("aria-selected")).toBe("true");
+      await main.getByText("Alpha has no Log Sump yet").waitFor();
+      // A file of its Metrics opens its own tab, in the analysis view.
+      const file = path.join(home, ".correlate", "metrics", "Alpha", "alpha-run.recording");
+      writeFileSync(file, archive());
+      await main.getByRole("button", { name: /^Refresh/ }).click();
+      await main
+        .locator(
+          'section[aria-label="Project Alpha"] [role="treeitem"][aria-label="alpha-run.recording"] > .pn-row',
+        )
+        .dblclick();
+      await tab(main, /^alpha-run\.recording/).waitFor();
+      expect(await tab(main, /^alpha-run\.recording/).getAttribute("aria-selected")).toBe("true");
+      // Opening it again focuses its tab: no second one.
+      const count = await main.getByRole("tab").count();
+      await main
+        .locator(
+          'section[aria-label="Project Alpha"] [role="treeitem"][aria-label="alpha-run.recording"] > .pn-row',
+        )
+        .dblclick();
+      expect(await main.getByRole("tab").count()).toBe(count);
+      // Ctrl+Shift+Tab goes back to the project's tab, just before it.
+      await main.keyboard.press("Control+Shift+Tab");
+      await main.waitForFunction(() =>
+        document
+          .querySelector('[role="tab"][aria-selected="true"]')
+          ?.textContent?.includes("Alpha"),
+      );
+      expect(storeText()).toMatch(/alpha-run\.recording/);
+    } finally {
+      await app.close();
+    }
+
+    ({ app, main } = await start());
+    try {
+      // Both tabs back, in order, the project's active.
+      await tab(main, /^alpha-run\.recording/).waitFor();
+      const names = await main.getByRole("tab").allTextContents();
+      const at = (text: string) => names.findIndex((n) => n.includes(text));
+      expect(at("Alpha")).toBeGreaterThanOrEqual(0);
+      expect(at("alpha-run.recording")).toBeGreaterThan(at("Alpha"));
+      expect(await tab(main, /^Alpha$/).getAttribute("aria-selected")).toBe("true");
+      // × closes a tab; Ctrl+W the active one; with none left, the empty view.
+      await main.getByRole("button", { name: "Close alpha-run.recording" }).click();
+      await tab(main, /^alpha-run\.recording/).waitFor({ state: "detached" });
+      await tab(main, /^Alpha$/).click();
+      const closeKey = process.platform === "darwin" ? "Meta+W" : "Control+W";
+      await main.keyboard.press(closeKey);
+      await tab(main, /^Alpha$/).waitFor({ state: "detached" });
+      // The earlier test's orphaned file still has its tab: closed too.
+      while ((await main.getByRole("tab").count()) > 0) {
+        const before = await main.getByRole("tab").count();
+        await main.keyboard.press(closeKey);
+        await main.waitForFunction(
+          (n) => document.querySelectorAll('[role="tab"]').length < n,
+          before,
+        );
+      }
+      await main.getByText("Open a project or a metric file").waitFor();
+      expect(storeText()).not.toMatch(/alpha-run\.recording/);
+      // The panel stays: closing tabs never closes a panel.
+      await row(main, "Alpha").waitFor();
+    } finally {
+      await app.close();
+    }
+  }, 120_000);
+
   it("creates and names a project in the detached sidebar, the main window hearing of it", async () => {
     const { app, main } = await start();
     try {

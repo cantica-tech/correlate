@@ -22,13 +22,15 @@ export interface MenuBarProps {
   onAction: (action: string) => void;
   /** macOS's ⌘, or Ctrl elsewhere. */
   mac?: boolean;
+  /** Entries disabled now, each with why (the recording items in a tab that cannot record). */
+  disabled?: Readonly<Record<string, string>>;
 }
 
 /** Keep focus where it is when an entry or a label is pressed. */
 const keepFocus = (event: { preventDefault(): void }) => event.preventDefault();
 
 /** The menu bar. */
-export function MenuBar({ onAction, mac = IS_MAC }: MenuBarProps) {
+export function MenuBar({ onAction, mac = IS_MAC, disabled = {} }: MenuBarProps) {
   const [open, setOpen] = useState<string | null>(null);
   const ref = useRef<HTMLElement>(null);
 
@@ -68,8 +70,14 @@ export function MenuBar({ onAction, mac = IS_MAC }: MenuBarProps) {
         key={item.action}
         data-action={item.action}
         className={item.indent ? "menu-indent" : undefined}
-        disabled={item.later}
-        title={item.later ? `${item.title} (${NOT_YET})` : item.title}
+        disabled={item.later || item.action in disabled}
+        title={
+          item.later
+            ? `${item.title} (${NOT_YET})`
+            : item.action in disabled
+              ? `${item.title} (${disabled[item.action]})`
+              : item.title
+        }
         onMouseDown={keepFocus}
         onClick={() => {
           setOpen(null);

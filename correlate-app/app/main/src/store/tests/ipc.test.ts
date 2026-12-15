@@ -150,7 +150,12 @@ describe("REQ-000064-sJpO9KMY: showing files by their IDs", () => {
     );
     expect(r.ok).toBe(true);
     expect(r.open.active).toBe(file);
-    expect(sent).toEqual([["main", STORE_SHOWN_EVENT, r.open]]);
+    // Its tab opened and active (REQ-000077-sJpO9KMY), every window told; then the main window's list.
+    const view = sent.find(
+      ([, channel]) => channel === STORE_CHANGED_EVENT,
+    )?.[2] as StoreAnswer["view"];
+    expect(view.activeTab).toBe(`m:${created}:a.recording`);
+    expect(sent.at(-1)).toEqual(["main", STORE_SHOWN_EVENT, r.open]);
   });
 
   it("refuses an ID that is not in the tree, reading nothing", async () => {
@@ -485,5 +490,31 @@ describe("REQ-000074-sJpO9KMY: the archive channels", () => {
       ok: false,
       message: "The archive was not imported: it is not a zip file",
     });
+  });
+});
+
+describe("REQ-000077, REQ-000080-sJpO9KMY: the tabs' channels", () => {
+  it("opens, activates and closes tabs, every window told; the detached sidebar brings the main window forward", async () => {
+    let focused = 0;
+    const { call, sent, files } = setup({}, { focusMain: () => void focused++ });
+    const { created } = await call(STORE_CHANNELS.create, { name: "Payments" });
+    const file = metricFile("Payments", "a.recording");
+    const shown = await call<ShowAnswer>(STORE_CHANNELS.open, { id: `m:${created}:a.recording` });
+    expect(shown.open.active).toBe(file);
+    expect(focused).toBe(0);
+    sent.length = 0;
+    const opened = await call(STORE_CHANNELS.openTab, { row: `p:${created}` }, DETACHED);
+    expect(opened).toMatchObject({ ok: true, row: `p:${created}` });
+    expect(opened.view.activeTab).toBe(`p:${created}`);
+    expect(focused).toBe(1);
+    expect(sent[0]?.[1]).toBe(STORE_CHANGED_EVENT);
+    const back = await call(STORE_CHANNELS.activateTab, { key: `m:${created}:a.recording` });
+    expect(back.view.activeTab).toBe(`m:${created}:a.recording`);
+    // Closing a file's tab lets its data go.
+    const closed = await call(STORE_CHANNELS.closeTab, { key: `m:${created}:a.recording` });
+    expect(closed.view.tabs?.map((t) => t.key)).toEqual([`p:${created}`]);
+    expect(files.has(MAIN, file)).toBe(false);
+    expect(await call(STORE_CHANNELS.activateTab, { key: "p:nope" })).toMatchObject({ ok: false });
+    expect(await call(STORE_CHANNELS.openTab, { row: "s:x:y" })).toMatchObject({ ok: false });
   });
 });
