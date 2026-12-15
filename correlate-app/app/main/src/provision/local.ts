@@ -232,7 +232,14 @@ export function unlockedIdentity(ctx: ProvisionContext) {
  */
 export async function provisionLocal(
   ctx: ProvisionContext,
-  options: { sumpPort?: number; windowId?: number; switchTo?: boolean; confirmed?: boolean } = {},
+  options: {
+    sumpPort?: number;
+    /** Fluent Bit's port on 127.0.0.1 (5140 by default): another for a second local Sump, as in the smoke tests. */
+    fluentPort?: number;
+    windowId?: number;
+    switchTo?: boolean;
+    confirmed?: boolean;
+  } = {},
 ): Promise<ProvisionResult> {
   const log = ctx.logger ?? console;
   if (options.switchTo) {
@@ -274,7 +281,12 @@ export async function provisionLocal(
       socketGroupArgs(image),
       { timeoutMs: 10 * 60_000 },
     );
-    const composeText = composeFile(image, sumpPort, parseSocketGroup(group.stdout));
+    const composeText = composeFile(
+      image,
+      sumpPort,
+      parseSocketGroup(group.stdout),
+      options.fluentPort,
+    );
     checkComposeLoopback(composeText);
     writeFileSync(file, composeText);
     log.info(`provisioning the local Sump with ${sumpImage(ctx.env, ctx.appVersion)}`);

@@ -145,7 +145,13 @@ describe.skipIf(headless)("correlate-sidebar Phase 6: the acceptance scenarios i
       await main.getByRole("tab", { name: /^Globe$/ }).focus();
       await main.keyboard.press("Enter");
       await main.keyboard.press("ControlOrMeta+Shift+S");
-      await expect.poll(() => existsSync(zipped), { timeout: 30_000 }).toBe(true);
+      try {
+        await expect.poll(() => existsSync(zipped), { timeout: 30_000 }).toBe(true);
+      } catch (error) {
+        // What the status bar said, to tell why.
+        const said = await main.evaluate(() => window.correlate?.status.history());
+        throw new Error(`${(error as Error).message}\n${JSON.stringify(said)}`);
+      }
       // Delete: the Delete key, then Tab past Cancel to the delete button, Enter.
       await row(main, "Globe").focus();
       await main.keyboard.press("Delete");

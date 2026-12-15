@@ -93,3 +93,16 @@ export const archive = () =>
 export const storeFile = (home: string) => path.join(home, ".correlate", "store.yaml");
 /** The store's text under `home`. */
 export const storeText = (home: string) => readFileSync(storeFile(home), "utf8");
+
+/**
+ * Bring the detached sidebar back: the click closes the window it is in,
+ * which on Linux happens before the click returns; that is not a failure.
+ */
+export async function bringBack(sidebar: Page): Promise<void> {
+  await sidebar
+    .getByRole("button", { name: "Bring Back" })
+    .click()
+    .catch((error: Error) => {
+      if (!sidebar.isClosed() && !/closed/i.test(error.message)) throw error;
+    });
+}

@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type {} from "../../renderer/src/shell/bridge.js";
 import {
   archive,
+  bringBack,
   buildBundles,
   create,
   headless,
@@ -160,7 +161,7 @@ describe.skipIf(headless)("correlate-sidebar Phase 2: the project panels in the 
       await sidebar.waitForSelector("#action-bar .pn-toolbar");
       await create(sidebar, "Ops");
       expect(storeText()).toMatch(/Ops/);
-      await sidebar.getByRole("button", { name: "Bring Back" }).click();
+      await bringBack(sidebar);
       await row(main, "Ops").waitFor();
     } finally {
       await app.close();

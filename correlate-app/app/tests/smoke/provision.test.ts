@@ -58,7 +58,8 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("provisioning a real local Sump",
         localDir: path.join(dir, "sumps", "local"),
         localProject: PROJECT,
       },
-      { sumpPort: PORT, windowId: 1, switchTo: true },
+      // Its own Fluent Bit port: the stack of `task server:up` holds 5140.
+      { sumpPort: PORT, fluentPort: 5181, windowId: 1, switchTo: true },
     );
     expect(result, JSON.stringify(result)).toEqual({ ok: true, id: "local", switched: true });
     expect(lifecycle.get("local")?.state).toBe("active");

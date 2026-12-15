@@ -83,7 +83,8 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("the sidebar against a real Sump"
         localDir,
         localProject: PROJECT,
       },
-      { sumpPort: PORT, windowId: 1, switchTo: true },
+      // Its own Fluent Bit port: the stack of `task server:up` holds 5140.
+      { sumpPort: PORT, fluentPort: 5182, windowId: 1, switchTo: true },
     );
     expect(provisioned, JSON.stringify(provisioned)).toMatchObject({ ok: true, id: "local" });
     catalog.close();

@@ -11,7 +11,7 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { archive, buildBundles, create, headless, row, start } from "./harness.js";
+import { archive, bringBack, buildBundles, create, headless, row, start } from "./harness.js";
 
 let home: string;
 beforeAll(() => {
@@ -101,7 +101,7 @@ describe.skipIf(headless)("REQ-000083-sJpO9KMY: no serious accessibility violati
       const sidebar = await detached;
       await sidebar.waitForSelector("#action-bar .pn-toolbar");
       found.push(...(await scan(sidebar, "the detached sidebar")));
-      await sidebar.getByRole("button", { name: "Bring Back" }).click();
+      await bringBack(sidebar);
     } finally {
       await app.close();
     }

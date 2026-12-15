@@ -19,7 +19,7 @@ import { build } from "esbuild";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { clock } from "../../renderer/src/logs/api.js";
-import { COMPONENT_LIMIT, compare, type Mask, readPng, writePng } from "./compare.js";
+import { COMPONENT_LIMIT, compare, type Mask, readPng, SCREEN_LIMIT, writePng } from "./compare.js";
 import {
   cttcAbandonDialog,
   cttcBackToLive,
@@ -761,7 +761,8 @@ describe.skipIf(process.platform !== "darwin")(
       delete env.ELECTRON_RUN_AS_NODE;
       own = await _electron.launch({
         executablePath: createRequire(import.meta.url)("electron") as string,
-        args: [path.join(here, "harness/main.cjs")],
+        // At 1x, so a Retina Mac and CI's runners draw the same pixels.
+        args: ["--force-device-scale-factor=1", path.join(here, "harness/main.cjs")],
         env,
       });
       const p = await own.firstWindow();
@@ -773,6 +774,8 @@ describe.skipIf(process.platform !== "darwin")(
           await p.goto(url.href);
           await p.waitForSelector(".pn-panel");
           await p.evaluate("document.fonts.ready.then(() => true)");
+          // The pointer over an empty part of the view, so no row shows a hover.
+          await p.mouse.move(600, 400);
           shots.set(
             `projects-${name}-${theme}`,
             await p.locator("#stage").screenshot({ animations: "disabled", caret: "hide" }),
@@ -798,7 +801,8 @@ describe.skipIf(process.platform !== "darwin")(
             throw new Error(`${name}: no reference yet; recorded in ${file}, to review and commit`);
           return;
         }
-        const result = compare(readPng(readFileSync(file)), readPng(actual), COMPONENT_LIMIT);
+        // A whole screen against a recording from another Mac: the screen limit.
+        const result = compare(readPng(readFileSync(file)), readPng(actual), SCREEN_LIMIT);
         if (!result.ok) {
           mkdirSync(out, { recursive: true });
           writeFileSync(path.join(out, `${name}-reference.png`), readFileSync(file));

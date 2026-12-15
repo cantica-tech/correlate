@@ -161,6 +161,10 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const tabs = workspace?.tabs ?? [];
   const activeKey = workspace?.activeTab ?? null;
   const activeTab = tabs.find((t) => t.key === activeKey) ?? null;
+  // The latest active tab, for a shortcut pressed before the next render
+  // (Ctrl+W twice in a row closes two tabs, not the same one twice).
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
   const tabPanel = activeTab?.project
     ? workspace?.panels.find((p) => p.id === activeTab.project)
     : undefined;
@@ -729,11 +733,10 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "export-metrics") return openExport();
       if (name === "ship-logs") return void shipLogs();
       // Ctrl+W closes the active tab, and the window only with no tab left (design section 6).
-      if (name === "close" && activeKey) return void closeTab(activeKey);
+      if (name === "close" && activeKeyRef.current) return void closeTab(activeKeyRef.current);
       void bridge.menu.action(name);
     },
     [
-      activeKey,
       closeTab,
       openExport,
       shipLogs,
