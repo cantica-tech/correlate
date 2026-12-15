@@ -19,7 +19,7 @@ import { build } from "esbuild";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { clock } from "../../renderer/src/logs/api.js";
-import { COMPONENT_LIMIT, compare, type Mask, readPng, SCREEN_LIMIT, writePng } from "./compare.js";
+import { COMPONENT_LIMIT, compare, type Mask, readPng, writePng } from "./compare.js";
 import {
   cttcAbandonDialog,
   cttcBackToLive,
@@ -749,6 +749,8 @@ describe.skipIf(process.platform !== "darwin")(
  */
 const reference = path.join(here, "reference");
 const OWN_CASES = ["tabs", "empty"] as const;
+/** The share of pixels a reference may differ by across Macs (see the test). */
+const OWN_LIMIT = 0.03;
 
 describe.skipIf(process.platform !== "darwin")(
   "br-STYLE-000001-sJpO9KMY: the redesign's own reference images",
@@ -801,8 +803,11 @@ describe.skipIf(process.platform !== "darwin")(
             throw new Error(`${name}: no reference yet; recorded in ${file}, to review and commit`);
           return;
         }
-        // A whole screen against a recording from another Mac: the screen limit.
-        const result = compare(readPng(readFileSync(file)), readPng(actual), SCREEN_LIMIT);
+        // Recorded on one Mac, compared on others (CI's): their font
+        // rendering differs by about 1 % of the pixels, so 3 % is allowed. A
+        // moved panel or a lost row changes far more; finer changes are left
+        // to the review of a recording.
+        const result = compare(readPng(readFileSync(file)), readPng(actual), OWN_LIMIT);
         if (!result.ok) {
           mkdirSync(out, { recursive: true });
           writeFileSync(path.join(out, `${name}-reference.png`), readFileSync(file));

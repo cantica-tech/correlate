@@ -108,6 +108,11 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("the sidebar against a real Sump"
         (targets as { value: { containers: { name: string }[] } }).value.containers ?? []
       ).map((c) => c.name);
     }
+    if (containers.length === 0) {
+      // Why the Sump lists none: its own log says.
+      const logs = await docker(["compose", "-f", compose, "-p", PROJECT, "logs", "--tail", "60"]);
+      throw new Error(`the Sump lists no container on its host:\n${logs.stdout}\n${logs.stderr}`);
+    }
     const own = containers.find((n) => n.includes(PROJECT)) ?? containers[0];
     expect(own, JSON.stringify(containers)).toBeTruthy();
     const followed = await handleSumpRequest(
