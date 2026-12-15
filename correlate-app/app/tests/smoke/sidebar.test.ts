@@ -43,8 +43,11 @@ const data = path.join(home, ".correlate");
 const localDir = path.join(data, "sumps", "local");
 const compose = path.join(localDir, "docker-compose.yml");
 const docker = (args: string[]) => runCommand("docker", args, { timeoutMs: 300_000 });
+/** A container of this test's own for the Sump to follow: a Sump lists no Sump's container. */
+const TARGET = "correlate-sidebar-smoke-target";
 
 afterAll(async () => {
+  await docker(["rm", "-f", TARGET]);
   if (existsSync(compose)) await docker(["compose", "-f", compose, "-p", PROJECT, "down", "-v"]);
   await docker(["image", "rm", "-f", IMAGE]);
   rmSync(home, { recursive: true, force: true });
@@ -58,6 +61,23 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("the sidebar against a real Sump"
     // The Sump image under a tag of this test's own, so the uninstall's
     // `--rmi all` removes only that tag.
     expect((await docker(["tag", "correlate-sump:dev", IMAGE])).code).toBe(0);
+    // Something to follow, from the same image (nothing to pull): CI's runner
+    // has no other container, and a Sump leaves Sumps out of its list.
+    await docker(["rm", "-f", TARGET]);
+    const target = await docker([
+      "run",
+      "-d",
+      "--name",
+      TARGET,
+      // The image is Compose's: its labels would make this look like a Sump.
+      "--label",
+      "com.docker.compose.service=smoke-target",
+      "--entrypoint",
+      "sleep",
+      IMAGE,
+      "900",
+    ]);
+    expect(target.code, target.stderr).toBe(0);
     mkdirSync(data, { recursive: true });
     const catalogFile = path.join(data, "catalog.db");
     const catalog = Catalog.open(catalogFile);
@@ -107,13 +127,14 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("the sidebar against a real Sump"
       containers = (
         (targets as { value: { containers: { name: string }[] } }).value.containers ?? []
       ).map((c) => c.name);
+      if (!containers.some((n) => n.includes(TARGET))) containers = [];
     }
     if (containers.length === 0) {
       // Why the Sump lists none: its own log says.
       const logs = await docker(["compose", "-f", compose, "-p", PROJECT, "logs", "--tail", "60"]);
       throw new Error(`the Sump lists no container on its host:\n${logs.stdout}\n${logs.stderr}`);
     }
-    const own = containers.find((n) => n.includes(PROJECT)) ?? containers[0];
+    const own = containers.find((n) => n.includes(TARGET));
     expect(own, JSON.stringify(containers)).toBeTruthy();
     const followed = await handleSumpRequest(
       {
