@@ -22,7 +22,7 @@
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ContextMenu, Dialog, type MenuEntry } from "../../components/index.js";
 import { deleteEvent, type SumpEvent } from "../../events/api.js";
-import { Icon } from "../../icons/Icon.js";
+import { Icon, type IconName } from "../../icons/Icon.js";
 import { pauseStream } from "../../streams/api.js";
 import type {
   PanelNamedView,
@@ -37,6 +37,7 @@ import type {
 } from "../bridge.js";
 import { explorerRow, treeOf, useExplorer } from "./Explorer.js";
 import { NameEditor } from "./NameEditor.js";
+import { fileIcon } from "./nodeIcons.js";
 import { Tree, type TreeItem } from "./Tree.js";
 
 /** The area's props. */
@@ -152,9 +153,11 @@ function namedItems(
   list: readonly PanelNamedView[],
   row: (id: string) => string,
   stale: boolean,
+  icon: IconName,
 ): TreeItem[] {
   return list.map((n) => ({
     id: row(n.id),
+    icon,
     label: n.name,
     mark: n.disabled ? "⊘" : undefined,
     state: n.disabled ? `disabled: ${n.disabled}` : stale ? "last known" : undefined,
@@ -162,16 +165,27 @@ function namedItems(
   }));
 }
 
-/** A tree's folders and files as rows. */
+/** A deleted project's folder in Orphaned metrics: `<name> (deleted <date> <time>)`, maybe ` (2)`. */
+const DELETED_PROJECT = / \(deleted \d{4}-\d{2}-\d{2} \d{2}-\d{2}\)( \(\d+\))?$/;
+
+/** A tree's folders and files as rows; `orphans` marks the top of Orphaned metrics. */
 function nodeItems(
   nodes: readonly TreeNodeView[],
   folderRow: (path: string) => string,
+  orphans = false,
 ): TreeItem[] {
   return nodes.map((n) =>
     n.kind === "folder"
-      ? { id: folderRow(n.path), label: n.name, children: nodeItems(n.children, folderRow) }
+      ? {
+          id: folderRow(n.path),
+          icon:
+            orphans && DELETED_PROJECT.test(n.name) ? ("project" as const) : ("load-data" as const),
+          label: n.name,
+          children: nodeItems(n.children, folderRow),
+        }
       : {
           id: n.id,
+          icon: fileIcon(n.name),
           label: n.name,
           mark: n.missing ? "⊘" : undefined,
           state: n.missing
@@ -189,6 +203,7 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
   return [
     {
       id: `p:${panel.id}`,
+      icon: "project",
       label: panel.name,
       mark: panel.dirty ? "•" : undefined,
       state: panel.dirty ? "unsaved" : undefined,
@@ -196,28 +211,43 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
       children: [
         {
           id: `p:${panel.id}/sumps`,
+          icon: "sidebar-sources",
           label: "Log Sumps",
           children: panel.sumps.map((s) => ({
             id: `s:${panel.id}:${s.id}`,
+            icon: "sump" as const,
             label: s.label,
             ...sumpMark(s),
             dim: s.state === "uninstalling" || s.problem !== null,
             children: [
               {
                 id: `ds:${panel.id}:${s.id}`,
+                icon: "data-stream" as const,
                 label: "Data Streams",
-                children: namedItems(s.streams, (id) => `st:${panel.id}:${s.id}:${id}`, s.stale),
+                children: namedItems(
+                  s.streams,
+                  (id) => `st:${panel.id}:${s.id}:${id}`,
+                  s.stale,
+                  "stream",
+                ),
               },
               {
                 id: `es:${panel.id}:${s.id}`,
+                icon: "events" as const,
                 label: "Events",
-                children: namedItems(s.events, (id) => `ev:${panel.id}:${s.id}:${id}`, s.stale),
+                children: namedItems(
+                  s.events,
+                  (id) => `ev:${panel.id}:${s.id}:${id}`,
+                  s.stale,
+                  "create-event",
+                ),
               },
             ],
           })),
         },
         {
           id: `p:${panel.id}/metrics`,
+          icon: "sidebar-metrics",
           label: "Metrics",
           children: nodeItems(panel.metrics, (path) => `f:${panel.id}:${path}`),
         },
@@ -312,7 +342,7 @@ export function ProjectsArea({
     setSelectedRow(key);
     const items = [
       ...view.panels.flatMap((p) => panelItems(p, null)),
-      { id: "orphans", label: "", children: nodeItems(view.orphans, (p) => `of:${p}`) },
+      { id: "orphans", label: "", children: nodeItems(view.orphans, (p) => `of:${p}`, true) },
     ];
     const above = ancestorsOf(items, key);
     if (above.length > 0) setExpanded((e) => new Set([...e, ...above]));
@@ -1226,8 +1256,9 @@ export function ProjectsArea({
           items={explorer.decorate([
             {
               id: "orphans",
+              icon: "opened-data",
               label: "Orphaned metrics",
-              children: nodeItems(view?.orphans ?? [], (path) => `of:${path}`),
+              children: nodeItems(view?.orphans ?? [], (path) => `of:${path}`, true),
             },
           ])}
           label="Orphaned metrics"

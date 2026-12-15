@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Icon, type IconName } from "../../icons/Icon.js";
 
 /** One row and its children. */
 export interface TreeItem {
@@ -34,6 +35,8 @@ export interface TreeItem {
   mark?: string;
   /** Children; a leaf has none. */
   children?: TreeItem[];
+  /** The node's type, as an icon left of its label (decorative; FEAT-000091-sJpO9KMY). */
+  icon?: IconName;
   /** Drawn in place of the label, such as the name editor. */
   editor?: ReactNode;
   /** Shown dimmed, as a row that cannot be opened. */
@@ -300,6 +303,7 @@ export function Tree({
             >
               {hasChildren ? (open ? "▾" : "▸") : ""}
             </span>
+            {item.icon ? <Icon name={item.icon} className="pn-icon" /> : null}
             {item.editor ?? <span className="pn-label">{item.label}</span>}
             {item.mark ? (
               <span className="pn-mark" aria-hidden={true}>

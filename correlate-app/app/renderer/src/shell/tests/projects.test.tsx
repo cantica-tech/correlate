@@ -11,6 +11,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ShellBridge, StoreAnswer, WorkspaceView } from "../bridge.js";
+import { fileIcon } from "../projects/nodeIcons.js";
 import { ProjectsArea, projectOfRow } from "../projects/ProjectsArea.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -860,5 +861,29 @@ describe("Phase 4: verified project deletion (REQ-000076-sJpO9KMY)", () => {
     expect(document.querySelector("#dlg-confirm-delete")?.textContent).toContain(
       "1 file outside the project store stays where it is, listed in that folder's project.yaml.",
     );
+  });
+});
+
+describe("FEAT-000091-sJpO9KMY: each node's type icon", () => {
+  it("draws an icon on every row of a project's tree and of Orphaned metrics", async () => {
+    store.seed("Payments", true);
+    await mount();
+    await act(async () =>
+      host.querySelector<HTMLElement>('[data-id="orphans"] > .pn-row .pn-twisty')?.click(),
+    );
+    const rows = [...host.querySelectorAll<HTMLElement>(".pn-item > .pn-row")];
+    expect(rows.length).toBeGreaterThan(8);
+    expect(rows.filter((r) => !r.querySelector(":scope > .pn-icon")).map((r) => r.title)).toEqual(
+      [],
+    );
+    // Decorative: the row's name says what it is.
+    expect(host.querySelector(".pn-icon")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("gives a track its own icon, and a recording or cttc's files theirs", () => {
+    expect(fileIcon("web.track")).toBe("track");
+    expect(fileIcon("old.cttc-metric")).toBe("track");
+    expect(fileIcon("run.recording")).toBe("recordind");
+    expect(fileIcon("old.cttc-record")).toBe("recordind");
   });
 });

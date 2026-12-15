@@ -8,7 +8,9 @@
  * strip scrolls sideways, keeping the active tab in view.
  */
 import { type KeyboardEvent, useEffect, useRef } from "react";
+import { Icon } from "../icons/Icon.js";
 import type { TabView } from "./bridge.js";
+import { fileIcon } from "./projects/nodeIcons.js";
 
 /** The strip's props. */
 export interface TabStripProps {
@@ -116,9 +118,10 @@ export function TabStrip({
               onClick={() => onActivate(tab.key)}
               onKeyDown={(event) => keys(event, tab.key)}
             >
-              <span className="tab-icon" aria-hidden="true">
-                {tab.kind === "project" ? "▣" : "∿"}
-              </span>
+              <Icon
+                name={tab.kind === "project" ? "project" : fileIcon(tab.label)}
+                className="tab-icon"
+              />
               <span className="tab-label">{tab.label}</span>
               {m.unsaved ? (
                 <span className="tab-mark" aria-hidden="true">

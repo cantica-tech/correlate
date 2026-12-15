@@ -1036,6 +1036,18 @@
 #action-bar .pn-row[data-selected="true"] .pn-mark {
   color: inherit;
 }
+/* A node's type icon (FEAT-000091-sJpO9KMY): the label's size and color. */
+#action-bar .pn-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  width: 1.15em;
+  height: 1.15em;
+  margin-inline-end: 5px;
+}
+#action-bar .pn-icon svg {
+  width: 100%;
+  height: 100%;
+}
 #action-bar .pn-label {
   flex: 1 1 auto;
   min-width: 0;
@@ -1192,7 +1204,14 @@
   white-space: nowrap;
 }
 .tab-icon {
-  color: var(--muted);
+  display: inline-flex;
+  width: 1.1em;
+  height: 1.1em;
+  color: var(--text-secondary);
+}
+.tab-icon svg {
+  width: 100%;
+  height: 100%;
 }
 .tab-mark {
   color: var(--text-secondary);
