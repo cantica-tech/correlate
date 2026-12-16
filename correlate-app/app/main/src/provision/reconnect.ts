@@ -19,7 +19,7 @@ import { userName } from "../identity/identity.js";
 import { privateKeyFrom } from "../identity/sshkey.js";
 import { login } from "../sump/login.js";
 import { unlockedIdentity } from "./local.js";
-import { REMOTE_DIR, REMOTE_PROJECT, type RemoteContext, sshKeyIdFor } from "./remote.js";
+import { composeOf, findInstall, type RemoteContext, sshKeyIdFor } from "./remote.js";
 import { ProvisionError } from "./runner.js";
 import { connectSsh, type RemoteShell, shellQuote } from "./ssh.js";
 
@@ -77,7 +77,6 @@ export async function reconnectRemote(
   const host = hostPart(details.sshTarget);
   const at = details.sshTarget.lastIndexOf("@");
   const username = at === -1 ? userInfo().username : details.sshTarget.slice(0, at);
-  const composeCommand = `docker compose -f ${REMOTE_DIR}/docker-compose.yml -p ${REMOTE_PROJECT}`;
   let imported = false;
   let shell: RemoteShell | undefined;
   ctx.lifecycle.provision(id, `reconnecting on ${details.sshTarget}`);
@@ -99,6 +98,16 @@ export async function reconnectRemote(
     await must(shell, "check Docker on the host", "docker version --format '{{.Server.Version}}'", {
       timeoutMs: 20_000,
     });
+    // The install that serves this Sump's port: a host may also hold a
+    // secondary, in its own folder (BUG-000002-sJpO9KMY).
+    const install = await findInstall(shell, details.sumpPort);
+    if (!install) {
+      throw new ProvisionError(
+        "find the Sump",
+        `no Sump on ${details.sshTarget} serves port ${details.sumpPort}; New Log Sump… installs one`,
+      );
+    }
+    const composeCommand = composeOf(install);
     const running = await must(shell, "find the Sump", `${composeCommand} ps -q sump`, {
       timeoutMs: 30_000,
     });

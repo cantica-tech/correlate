@@ -99,6 +99,11 @@ describe("REQ-000087-sJpO9KMY: reconnecting an imported Sump", () => {
     const host = await sshHost(unlockedIdentity(ctx).key, withSump);
     cleanups.push(() => host.close());
     const sumpPort = Number(new URL(sump.sump.baseUrl).port);
+    // The imported Sump's install, publishing its port (BUG-000002-sJpO9KMY).
+    host.files.set(
+      "~/.correlate-sump/docker-compose.yml",
+      `      - "127.0.0.1:${sumpPort}:8765"\n`,
+    );
     const result = await reconnectRemote(ctx, {
       sshTarget: "ops@127.0.0.1",
       sshPort: host.port,
@@ -124,6 +129,34 @@ describe("REQ-000087-sJpO9KMY: reconnecting an imported Sump", () => {
     expect(ctx.lifecycle.get(result.id)?.state).toBe("active");
   });
 
+  it("BUG-000002-sJpO9KMY: lets this machine into the install that serves the port, not the other one", async () => {
+    const sump = await fakeSump();
+    const ctx = context();
+    const host = await sshHost(unlockedIdentity(ctx).key, withSump);
+    cleanups.push(() => host.close());
+    const sumpPort = Number(new URL(sump.sump.baseUrl).port);
+    host.files.set("~/.correlate-sump/docker-compose.yml", `      - "127.0.0.1:8765:8765"\n`);
+    host.files.set(
+      "~/.correlate-sump-secondary/docker-compose.yml",
+      `      - "127.0.0.1:${sumpPort}:8765"\n`,
+    );
+    const result = await reconnectRemote(ctx, {
+      sshTarget: "ops@127.0.0.1",
+      sshPort: host.port,
+      sumpPort,
+    });
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    const compose = host.commands.filter((c) => c.startsWith("docker compose"));
+    expect(compose.length).toBeGreaterThan(0);
+    expect(
+      compose.every((c) =>
+        c.startsWith(
+          "docker compose -f ~/.correlate-sump-secondary/docker-compose.yml -p correlate-sump-secondary ",
+        ),
+      ),
+    ).toBe(true);
+  });
+
   it("changes nothing when no Sump runs on the host, pointing to New Log Sump", async () => {
     const ctx = context();
     const host = await sshHost(unlockedIdentity(ctx).key, healthyHost);
@@ -136,7 +169,7 @@ describe("REQ-000087-sJpO9KMY: reconnecting an imported Sump", () => {
     expect(result).toEqual({
       ok: false,
       step: "find the Sump",
-      message: "no Sump runs on ops@127.0.0.1; New Log Sump… installs one",
+      message: "no Sump on ops@127.0.0.1 serves port 8765; New Log Sump… installs one",
     });
     expect(host.commands.some((c) => c.includes("add-key"))).toBe(false);
     expect(catalog.list()).toEqual([]);

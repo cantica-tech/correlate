@@ -109,8 +109,20 @@ describe("br-SUMP-000003-sJpO9KMY: a switch moves a window only to a Sump that a
   );
 });
 
-/** A host recording each command; `downFails` makes the uninstall fail. */
-function host(downFails = false, containerLeft = true) {
+/** A compose file publishing the Sump on `port`, as New Log Sump and promote.py write it. */
+const composeOn = (port: number) =>
+  `services:\n  sump:\n    ports:\n      - "127.0.0.1:${port}:8765"\n      - "127.0.0.1:5140:5140"\n`;
+
+/**
+ * A host recording each command; `downFails` makes the uninstall fail;
+ * `installs` maps an install folder to the Sump port its compose file
+ * publishes (New Log Sump's on 8765 by default).
+ */
+function host(
+  downFails = false,
+  containerLeft = true,
+  installs: Record<string, number> = { "~/.correlate-sump": 8765 },
+) {
   const commands: string[] = [];
   const logins: SshTarget[] = [];
   const connect = async (target: SshTarget): Promise<RemoteShell> => {
@@ -119,6 +131,13 @@ function host(downFails = false, containerLeft = true) {
       hostKey: "SHA256:host",
       exec: async (command) => {
         commands.push(command);
+        const cat = command.match(/^cat (\S+)\/docker-compose\.yml$/);
+        if (cat) {
+          const port = installs[cat[1] as string];
+          return port === undefined
+            ? { code: 1, stdout: "", stderr: "No such file or directory", timedOut: false }
+            : { ...ok, stdout: composeOn(port) };
+        }
         if (downFails && command.includes(" down "))
           return { code: 1, stdout: "", stderr: "busy", timedOut: false };
         if (command.endsWith(" ps -q")) return { ...ok, stdout: containerLeft ? "abc123\n" : "" };
@@ -217,6 +236,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
       knownHostKey: "SHA256:host",
     });
     expect(h.commands).toEqual([
+      "cat ~/.correlate-sump/docker-compose.yml",
       "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump down -v --rmi all && rm -rf ~/.correlate-sump",
     ]);
     expect(ctx.vault?.has(sshKeyIdFor(a.id))).toBe(false);
@@ -250,6 +270,58 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
       expect(catalog.get(a.id)?.retiredAt).toBeUndefined();
     },
   );
+
+  it("BUG-000002-sJpO9KMY: removes only the install that serves the Sump's port, leaving the other", async () => {
+    const h = host(false, true, { "~/.correlate-sump": 8765, "~/.correlate-sump-secondary": 8775 });
+    const secondary = catalog.recordConnect({
+      kind: "remote",
+      sumpPort: 8775,
+      sshTarget: "ops@box",
+      hostKey: "SHA256:host",
+      sshKeyId: "identity",
+    });
+    const ctx = context({ connect: h.connect });
+    const { generateKeyPairSync } = await import("node:crypto");
+    ctx.vault?.put(
+      "identity",
+      generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string,
+    );
+    const result = await uninstallSump(ctx, secondary.id, { confirmed: true });
+    expect(result).toMatchObject({ ok: true, id: secondary.id });
+    const acting = h.commands.filter((c) => !c.startsWith("cat "));
+    expect(acting).toEqual([
+      "docker compose -f ~/.correlate-sump-secondary/docker-compose.yml -p correlate-sump-secondary down -v --rmi all && rm -rf ~/.correlate-sump-secondary",
+    ]);
+    expect(h.commands.join("\n")).not.toMatch(
+      /-p correlate-sump (down|ps)|rm -rf ~\/\.correlate-sump$/m,
+    );
+  });
+
+  it("BUG-000002-sJpO9KMY: removes nothing when no install on the host serves the Sump's port", async () => {
+    const h = host(false, true, { "~/.correlate-sump": 8765 });
+    const other = catalog.recordConnect({
+      kind: "remote",
+      sumpPort: 9000,
+      sshTarget: "ops@box",
+      hostKey: "SHA256:host",
+      sshKeyId: "identity",
+    });
+    const ctx = context({ connect: h.connect });
+    const { generateKeyPairSync } = await import("node:crypto");
+    ctx.vault?.put(
+      "identity",
+      generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string,
+    );
+    const result = await uninstallSump(ctx, other.id, { confirmed: true });
+    expect(result).toMatchObject({
+      ok: false,
+      step: "find the Sump",
+      message: "no Sump on ops@box serves port 9000; nothing was removed",
+      containerRemains: true,
+    });
+    expect(h.commands.every((c) => c.startsWith("cat "))).toBe(true);
+    expect(catalog.get(other.id)?.retiredAt).toBeUndefined();
+  });
 });
 
 describe("cttc BUG-000029 territory: every switch asks first while a recording is live", () => {

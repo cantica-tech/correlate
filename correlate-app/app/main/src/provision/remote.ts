@@ -48,6 +48,53 @@ import { connectSsh, type RemoteShell, type SshConnect, shellQuote } from "./ssh
 export const REMOTE_DIR = "~/.correlate-sump";
 export const REMOTE_PROJECT = "correlate-sump";
 
+/** A Sump's install on a host: its folder and its compose project. */
+export interface RemoteInstall {
+  dir: string;
+  project: string;
+}
+
+/**
+ * The installs a host may hold: New Log Sump's, and a secondary promoted by a
+ * Sump's SSH plugin (`server/plugins/ssh/src/sump_plugin_ssh/promote.py`,
+ * `SECONDARY_DIR` and `SECONDARY_PROJECT`). Both may run on one host, on
+ * different ports (BUG-000002-sJpO9KMY).
+ */
+export const REMOTE_INSTALLS: readonly RemoteInstall[] = [
+  { dir: REMOTE_DIR, project: REMOTE_PROJECT },
+  { dir: "~/.correlate-sump-secondary", project: "correlate-sump-secondary" },
+];
+
+/** The `docker compose` command for one install. */
+export function composeOf(install: RemoteInstall): string {
+  return `docker compose -f ${install.dir}/docker-compose.yml -p ${install.project}`;
+}
+
+/** The Sump port a compose file publishes on the loopback (`127.0.0.1:<port>:8765`). */
+export function publishedSumpPort(compose: string): number | undefined {
+  const port = compose.match(/127\.0\.0\.1:(\d{1,5}):8765\b/)?.[1];
+  return port === undefined ? undefined : Number(port);
+}
+
+/**
+ * The install on the host that serves `sumpPort`, read from each install's
+ * compose file, so it is found whether the Sump runs or not; undefined when
+ * none does. Acting on a host's Sump goes through this, never through a fixed
+ * folder: a host may hold New Log Sump's Sump and a secondary side by side.
+ */
+export async function findInstall(
+  shell: RemoteShell,
+  sumpPort: number,
+): Promise<RemoteInstall | undefined> {
+  for (const install of REMOTE_INSTALLS) {
+    const compose = await shell.exec(`cat ${install.dir}/docker-compose.yml`, {
+      timeoutMs: 30_000,
+    });
+    if (compose.code === 0 && publishedSumpPort(compose.stdout) === sumpPort) return install;
+  }
+  return undefined;
+}
+
 /** A Sump provisioned on a host, waiting for its first connect (Item 17). */
 export interface PendingSump {
   id: string;

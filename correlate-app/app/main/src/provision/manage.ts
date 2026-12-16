@@ -15,7 +15,7 @@ import { privateKeyFrom } from "../identity/sshkey.js";
 import { request } from "../sump/client.js";
 import { SumpHttpError } from "../sump/errors.js";
 import { abandonIfLive, confirmNeeded, LOCAL_PROJECT } from "./local.js";
-import { REMOTE_DIR, REMOTE_PROJECT, type RemoteContext, sshKeyIdFor } from "./remote.js";
+import { composeOf, findInstall, type RemoteContext, sshKeyIdFor } from "./remote.js";
 import { connectSsh, type SshTarget } from "./ssh.js";
 
 /** What every management call answers; never an exception. */
@@ -190,7 +190,6 @@ export async function uninstallSump(
         };
       }
     } else {
-      const compose = `docker compose -f ${REMOTE_DIR}/docker-compose.yml -p ${REMOTE_PROJECT}`;
       let shell: Awaited<ReturnType<NonNullable<RemoteContext["connect"]>>> | undefined;
       try {
         shell = await (ctx.connect ?? connectSsh)(sshTargetOf(ctx, entry));
@@ -203,7 +202,19 @@ export async function uninstallSump(
         };
       }
       try {
-        const down = await shell.exec(`${compose} down -v --rmi all && rm -rf ${REMOTE_DIR}`, {
+        // Only the install that serves this Sump's port: a host may also hold
+        // another Sump, in its own folder (BUG-000002-sJpO9KMY).
+        const install = await findInstall(shell, entry.sumpPort);
+        if (!install) {
+          return {
+            ok: false,
+            step: "find the Sump",
+            message: `no Sump on ${entry.sshTarget} serves port ${entry.sumpPort}; nothing was removed`,
+            containerRemains: true,
+          };
+        }
+        const compose = composeOf(install);
+        const down = await shell.exec(`${compose} down -v --rmi all && rm -rf ${install.dir}`, {
           timeoutMs: 5 * 60_000,
         });
         if (down.code !== 0) {

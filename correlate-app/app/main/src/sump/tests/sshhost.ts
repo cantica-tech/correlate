@@ -21,6 +21,12 @@ export interface SshHost {
   forwarded: number[];
   /** Commands run so far. */
   commands: string[];
+  /**
+   * The host's files, by path as the command names it: `cat > <path>` writes
+   * one from its input and `cat <path>` reads it back, as on a real host.
+   * Tests may put files there too.
+   */
+  files: Map<string, string>;
   /** Drop every connected client. */
   dropAll(): void;
   close(): void;
@@ -38,6 +44,7 @@ export async function sshHost(allowed: KeyObject, reply: Reply = () => [0, ""]):
   const clients = new Set<Connection>();
   const forwarded: number[] = [];
   const commands: string[] = [];
+  const files = new Map<string, string>();
   const server = new Server({ hostKeys: [HOST_PEM] }, (client) => {
     clients.add(client);
     client.on("close", () => clients.delete(client));
@@ -61,7 +68,12 @@ export async function sshHost(allowed: KeyObject, reply: Reply = () => [0, ""]):
               input += chunk.toString();
             });
             stream.on("end", () => {
-              const [code, out] = reply(info.command, input);
+              const write = info.command.match(/^cat > (\S+)$/);
+              if (write) files.set(write[1] as string, input);
+              const read = info.command.match(/^cat (\S+)$/);
+              const stored = read ? files.get(read[1] as string) : undefined;
+              const [code, out] =
+                stored === undefined ? reply(info.command, input) : ([0, stored] as const);
               stream.write(out);
               stream.exit(code);
               stream.end();
@@ -89,6 +101,7 @@ export async function sshHost(allowed: KeyObject, reply: Reply = () => [0, ""]):
     port: (server.address() as AddressInfo).port,
     forwarded,
     commands,
+    files,
     dropAll: () => {
       for (const c of clients) c.end();
     },
