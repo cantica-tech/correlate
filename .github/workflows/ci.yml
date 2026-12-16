@@ -33,9 +33,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # The time limit counts the wait for a runner too, and macOS runners are
-    # scarce (see the server job); the job itself takes about 4 minutes there.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,11 +89,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # The time limit counts the wait for a runner too. macOS runners are
-    # scarce: jobs waited up to 10 minutes and three were cancelled at 15
-    # without ever starting (CI runs 49770020312, 49827119318, 49833517576),
-    # while the job itself takes about a minute.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
