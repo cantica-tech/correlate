@@ -1,8 +1,9 @@
 # Correlate: hierarchical log Sumps
 
-**Status:** Decided, rules under review. The user took the eight decisions
-of section 12 on 2026-12-16, each as recommended; the new and changed rules
-of section 8 wait for the user's review. Nothing here is built yet. It
+**Status:** Decided. The user took the eight decisions of section 12 on
+2026-12-16, each as recommended, and accepted the six new rules of section 8
+as proposed (`br-FED-000006` to `br-FED-000011`); the changes to existing
+rules in section 8 still wait for the user's review. Nothing here is built yet. It
 answers `RM-000091-sJpO9KMY` ([correlate-sidebar
 roadmap](../roadmap/correlate-sidebar.md), section 8) and
 `FEAT-000095-sJpO9KMY`.
@@ -481,22 +482,23 @@ of the parent stays private, its replicated data included),
 - `br-FED-000004`: the sub-Sump is shown under its parent, in the parent's
   project, with its state, version, offset and gaps.
 
-**New (proposed IDs, numbered when accepted):**
+**New (accepted by the user as proposed, 2026-12-16; `br-FED-000005` was
+already reserved, so they start at `br-FED-000006`):**
 
-- `br-FED-000005` **A sub-Sump never creates a sub-Sump.** (If Decision 1 is
+- `br-FED-000006` **A sub-Sump never creates a sub-Sump.** (If Decision 1 is
   one level.)
-- `br-FED-000006` **A child's records reach its parent once each, or a gap is
+- `br-FED-000007` **A child's records reach its parent once each, or a gap is
   said.** Records are pulled after a stored entry id, ingested, then the
   watermark advances; a trimmed range is reported as a gap, never filled.
-- `br-FED-000007` **A parent acts on a child only in that child's folder and
+- `br-FED-000008` **A parent acts on a child only in that child's folder and
   compose project.**
-- `br-FED-000008` **Removing a parent never leaves a child silently.** Each
+- `br-FED-000009` **Removing a parent never leaves a child silently.** Each
   child is uninstalled or detached first, by the user's choice in the
   confirmation; if one fails, the parent stays.
-- `br-FED-000009` **A parent reads only a child of its own version.** It
+- `br-FED-000010` **A parent reads only a child of its own version.** It
   stops replicating from a child of another major or minor version, and says
   so.
-- `br-FED-000010` **The parent's rights on a child are read, and `self`'s
+- `br-FED-000011` **The parent's rights on a child are read, and `self`'s
   followed set and pause.** (If Decision 4 chooses the narrow role.)
 
 ## 9. Data contracts
