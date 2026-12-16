@@ -225,5 +225,6 @@ describe("br-SUMP-000002-sJpO9KMY: this machine's Sump can be added again", () =
       true,
     ]);
     expect(ctx.lifecycle.get("local")?.state).toBe("active");
-  });
+    // Two provisionings: slower than vitest's 5 s on Windows runners.
+  }, 20_000);
 });
