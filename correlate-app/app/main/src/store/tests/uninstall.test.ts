@@ -182,3 +182,59 @@ describe("REQ-000071-sJpO9KMY: a stop between the uninstall and the store write"
     ]);
   });
 });
+
+describe("TEST-000322-sJpO9KMY: Delete Sub-Sump… and a parent's sub-Sumps", () => {
+  function withChild() {
+    const s = setup(["gw"]);
+    s.ws.adoptChild("gw", "ch-1", "web1", "web1 (sub-Sump)");
+    return s;
+  }
+
+  it("TEST-000322-sJpO9KMY: marks the sub-Sump, uninstalls it, then removes it from its parent's project", async () => {
+    const { ws, store, p } = withChild();
+    const { log, deps: d } = deps();
+    expect(await deleteSump(ws, "web1", d)).toEqual({
+      ok: true,
+      message: "Uninstalled web1 (sub-Sump); it left Payments.",
+    });
+    expect(log).toContain("uninstall web1 marked=true");
+    expect(store.get(p.id)?.sumps.map((s) => s.id)).toEqual(["gw"]);
+  });
+
+  it("TEST-000322-sJpO9KMY: keeps the sub-Sump, with the reason, when its parent fails", async () => {
+    const { ws, store, p } = withChild();
+    const r = await deleteSump(
+      ws,
+      "web1",
+      deps({
+        uninstall: { web1: "take the sub-Sump down: refused; its container is still there" },
+      }).deps,
+    );
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("its container is still there");
+    expect(store.get(p.id)?.sumps.find((s) => s.id === "web1")?.state).toBe("active");
+  });
+
+  it("TEST-000322-sJpO9KMY: refuses to delete a parent before its sub-Sumps, uninstalling nothing", async () => {
+    const { ws, store, p } = withChild();
+    const { log, deps: d } = deps();
+    const r = await deleteSump(ws, "gw", d);
+    expect(r).toEqual({
+      ok: false,
+      message: "Nothing was uninstalled: delete u@gw's sub-Sumps first (web1 (sub-Sump)).",
+    });
+    expect(log).toEqual([]);
+    expect(store.get(p.id)?.sumps.map((s) => s.id)).toEqual(["gw", "web1"]);
+  });
+
+  it("TEST-000322-sJpO9KMY: deleting a project uninstalls each sub-Sump before its parent", async () => {
+    const { ws, p } = withChild();
+    const { log, deps: d } = deps();
+    const r = await deleteProject(ws, p.id, d);
+    expect(r.ok).toBe(true);
+    expect(log.filter((l) => l.startsWith("uninstall"))).toEqual([
+      "uninstall web1 marked=true",
+      "uninstall gw marked=true",
+    ]);
+  });
+});

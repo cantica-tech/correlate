@@ -106,3 +106,20 @@ describe("br-SUMP-000010-sJpO9KMY: one active Sump per window", () => {
     expect(reply).toMatchObject({ ok: false, error: { kind: "refused" } });
   });
 });
+
+describe("TEST-000323-sJpO9KMY: a sub-Sump is never a window's Sump", () => {
+  it("TEST-000323-sJpO9KMY: refuses to make a sub-Sump active, and never describes one", () => {
+    const parent = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@gw" });
+    const child = catalog.recordChild({
+      parentId: parent.id,
+      childId: "ch-1",
+      host: "web1",
+      sumpPort: 8775,
+    });
+    const active = new ActiveSumps(catalog);
+    active.set(1, parent.id);
+    expect(() => active.set(1, child.id)).toThrow(/sub-Sump/);
+    expect(active.get(1)).toBe(parent.id);
+    expect(active.describe(1)).toMatchObject({ id: parent.id, kind: "remote" });
+  });
+});

@@ -1,67 +1,52 @@
 /**
- * Promote… (br-FED-000001 and br-FED-000004-sJpO9KMY, REQ-000052-sJpO9KMY
- * step 4): the window's Sump promotes one of its SSH data streams to a
- * secondary Sump on that host, owned by this app's user (its public key is
- * sent), and the secondary joins the catalog as any remote Sump.
+ * Create Sub-Sump on This Host… (br-FED-000001 and br-FED-000004-sJpO9KMY as
+ * narrowed for sub-Sumps, FR-000324-sJpO9KMY; design
+ * `docs/design/hierarchical-sumps.md` sections 2 to 4): after the user's
+ * consent in the app, the window's Sump (the parent) provisions a sub-Sump
+ * on the host of one of its SSH data streams, owned by this app's user (only
+ * the public key is sent, br-VAULT-000001), through `POST /children`.
  *
- * Joining the catalog is a connect like any other (br-SUMP-000001: recorded
- * only after a successful one): this app reaches the host over SSH with its
- * own key, pins the host key, opens the secondary's own forward and logs in.
- * The promotion stands even when that fails (the app's key not on the host,
- * say): the parent collects through the secondary all the same, and the
- * reason is said.
+ * The sub-Sump then joins the catalog as `kind: "child"` under its parent,
+ * and the project store under the parent, in the parent's project. The app
+ * makes no connection of its own to it, over SSH or otherwise (Decision 2):
+ * its data, state and management all go through the parent. Secondaries
+ * promoted before sub-Sumps, already in the catalog as remote Sumps, are left
+ * as they are.
  */
-import { randomUUID } from "node:crypto";
-import { userName } from "../identity/identity.js";
-import { unlockedIdentity } from "../provision/local.js";
-import type { RemoteContext } from "../provision/remote.js";
-import { connectSsh } from "../provision/ssh.js";
+import type { Catalog, SumpEntry } from "../catalog/catalog.js";
+import type { Child } from "../catalog/children.js";
+import type { Lifecycle } from "../catalog/lifecycle.js";
 import type { Sump } from "../sump/client.js";
 import type { IpcEventLike, IpcMainLike } from "../sump/ipc.js";
-import { login } from "../sump/login.js";
 
-/** A secondary Sump, as its parent keeps it (the SSH plugin's `Secondary`). */
-export interface Secondary {
-  host: string;
-  ssh_port: number;
-  ssh_user: string;
-  sump_port: number;
-  owner: string;
-  parent_user: string;
-  promoted_at: number;
-}
+export type { Child } from "../catalog/children.js";
 
-/** Whether the secondary joined the catalog, and as what, or why not. */
+/** Whether the sub-Sump joined the catalog, and as what, or why not. */
 export type Joined = { ok: true; id: string; name: string } | { ok: false; message: string };
 
-/** What Promote answers. */
+/** What Create Sub-Sump answers. */
 export type PromoteResult =
-  | { ok: true; secondary: Secondary; catalog: Joined }
+  | { ok: true; child: Child; catalog: Joined }
   | { ok: false; message: string };
 
-/** What promoting needs. */
+/** What creating a sub-Sump needs. */
 export interface PromoteDeps {
-  /** The window's Sump, or undefined when it has none. */
+  /** The window's Sump (its `name` is its catalog id), or undefined when it has none. */
   sump: () => Sump | undefined;
   /** This app's user's public key (an OpenSSH line); throws when the vault is locked. */
   publicKey: () => string;
   /** POST to the Sump; throws its refusal. */
   post: (sump: Sump, path: string, body: unknown) => Promise<unknown>;
-  /** Add the secondary to the catalog (a first connect); never throws. */
-  join: (secondary: Secondary) => Promise<Joined>;
+  /** Add the sub-Sump to the catalog and the store under its parent; never throws. */
+  join: (parentId: string, child: Child) => Promise<Joined> | Joined;
 }
 
-/** How long a promotion may take: the image may be pulled on the host. */
+/** How long a creation may take: the image may be pulled on the host. */
 export const PROMOTE_TIMEOUT_MS = 15 * 60_000;
 
-/** The catalog name of a secondary. */
-export function secondaryName(secondary: Pick<Secondary, "host">): string {
-  return `${secondary.host} (secondary)`;
-}
-
-/** The SSH target of a secondary, as the catalog keeps remote Sumps. */
-export function secondaryTarget(secondary: Pick<Secondary, "ssh_user" | "host">): string {
-  return secondary.ssh_user ? `${secondary.ssh_user}@${secondary.host}` : secondary.host;
+/** The name a sub-Sump is shown under: "<host> (sub-Sump)" (FR-000324-sJpO9KMY). */
+export function childName(child: Pick<Child, "host">): string {
+  return `${child.host} (sub-Sump)`;
 }
 
 /** A failure's words: the Sump's `detail` when it gave one. */
@@ -70,10 +55,13 @@ function said(error: unknown): string {
   return typeof detail === "string" ? detail : String((error as Error).message ?? error);
 }
 
-/** Promote `streamId` on the window's Sump; never throws. */
+/**
+ * Create a sub-Sump for `streamId` on the window's Sump; never throws. Sends
+ * the stream and the user's public key, nothing else.
+ */
 export async function promoteStream(deps: PromoteDeps, streamId: unknown): Promise<PromoteResult> {
   if (typeof streamId !== "string" || !streamId.startsWith("ssh:")) {
-    return { ok: false, message: "only a data stream over SSH can be promoted" };
+    return { ok: false, message: "only a data stream over SSH can have a sub-Sump" };
   }
   const sump = deps.sump();
   if (!sump) return { ok: false, message: "this window has no Sump" };
@@ -83,74 +71,71 @@ export async function promoteStream(deps: PromoteDeps, streamId: unknown): Promi
   } catch (error) {
     return { ok: false, message: said(error) };
   }
-  let secondary: Secondary;
+  let child: Child;
   try {
-    const answer = (await deps.post(sump, `/streams/${encodeURIComponent(streamId)}/promote`, {
+    const answer = (await deps.post(sump, "/children", {
+      stream: streamId,
       owner_key: ownerKey,
-    })) as { secondary: Secondary };
-    secondary = answer.secondary;
+    })) as { child?: Child };
+    if (!answer?.child || typeof answer.child.id !== "string") {
+      return { ok: false, message: "the Sump did not say which sub-Sump it created" };
+    }
+    child = answer.child;
   } catch (error) {
     return { ok: false, message: said(error) };
   }
-  return { ok: true, secondary, catalog: await deps.join(secondary) };
+  let catalog: Joined;
+  try {
+    catalog = await deps.join(sump.name, child);
+  } catch (error) {
+    catalog = { ok: false, message: said(error) };
+  }
+  return { ok: true, child, catalog };
 }
 
-/** Add `secondary` to the catalog through a first connect; never throws. */
-export async function joinCatalog(ctx: RemoteContext, secondary: Secondary): Promise<Joined> {
-  const sshTarget = secondaryTarget(secondary);
-  const host = secondary.host.toLowerCase();
-  // Already one of your Sumps (promoted before, or added by hand): that one.
-  const known = (ctx.catalog?.list() ?? []).find(
-    (e) =>
-      e.kind === "remote" &&
-      (e.sshTarget ?? "").toLowerCase().replace(/^.*@/, "") === host &&
-      e.sumpPort === secondary.sump_port,
-  );
-  if (known) return { ok: true, id: known.id, name: known.name };
-  if (!ctx.forwards) return { ok: false, message: "no SSH forwards here" };
-  const id = randomUUID();
-  const name = secondaryName(secondary);
+/** What joining a sub-Sump needs. */
+export interface JoinContext {
+  catalog?: Catalog;
+  lifecycle: Lifecycle;
+  /** Put it under its parent in the parent's project, when it is in none. */
+  adopt?: (child: SumpEntry, parentId: string) => void;
+  logger?: { warn(message: string): void };
+}
+
+/**
+ * Add a sub-Sump its parent just created to the catalog as `kind: "child"`
+ * under `parentId`, and to the store under the parent; never throws. No SSH,
+ * no forward, no login: the parent is the only way to it (FR-000323-sJpO9KMY).
+ */
+export function joinChild(ctx: JoinContext, parentId: string, child: Child): Joined {
+  if (!ctx.catalog) return { ok: false, message: "there is no Sump catalog here" };
+  const parent = ctx.catalog.get(parentId);
+  if (!parent || parent.retiredAt !== undefined || parent.kind === "child") {
+    return { ok: false, message: `no parent Sump ${parentId} in the catalog` };
+  }
   try {
-    const identity = unlockedIdentity(ctx);
-    const ssh = {
-      host: secondary.host,
-      port: secondary.ssh_port,
-      username: secondary.ssh_user,
-      key: identity.key,
-    };
-    // This app's own way in: its key on the host, the host key pinned.
-    const shell = await (ctx.connect ?? connectSsh)(ssh);
-    const hostKey = shell.hostKey;
-    shell.close();
-    const forward = ctx.forwards.ensure({
-      id,
-      sumpPort: secondary.sump_port,
-      ssh: { ...ssh, knownHostKey: hostKey },
+    const entry = ctx.catalog.recordChild({
+      parentId,
+      childId: child.id,
+      host: child.host,
+      sumpPort: child.sump_port,
+      name: childName(child),
     });
-    if (!(await forward.waitUp(ctx.firstConnectTimeoutMs ?? 30_000))) {
-      throw new Error(forward.lastError ?? "its SSH forward did not come up");
+    const current = ctx.lifecycle.get(entry.id)?.state;
+    const why = `${parent.name} reports it ${child.state}`;
+    if (child.state === "provisioning") {
+      if (current === undefined) ctx.lifecycle.provision(entry.id, why);
+    } else if (child.state === "active") {
+      if (current === "provisioning") ctx.lifecycle.move(entry.id, "active", why);
+      else ctx.lifecycle.reachable(entry.id, why);
+    } else if (current !== "provisioning") {
+      ctx.lifecycle.unreachable(entry.id, child.error ?? why);
     }
-    const user = userName(ctx.env);
-    await login({ name: id, baseUrl: forward.url as string }, user, identity.key, ctx.tokens);
-    ctx.catalog?.recordConnect({
-      id,
-      kind: "remote",
-      name,
-      sshTarget,
-      sshPort: secondary.ssh_port,
-      sumpPort: secondary.sump_port,
-      user,
-      hostKey,
-      sshKeyId: "identity",
-    });
-    ctx.lifecycle.move(id, "active", `connected through SSH and logged in as ${user}`);
-    ctx.afterConnect?.();
-    return { ok: true, id, name };
+    ctx.adopt?.(entry, parentId);
+    return { ok: true, id: entry.id, name: entry.name };
   } catch (error) {
-    ctx.forwards.stop(id);
-    ctx.tokens.forget(id);
     const message = (error as Error).message ?? String(error);
-    (ctx.logger ?? console).warn(`secondary on ${sshTarget} not added to the catalog: ${message}`);
+    (ctx.logger ?? console).warn(`sub-Sump ${child.id} not added to the catalog: ${message}`);
     return { ok: false, message };
   }
 }

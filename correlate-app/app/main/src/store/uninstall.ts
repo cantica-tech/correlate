@@ -69,6 +69,14 @@ export async function deleteSump(
   if (!owner || !stored) return deleteLoose(sump, deps);
   if (stored.state === "uninstalling")
     throw new StoreError(`${stored.label} is already being uninstalled.`);
+  // A parent never leaves a sub-Sump behind (br-FED-000009): until a parent's
+  // delete handles them itself, its sub-Sumps are deleted first.
+  const children = owner.sumps.filter((s) => s.parent === sump);
+  if (children.length > 0)
+    return {
+      ok: false,
+      message: `Nothing was uninstalled: delete ${stored.label}'s sub-Sumps first (${children.map((c) => c.label).join(", ")}).`,
+    };
   // An imported Sump never connected here has nothing on this machine to
   // uninstall: it only leaves the project (REQ-000074-sJpO9KMY).
   if (stored.state === "needs-reconnect") {
@@ -146,14 +154,19 @@ export async function deleteProject(
   const project = workspace.store.get(id);
   if (!project) throw new StoreError("That project is not in the store any more.");
   const steps: Step[] = [];
-  for (const s of project.sumps) {
+  // Each parent's sub-Sumps before the parent (br-PROJ-000005 as narrowed).
+  const ordered = [
+    ...project.sumps.filter((s) => s.parent !== undefined),
+    ...project.sumps.filter((s) => s.parent === undefined),
+  ];
+  for (const s of ordered) {
     const stopped = await deps.stopRecording(s.id);
     if (!stopped.ok) {
       steps.push({ what: `Save the recording on ${s.label}`, ok: false, message: stopped.message });
       return { ok: false, steps };
     }
   }
-  for (const s of project.sumps) {
+  for (const s of ordered) {
     const r = await deleteSump(workspace, s.id, deps);
     steps.push({ what: `Uninstall ${s.label}`, ok: r.ok, ...(r.ok ? {} : { message: r.message }) });
     if (!r.ok) return { ok: false, steps };

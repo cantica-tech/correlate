@@ -3,11 +3,11 @@
 Registers the `local` and `ssh` transports (`ssh` with the Sump's own key),
 its data streams' kind (`kind.py`; the streams, their store and routes are
 the core's, br-PLUGIN-000010-sJpO9KMY), `GET /plugins/ssh/public-key` and
-promotion's routes, runs collection as its background task (resuming every
-saved followed set), and at start detects whether the
-Sump's host runs Docker: through the host's Docker socket, mounted into the
-Sump's container by the app's provisioning (decided in
-FEAT-000025-sJpO9KMY). If it does, a "self" data source is registered, the
+its sub-Sumps' routes (`routes.py`, FR-000319 to FR-000322), runs
+collection as its background task (resuming every saved followed set), and
+at start detects whether the Sump's host runs Docker: through the host's
+Docker socket, mounted into the Sump's container by the app's provisioning
+(decided in FEAT-000025-sJpO9KMY). If it does, a "self" data source is registered, the
 Sump's own container left out of its list; if not, none, and the Sump
 starts all the same (br-PLUGIN-000008-sJpO9KMY). Ported from correlator's
 `sump-plugin-ssh`.
@@ -18,26 +18,43 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import re
 import socket
 import time
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
+from correlate_sump import __version__ as sump_version
 from correlate_sump.datasource import DataSource
-from correlate_sump.federation import Federated
+from correlate_sump.federation import Federated, read_parent
 from correlate_sump.plugins import hookimpl
 from correlate_sump.streams import StreamRegistry
 from correlate_sump.transport import Transport
 from correlate_sump.users import UserStore, data_dir_from_env
 from sump_plugin_ssh import __version__
+from sump_plugin_ssh.children import (
+    ACTIVE,
+    PROVISIONING,
+    SUB_SUMP_REFUSAL,
+    UNINSTALLING,
+    UNREACHABLE,
+    child_id,
+    child_view,
+    stored_record,
+)
 from sump_plugin_ssh.collect import Collection
 from sump_plugin_ssh.datasource import DockerHostDataSource
 from sump_plugin_ssh.host import SCRIPT, helper_name, self_reader_args
 from sump_plugin_ssh.identity import SumpIdentity, ensure_identity
 from sump_plugin_ssh.kind import SSHStreamKind
-from sump_plugin_ssh.promote import SECONDARY_PORT, PromoteError, Secondary, provision_secondary
+from sump_plugin_ssh.promote import (
+    PromoteError,
+    Secondary,
+    child_place,
+    parent_id,
+    provision_secondary,
+    uninstall_child,
+)
 from sump_plugin_ssh.routes import add_promote_routes
 from sump_plugin_ssh.secondary import Forward, SecondaryClient, ssh_channel_opener
 from sump_plugin_ssh.streams import SELF_ID, Followed, StreamDef, StreamStore
@@ -45,6 +62,9 @@ from sump_plugin_ssh.transport import LocalTransport, SSHTransport, forget_host_
 
 #: How long fetched secondary records are reused.
 FETCH_CACHE_S = 2.0
+#: How long checking one child may take, and how long a check is reused (FR-000321).
+CHILD_CHECK_S = 5.0
+CHILD_CACHE_S = 3.0
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "ssh"
@@ -90,6 +110,12 @@ class SumpPluginSSH:
         #: chart's queries in a row ask the secondary once.
         self._fetched: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
         self._image_warned = False
+        #: Children being provisioned or uninstalled: their state and what is known.
+        self._busy: dict[str, tuple[str, dict[str, Any]]] = {}
+        #: Children's last checks, by stream: when, and (state, error, version).
+        self._probed: dict[str, tuple[float, tuple[str, str | None, str | None]]] = {}
+        #: Children's versions, as last read.
+        self._versions: dict[str, str] = {}
 
     def _data_dir(self):
         env = self._env if self._env is not None else dict(os.environ)
@@ -143,51 +169,227 @@ class SumpPluginSSH:
         self._ssh.pop(stream.id, None)
         forget_host_key(self.identity(), stream.host, stream.port)
 
+    def is_sub_sump(self) -> bool:
+        """Whether this Sump is a sub-Sump: its parent marked it at creation
+        (`parent.json`, br-FED-000006, FR-000320)."""
+        return read_parent(self._data_dir()) is not None
+
+    def parent_id(self) -> str:
+        """This Sump's id as a parent: 12 hex characters of its key's
+        fingerprint, naming its children's place on a host (FR-000319)."""
+        return parent_id(self.identity().public_key())
+
+    def _child_stream(self, child: str) -> str | None:
+        """The stream of the child with ID `child`, stored or in flight."""
+        ids = set(self.store().secondaries()) | set(self._busy)
+        return next((sid for sid in sorted(ids) if child_id(sid) == child), None)
+
     async def promote_stream(self, stream_id: str, owner: str, owner_key: str) -> dict[str, Any]:
-        """Promote an SSH stream to a secondary Sump on its host (br-FED-000001,
-        REQ-000052-sJpO9KMY): provisioned through this Sump's SSH access, owned
-        by `owner`, this Sump a user on it; then collected there, not here.
-        Raises `PromoteError` (nothing left running, still collected here)."""
+        """Create a sub-Sump on an SSH stream's host (br-FED-000001,
+        REQ-000052-sJpO9KMY, FR-000319, FR-000321): provisioned through this
+        Sump's SSH access in this parent's own place there, owned by `owner`,
+        this Sump a user on it; then collected there, not here. Answers the
+        stored record. Raises `PromoteError` (nothing left running, still
+        collected here): step "depth" on a sub-Sump, "check" for a stream
+        that may not have one (br-FED-000004, br-FED-000008)."""
+        if self.is_sub_sump():
+            raise PromoteError("depth", SUB_SUMP_REFUSAL)
         stream = self.store().get(stream_id)
         if stream is None or stream.kind != "ssh":
-            raise PromoteError("check", "only a data stream over SSH can be promoted")
-        if self.store().secondary(stream_id) is not None:
-            raise PromoteError("check", "this data stream is already promoted")
+            raise PromoteError("check", "only a data stream over SSH can have a sub-Sump")
+        if self.store().secondary(stream_id) is not None or stream_id in self._busy:
+            raise PromoteError("check", "this data stream already has a sub-Sump")
+        others = [r for sid, r in self.store().secondaries().items() if sid != stream_id]
+        others += [r for sid, (_state, r) in self._busy.items() if sid != stream_id]
+        if any(str(r.get("host", "")).lower() == stream.host.lower() for r in others):
+            raise PromoteError("check", f"this Sump already has a sub-Sump on {stream.host}")
         image = os.environ.get("SUMP_IMAGE")
         local = self.self_source.transport if self.self_source is not None else None
         if not image and local is not None:
             image = await self._own_image(local)
         if not image:
             raise PromoteError("check", "this Sump cannot tell its own image (no Docker socket)")
-        name = re.sub(r"[^A-Za-z0-9._-]", "-", self._own_container())[:40] or "sump"
-        parent_user = f"parent-{name}"
-        parent_key = self.identity().public_key_file.read_text(encoding="utf-8").strip()
-        transport = self.transport_for(stream_id)
-        await provision_secondary(
-            transport,
-            image=image,
-            owner=owner,
-            owner_key=owner_key,
-            parent_user=parent_user,
-            parent_key=parent_key,
-            followed=asdict(self.store().followed(stream_id)),
-        )
+        pid = self.parent_id()
+        place = child_place(pid)
+        parent_key = self.identity().public_key()
+        created_at = int(time.time() * 1000)
+        known: dict[str, Any] = {
+            "id": child_id(stream_id),
+            "host": stream.host,
+            "ssh_port": stream.port,
+            "ssh_user": stream.user,
+            "owner": owner,
+            "parent_user": place.parent_user,
+            "folder": place.folder,
+            "project": place.project,
+            "created_at": created_at,
+        }
+        # Listed as provisioning while it is made (FR-000321).
+        self._busy[stream_id] = (PROVISIONING, known)
+        try:
+            sump_port, fluent_port = await provision_secondary(
+                self.transport_for(stream_id),
+                image=image,
+                owner=owner,
+                owner_key=owner_key,
+                parent_user=place.parent_user,
+                parent_key=parent_key,
+                folder=place.folder,
+                project=place.project,
+                parent={
+                    "parent_user": place.parent_user,
+                    "parent_id": pid,
+                    "parent_version": sump_version,
+                },
+                followed=asdict(self.store().followed(stream_id)),
+            )
+        finally:
+            self._busy.pop(stream_id, None)
+        cut = int(time.time() * 1000)
         secondary = asdict(
             Secondary(
                 host=stream.host,
                 ssh_port=stream.port,
                 ssh_user=stream.user,
-                sump_port=SECONDARY_PORT,
+                sump_port=sump_port,
                 owner=owner,
-                parent_user=parent_user,
-                promoted_at=int(time.time() * 1000),
+                parent_user=place.parent_user,
+                promoted_at=cut,
+                id=child_id(stream_id),
+                folder=place.folder,
+                project=place.project,
+                fluent_port=fluent_port,
+                cut=cut,
+                created_at=created_at,
             )
         )
         self.store().set_secondary(stream_id, secondary)
+        self._probed.pop(stream_id, None)
         if self.collection is not None:
             self.collection.apply(stream_id, Followed())
-        logger.info("streams: %s promoted; its secondary collects it", stream_id)
+        logger.info("streams: %s promoted; its sub-Sump collects it", stream_id)
         return secondary
+
+    async def child(self, stream_id: str) -> dict[str, Any] | None:
+        """The stream's child as `GET /children` shows it (FR-000321), or None:
+        provisioning or uninstalling while that runs, else as last checked."""
+        busy = self._busy.get(stream_id)
+        if busy is not None:
+            state, known = busy
+            return child_view(stream_id, known, state=state, version=self._versions.get(stream_id))
+        stored = self.store().secondary(stream_id)
+        if stored is None:
+            return None
+        state, error, version = await self._probe(stream_id)
+        return child_view(
+            stream_id, stored_record(stream_id, stored), state=state, error=error, version=version
+        )
+
+    async def children(self, user: str | None) -> list[dict[str, Any]]:
+        """Every child whose stream `user` may see (br-STREAM-000007), each
+        checked at once, concurrently (FR-000321)."""
+        ids = sorted(set(self.store().secondaries()) | set(self._busy))
+        seen = [sid for sid in ids if self.stream(sid) is not None and self.may_see(sid, user)]
+        found = await asyncio.gather(*(self.child(sid) for sid in seen))
+        return [c for c in found if c is not None]
+
+    def child_stream(self, child: str, user: str | None) -> str | None:
+        """The stream of child `child` if `user` may see it, else None."""
+        sid = self._child_stream(child)
+        if sid is None or self.stream(sid) is None or not self.may_see(sid, user):
+            return None
+        return sid
+
+    async def _probe(self, stream_id: str) -> tuple[str, str | None, str | None]:
+        """`(state, error, version)` of a stored child: active when it answers
+        the parent through its forward within `CHILD_CHECK_S`, unreachable
+        with why otherwise; reused for `CHILD_CACHE_S`."""
+        cached = self._probed.get(stream_id)
+        if cached is not None and time.monotonic() - cached[0] < CHILD_CACHE_S:
+            return cached[1]
+        state, error = UNREACHABLE, "this Sump cannot reach it"
+        try:
+            client = self.secondary_client(stream_id)
+        except Exception as exc:  # noqa: BLE001 -- said as the child's error
+            client, error = None, f"this Sump cannot reach it: {exc}"
+        if client is not None:
+            try:
+                async with asyncio.timeout(CHILD_CHECK_S):
+                    checked = await client.check()
+                    state = ACTIVE if checked.get("reachable") else UNREACHABLE
+                    error = None if state == ACTIVE else checked.get("error")
+                    if state == ACTIVE:
+                        version = await self._child_version(client)
+                        if version is not None:
+                            self._versions[stream_id] = version
+            except TimeoutError:
+                state, error = UNREACHABLE, f"no answer in {CHILD_CHECK_S:.0f} s"
+        found = (state, error, self._versions.get(stream_id))
+        self._probed[stream_id] = (time.monotonic(), found)
+        return found
+
+    @staticmethod
+    async def _child_version(client: Any) -> str | None:
+        """The child's version: its `GET /federation/info`, else its `/health`'s."""
+        for path in ("/federation/info", "/health"):
+            try:
+                response = await client.request("GET", path)
+                if response.status_code == 200:
+                    version = response.json().get("version")
+                    if version:
+                        return str(version)
+            except Exception:  # noqa: BLE001 -- a version is shown when known
+                continue
+        return None
+
+    def secondary_brief(self, stream_id: str) -> dict[str, Any] | None:
+        """A promoted stream's secondary for `GET /streams` (br-FED-000004): the
+        stored record, its `id`, and its `state` as last known (no check here)."""
+        stored = self.store().secondary(stream_id)
+        if stored is None:
+            return None
+        busy = self._busy.get(stream_id)
+        cached = self._probed.get(stream_id)
+        state = busy[0] if busy else cached[1][0] if cached else ACTIVE
+        return {**stored_record(stream_id, stored), "state": state}
+
+    async def uninstall_child(self, stream_id: str) -> None:
+        """Delete the stream's child through this Sump (FR-000322,
+        br-FED-000008, br-SUMP-000004): taken down in its own folder and
+        project, the folder removed; then forgotten, and the stream collected
+        here again. Raises `UninstallError` (the child kept) or
+        `PromoteError` step "check" while it is busy."""
+        stored = self.store().secondary(stream_id)
+        if stored is None:
+            raise PromoteError("check", f"{stream_id} has no sub-Sump")
+        if stream_id in self._busy:
+            raise PromoteError("check", f"the sub-Sump is {self._busy[stream_id][0]}")
+        record = stored_record(stream_id, stored)
+        self._busy[stream_id] = (UNINSTALLING, record)
+        try:
+            await uninstall_child(
+                self.transport_for(stream_id),
+                folder=str(record["folder"]),
+                project=str(record["project"]),
+            )
+        finally:
+            self._busy.pop(stream_id, None)
+        await self._forget_child(stream_id)
+        logger.info("streams: %s's sub-Sump uninstalled; collected here again", stream_id)
+
+    async def _forget_child(self, stream_id: str) -> None:
+        """Forget an uninstalled child, close its forward, drop what was
+        fetched from it, and collect its stream here again (FR-000322)."""
+        self.store().forget_secondary(stream_id)
+        self._probed.pop(stream_id, None)
+        self._versions.pop(stream_id, None)
+        held = self._secondaries.pop(stream_id, None)
+        if held is not None:
+            await held[0].close()
+        for key in [k for k in self._fetched if k[0].startswith(f"{stream_id}/")]:
+            self._fetched.pop(key, None)
+        if self.collection is not None and not self.store().paused(stream_id):
+            self.collection.apply(stream_id, self.store().followed(stream_id))
 
     def creator(self, stream_id: str) -> str | None:
         """Who added the stream (br-STREAM-000006-sJpO9KMY), as the core says."""
@@ -347,7 +549,8 @@ class SumpPluginSSH:
         client = self.secondary_client(stream_id) if secondary else None
         if secondary is None or client is None:
             return None
-        cut = datetime.fromtimestamp(int(secondary["promoted_at"]) / 1000, UTC)
+        cut_ms = secondary.get("cut") or secondary["promoted_at"]
+        cut = datetime.fromtimestamp(int(cut_ms) / 1000, UTC)
 
         async def fetch(kind: str) -> list[dict[str, Any]]:
             key = (source, kind)

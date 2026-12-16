@@ -1,12 +1,15 @@
 /**
- * br-PROJ-000002-sJpO9KMY: the store's format, version 1 (design section
- * 11.2), read strictly; a newer version told apart; br-PROJ-000004: a Sump
- * in two projects is refused.
+ * br-PROJ-000002-sJpO9KMY: the store's format, version 2 (design section
+ * 11.2; hierarchical-sumps section 9.4), read strictly, version 1 read as 2;
+ * a newer version told apart; br-PROJ-000004: a Sump in two projects is
+ * refused, and a sub-Sump is in its parent's project (FR-000323-sJpO9KMY).
  */
 import { describe, expect, it } from "vitest";
 import {
   emptyStore,
+  hierarchyProblem,
   parseStore,
+  parseStoreVersioned,
   type StoreData,
   StoreFormatError,
   type StoreProject,
@@ -46,16 +49,16 @@ function sample(): StoreData {
   };
 }
 
-describe("br-PROJ-000002-sJpO9KMY: store.yaml version 1", () => {
+describe("br-PROJ-000002-sJpO9KMY: store.yaml version 2", () => {
   it("reads back what it writes", () => {
     const data = sample();
     const text = writeStore(data);
-    expect(text).toMatch(/^schema: correlate-store\nversion: 1\n/);
+    expect(text).toMatch(/^schema: correlate-store\nversion: 2\n/);
     expect(parseStore(text)).toEqual(data);
   });
 
   it("tells a newer store apart, to keep it as it is", () => {
-    const text = writeStore(sample()).replace("version: 1", "version: 2");
+    const text = writeStore(sample()).replace("version: 2", "version: 3");
     expect(() => parseStore(text)).toThrow(StoreFormatError);
     try {
       parseStore(text);
@@ -95,5 +98,95 @@ describe("br-PROJ-000002-sJpO9KMY: store.yaml version 1", () => {
     };
     data.projects.push(second);
     expect(() => parseStore(writeStore(data))).toThrow(/sump/i);
+  });
+});
+
+/** The sample with a parent Sump and its sub-Sump in Payments. */
+function withChild(): StoreData {
+  const data = sample();
+  const project = data.projects[0] as StoreProject;
+  project.sumps.push({
+    id: "sump-9a07",
+    label: "web1 (sub-Sump)",
+    state: "active",
+    streams: [],
+    events: [],
+    parent: "sump-3c1f",
+    child: "ch-5e1a9c03b7d2",
+  });
+  return data;
+}
+
+describe("TEST-000323-sJpO9KMY: store.yaml version 2 carries sub-Sumps under their parent", () => {
+  it("TEST-000323-sJpO9KMY: reads back a sub-Sump's parent and child id", () => {
+    const data = withChild();
+    const text = writeStore(data);
+    expect(text).toContain("parent: sump-3c1f");
+    expect(text).toContain("child: ch-5e1a9c03b7d2");
+    expect(parseStore(text)).toEqual(data);
+  });
+
+  it("TEST-000323-sJpO9KMY: reads a version-1 store as version 2, nothing else changed", () => {
+    const v2 = writeStore(sample());
+    const v1 = v2.replace("version: 2", "version: 1");
+    const read = parseStoreVersioned(v1);
+    expect(read.from).toBe(1);
+    expect(read.data).toEqual(sample());
+    expect(read.data.version).toBe(2);
+    expect(writeStore(read.data)).toBe(v2);
+  });
+
+  it.each([
+    [
+      "a parent not in the same project",
+      (d: StoreData) => {
+        const child = (d.projects[0] as StoreProject).sumps[1];
+        if (child) child.parent = "sump-elsewhere";
+      },
+      /parent sump-elsewhere outside the project/,
+    ],
+    [
+      "a parent that itself has a parent",
+      (d: StoreData) => {
+        const p = d.projects[0] as StoreProject;
+        p.sumps.push({
+          id: "sump-deeper",
+          label: "web2 (sub-Sump)",
+          state: "active",
+          streams: [],
+          events: [],
+          parent: "sump-9a07",
+          child: "ch-000000000001",
+        });
+      },
+      /that itself has a parent/,
+    ],
+    [
+      "a selected Sump that has a parent",
+      (d: StoreData) => {
+        (d.projects[0] as StoreProject).selectedSump = "sump-9a07";
+      },
+      /selected Sump web1 \(sub-Sump\) is a sub-Sump/,
+    ],
+    [
+      "a sub-Sump without its child id",
+      (d: StoreData) => {
+        const child = (d.projects[0] as StoreProject).sumps[1];
+        if (child) delete child.child;
+      },
+      /no child id/,
+    ],
+  ])("TEST-000323-sJpO9KMY: refuses %s, saying why, never newer", (_what, spoil, why) => {
+    const data = withChild();
+    spoil(data);
+    try {
+      parseStore(writeStore(data));
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(StoreFormatError);
+      expect((error as StoreFormatError).newer).toBe(false);
+      expect((error as Error).message).toMatch(why);
+    }
+    expect(hierarchyProblem(data.projects[0] as StoreProject)).toMatch(why);
   });
 });

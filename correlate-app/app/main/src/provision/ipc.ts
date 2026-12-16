@@ -99,11 +99,12 @@ export function registerProvisionIpc(
     return { ok: true, results: await ctx.audit() };
   });
   // The Sumps a picker shows: live catalog Sumps with their lifecycle state
-  // and whether the calling window is on them (br-SUMP-000010-sJpO9KMY).
+  // and whether the calling window is on them (br-SUMP-000010-sJpO9KMY). A
+  // sub-Sump is never one: it shows under its parent (FR-000324-sJpO9KMY).
   ipcMain.handle(LIST_CHANNEL, (event) => {
     const current = ctx.active?.get(windowOf(event) ?? -1);
     const listed = (ctx.catalog?.list() ?? []).filter(
-      (e) => extras.projects?.check(e.id).ok ?? true,
+      (e) => e.kind !== "child" && (extras.projects?.check(e.id).ok ?? true),
     );
     return listed.map((e) => ({
       id: e.id,

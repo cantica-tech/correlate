@@ -130,43 +130,15 @@ export async function switchSump(
   return { ok: true, id };
 }
 
-/** What uninstalling a Sump removes, for the confirmation the screens show. */
-export const UNINSTALL_REMOVES = [
-  "the Sump's containers",
-  "its image",
-  "its data: users, keys and stored records",
-];
-
 /**
- * Uninstall Sump `id`, once confirmed: `docker compose down -v --rmi all`
- * here or on its host (whose install folder is then deleted), then the Sump
- * retired, its own SSH key and its token forgotten, and every window on it
- * moved to the most recently connected active Sump, or to none
- * (br-SUMP-000004-sJpO9KMY). A failure retires nothing and says whether the
- * container is still there.
+ * Remove a local or remote Sump's install (br-SUMP-000004): `docker compose
+ * down -v --rmi all` here, or on its host over SSH in the install that serves
+ * its port. Undefined once done; otherwise the step that failed.
  */
-export async function uninstallSump(
+async function uninstallInstall(
   ctx: RemoteContext,
-  id: string,
-  options: { confirmed?: boolean } = {},
-): Promise<ManageResult> {
-  const entry = ctx.catalog?.get(id);
-  if (!entry || entry.retiredAt !== undefined) {
-    return { ok: false, step: "check", message: `no live Sump ${id}` };
-  }
-  const windows = ctx.active?.windowsOn(id) ?? [];
-  const recording = windows.length > 0 ? ctx.guard?.liveRecording() : undefined;
-  if (!options.confirmed) {
-    const warning = recording ? ` The recording ${recording} will be abandoned.` : "";
-    return {
-      ok: false,
-      step: "confirm",
-      message: `Uninstalling "${entry.name}" removes ${UNINSTALL_REMOVES.join(", ")}.${warning} Confirm to go on.`,
-      removes: UNINSTALL_REMOVES,
-    };
-  }
-  if (recording) await abandonIfLive(ctx.guard);
-  const log = ctx.logger ?? console;
+  entry: SumpEntry,
+): Promise<ManageResult | undefined> {
   try {
     if (entry.kind === "local") {
       const dir = ctx.localDir ?? path.join(homedir(), ".correlate", "sumps", "local");
@@ -238,6 +210,126 @@ export async function uninstallSump(
       containerRemains: true,
     };
   }
+  return undefined;
+}
+
+/**
+ * Uninstall a sub-Sump through its parent (FR-000322-sJpO9KMY, br-FED-000008):
+ * the parent's `DELETE /children/{id}?mode=uninstall`, through the parent's
+ * session; never SSH of the app's own. Undefined once the parent answered
+ * 204; otherwise the step that failed, the parent's reason, and whether the
+ * child's container is still there.
+ */
+async function uninstallChild(
+  ctx: RemoteContext,
+  entry: SumpEntry,
+): Promise<ManageResult | undefined> {
+  const parent = entry.parentId ? ctx.catalog?.get(entry.parentId) : undefined;
+  if (!parent || parent.retiredAt !== undefined) {
+    return {
+      ok: false,
+      step: "reach its parent",
+      message: `its parent Sump ${entry.parentId ?? ""} is not in the catalog any more`,
+      containerRemains: true,
+    };
+  }
+  if (!ctx.sumpCall) {
+    return {
+      ok: false,
+      step: "reach its parent",
+      message: "no call to a Sump can be made here",
+      containerRemains: true,
+    };
+  }
+  const reply = await ctx.sumpCall({
+    sump: parent.id,
+    method: "DELETE",
+    path: `/children/${encodeURIComponent(entry.childId ?? "")}`,
+    query: { mode: "uninstall" },
+    timeoutMs: 10 * 60_000,
+  });
+  if (reply.ok) return undefined;
+  const error = reply.error;
+  const detail =
+    error.kind === "http" ? (error.detail as { detail?: unknown } | null)?.detail : null;
+  if (detail && typeof detail === "object") {
+    const d = detail as { step?: unknown; message?: unknown; container_remains?: unknown };
+    return {
+      ok: false,
+      step: typeof d.step === "string" ? d.step : "remove the sub-Sump",
+      message: typeof d.message === "string" ? d.message : error.message,
+      containerRemains: d.container_remains !== false,
+    };
+  }
+  return {
+    ok: false,
+    step: error.kind === "http" ? "remove the sub-Sump" : `ask ${parent.name}`,
+    message: typeof detail === "string" ? detail : error.message,
+    // The parent did not say: it may still run.
+    containerRemains: true,
+  };
+}
+
+/**
+ * A failed uninstall, for people: the step, the reason, and whether the
+ * container is still there (FR-000322-sJpO9KMY).
+ */
+export function uninstallFailure(result: ManageResult): string {
+  if (result.ok) return "";
+  const remains =
+    result.containerRemains === true
+      ? "; its container is still there"
+      : result.containerRemains === false
+        ? "; its container is gone"
+        : "";
+  return `${result.step}: ${result.message}${remains}`;
+}
+
+/** What uninstalling a Sump removes, for the confirmation the screens show. */
+export const UNINSTALL_REMOVES = [
+  "the Sump's containers",
+  "its image",
+  "its data: users, keys and stored records",
+];
+
+/**
+ * Uninstall Sump `id`, once confirmed: `docker compose down -v --rmi all`
+ * here or on its host (whose install folder is then deleted), then the Sump
+ * retired, its own SSH key and its token forgotten, and every window on it
+ * moved to the most recently connected active Sump, or to none
+ * (br-SUMP-000004-sJpO9KMY). A sub-Sump is uninstalled by its parent,
+ * asked through the parent's session, never over SSH (FR-000322-sJpO9KMY). A
+ * failure retires nothing and says whether the container is still there.
+ */
+export async function uninstallSump(
+  ctx: RemoteContext,
+  id: string,
+  options: { confirmed?: boolean } = {},
+): Promise<ManageResult> {
+  const entry = ctx.catalog?.get(id);
+  if (!entry || entry.retiredAt !== undefined) {
+    return { ok: false, step: "check", message: `no live Sump ${id}` };
+  }
+  const windows = ctx.active?.windowsOn(id) ?? [];
+  const recording = windows.length > 0 ? ctx.guard?.liveRecording() : undefined;
+  if (!options.confirmed) {
+    const warning = recording ? ` The recording ${recording} will be abandoned.` : "";
+    return {
+      ok: false,
+      step: "confirm",
+      message: `Uninstalling "${entry.name}" removes ${UNINSTALL_REMOVES.join(", ")}.${warning} Confirm to go on.`,
+      removes: UNINSTALL_REMOVES,
+    };
+  }
+  if (recording) await abandonIfLive(ctx.guard);
+  const log = ctx.logger ?? console;
+  if (entry.kind === "child") {
+    const failed = await uninstallChild(ctx, entry);
+    if (failed) return failed;
+  } else {
+    const failed = await uninstallInstall(ctx, entry);
+    if (failed) return failed;
+  }
   ctx.forwards?.stop(id);
   if (ctx.lifecycle.get(id)) ctx.lifecycle.move(id, "retired", "uninstalled");
   else ctx.catalog?.retire(id);
@@ -245,7 +337,7 @@ export async function uninstallSump(
   ctx.tokens.forget(id);
   ctx.pending.delete(id);
   const fallback = (ctx.catalog?.list() ?? [])
-    .filter((e) => e.id !== id && ctx.lifecycle.get(e.id)?.state === "active")
+    .filter((e) => e.id !== id && e.kind !== "child" && ctx.lifecycle.get(e.id)?.state === "active")
     .sort((a, b) => b.lastConnectedAt.localeCompare(a.lastConnectedAt))[0];
   for (const window of windows) {
     if (fallback) ctx.active?.set(window, fallback.id);

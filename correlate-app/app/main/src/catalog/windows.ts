@@ -26,7 +26,9 @@ export class ActiveSumps {
    */
   open(windowId: number): string | null {
     const localRetired = this.catalog?.get(LOCAL_ID)?.retiredAt !== undefined;
-    const id = this.catalog?.lastActive() ?? (localRetired ? null : LOCAL_ID);
+    const last = this.catalog?.lastActive();
+    const usable = last !== undefined && this.catalog?.get(last)?.kind !== "child";
+    const id = (usable ? last : undefined) ?? (localRetired ? null : LOCAL_ID);
     this.byWindow.set(windowId, id);
     return id;
   }
@@ -61,12 +63,17 @@ export class ActiveSumps {
   /**
    * Make `sumpId` the window's active Sump. It must be in the catalog and not
    * retired (or be the local Sump); it becomes the one new windows start on.
+   * A sub-Sump never is: its data is its parent's stream (br-SUMP-000010 as
+   * narrowed for sub-Sumps, FR-000323-sJpO9KMY).
    */
   set(windowId: number, sumpId: string): void {
     const entry = this.catalog?.get(sumpId);
     const retired = entry?.retiredAt !== undefined;
     if ((sumpId !== LOCAL_ID && !entry) || (entry && retired)) {
       throw new Error(`no Sump ${sumpId} to make active`);
+    }
+    if (entry?.kind === "child") {
+      throw new Error(`${entry.name} is a sub-Sump: its data is its parent's; choose the parent`);
     }
     this.byWindow.set(windowId, sumpId);
     if (entry) this.catalog?.setLastActive(sumpId);
@@ -77,6 +84,7 @@ export class ActiveSumps {
     const id = this.byWindow.get(windowId);
     if (id === undefined || id === null) return null;
     const entry = this.catalog?.get(id);
+    if (entry?.kind === "child") return null;
     if (entry) return { id, name: entry.name, kind: entry.kind };
     return id === LOCAL_ID ? { id, name: "This machine", kind: "local" } : null;
   }

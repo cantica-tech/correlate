@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Catalog } from "../catalog/catalog.js";
-import { openVault, startForwards } from "../index.js";
+import { configuredSumps, openVault, startForwards } from "../index.js";
 import type { Forwards, ForwardTarget } from "../sump/forward.js";
 import { Vault } from "../vault/vault.js";
 
@@ -103,6 +103,46 @@ describe("TEST-000079-sJpO9KMY: forwards for every live remote Sump", () => {
       // No vault (or no catalog): nothing starts, and nothing throws.
       expect(startForwards(forwards, catalog, undefined, { warn: () => {} })).toEqual([]);
       expect(startForwards(forwards, undefined, vault)).toEqual([]);
+    } finally {
+      catalog.close();
+    }
+  });
+});
+
+describe("TEST-000323-sJpO9KMY: a sub-Sump has no forward, and is reached only through its parent", () => {
+  it("TEST-000323-sJpO9KMY: starts no forward for a sub-Sump, and the resolver never gives one", () => {
+    userData = mkdtempSync(path.join(tmpdir(), "user-data-"));
+    const catalog = Catalog.open(path.join(userData, "catalog.db"));
+    try {
+      const vault = new Vault(path.join(userData, "vault"), undefined, {
+        scrypt: { N: 2 ** 10, r: 8, p: 1 },
+        logger: { info: () => {}, warn: () => {} },
+      });
+      vault.create("a passphrase", "a passphrase");
+      vault.put(
+        "identity",
+        generateKeyPairSync("ed25519").privateKey.export({
+          type: "pkcs8",
+          format: "pem",
+        }) as string,
+      );
+      const parent = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@gw" });
+      const child = catalog.recordChild({
+        parentId: parent.id,
+        childId: "ch-5e1a9c03b7d2",
+        host: "web1",
+        sumpPort: 8775,
+      });
+      const ensured: ForwardTarget[] = [];
+      const forwards = {
+        ensure: (t: ForwardTarget) => void ensured.push(t),
+        urlOf: () => "http://127.0.0.1:1",
+      } as unknown as Forwards;
+      expect(startForwards(forwards, catalog, vault)).toEqual([parent.id]);
+      expect(ensured.map((t) => t.id)).toEqual([parent.id]);
+      const resolve = configuredSumps({}, undefined, catalog, forwards);
+      expect(resolve(parent.id)?.baseUrl).toBe("http://127.0.0.1:1");
+      expect(resolve(child.id)).toBeUndefined();
     } finally {
       catalog.close();
     }

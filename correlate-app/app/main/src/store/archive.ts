@@ -84,6 +84,13 @@ export interface SumpDescriptor {
   remote?: SumpRemote;
   streams: Named[];
   events: Named[];
+  /**
+   * A sub-Sump: its parent's place in the archive's Sumps, and its ID at the
+   * parent; it travels with its parent, never alone (FR-000323-sJpO9KMY,
+   * br-PROJ-000004).
+   */
+  parent?: number;
+  child?: string;
 }
 
 /** A Sump's address, from the catalog, when exporting. */
@@ -226,12 +233,15 @@ export function planExport(store: ProjectStore, projectId: string): ExportPlan {
 /** The archive's `project.yaml`. */
 export function archiveYaml(plan: ExportPlan, describe: DescribeSump, at: Date): string {
   const sumps: SumpDescriptor[] = plan.project.sumps.map((s) => {
-    const address = describe(s.id) ?? s.remote;
+    const address = s.parent === undefined ? (describe(s.id) ?? s.remote) : undefined;
+    const parent =
+      s.parent === undefined ? -1 : plan.project.sumps.findIndex((x) => x.id === s.parent);
     return {
       label: s.label,
       ...(address ? { remote: address } : {}),
       streams: s.streams,
       events: s.events,
+      ...(parent >= 0 && s.child ? { parent, child: s.child } : {}),
     };
   });
   return stringify(
@@ -416,6 +426,18 @@ export interface ArchiveDefinition {
   missing: string[];
 }
 
+/** Why an archive's sub-Sumps cannot come in under their parents, or `undefined`. */
+function childProblem(sumps: readonly SumpDescriptor[]): string | undefined {
+  for (const [i, s] of sumps.entries()) {
+    if (s.parent === undefined) continue;
+    const parent = sumps[s.parent];
+    if (!parent || s.parent === i) return `its sub-Sump ${s.label} has no parent in the archive`;
+    if (parent.parent !== undefined)
+      return `its sub-Sump ${s.label} has a parent that itself has a parent`;
+  }
+  return undefined;
+}
+
 function definition(text: string): ArchiveDefinition {
   let raw: unknown;
   try {
@@ -455,25 +477,32 @@ function definition(text: string): ArchiveDefinition {
     }
     return out;
   };
+  const sumps: SumpDescriptor[] = list(r.sumps, "Sumps").map((s, i) => {
+    const o = (s ?? {}) as Record<string, unknown>;
+    if (typeof o.label !== "string" || !o.label)
+      throw new ArchiveError(`its Sump ${i + 1} has no label`);
+    let address: SumpRemote | undefined;
+    try {
+      address = o.remote == null ? undefined : remote(o.remote, `Sump ${o.label}`);
+    } catch (error) {
+      throw new ArchiveError((error as Error).message);
+    }
+    const parent = o.parent;
+    if (parent != null && (!Number.isInteger(parent) || typeof o.child !== "string" || !o.child))
+      throw new ArchiveError(`its sub-Sump ${o.label} is damaged`);
+    return {
+      label: o.label,
+      ...(address ? { remote: address } : {}),
+      streams: named(o.streams, "streams"),
+      events: named(o.events, "events"),
+      ...(parent != null ? { parent: parent as number, child: o.child as string } : {}),
+    };
+  });
+  const problem = childProblem(sumps);
+  if (problem) throw new ArchiveError(problem);
   return {
     name: r.name,
-    sumps: list(r.sumps, "Sumps").map((s, i) => {
-      const o = (s ?? {}) as Record<string, unknown>;
-      if (typeof o.label !== "string" || !o.label)
-        throw new ArchiveError(`its Sump ${i + 1} has no label`);
-      let address: SumpRemote | undefined;
-      try {
-        address = o.remote == null ? undefined : remote(o.remote, `Sump ${o.label}`);
-      } catch (error) {
-        throw new ArchiveError((error as Error).message);
-      }
-      return {
-        label: o.label,
-        ...(address ? { remote: address } : {}),
-        streams: named(o.streams, "streams"),
-        events: named(o.events, "events"),
-      };
-    }),
+    sumps,
     metrics: list(r.metrics, "metrics").flatMap((m) => {
       const o = (m ?? {}) as Record<string, unknown>;
       return typeof o.path === "string" && !badName(o.path)
@@ -562,14 +591,20 @@ export function importArchive(
   } finally {
     closeSync(fd);
   }
-  const sumps: StoreSump[] = def.sumps.map((s) => ({
-    id: newId("imp"),
-    label: s.label,
-    state: "needs-reconnect",
-    streams: s.streams,
-    events: s.events,
-    ...(s.remote ? { remote: s.remote } : {}),
-  }));
+  const ids = def.sumps.map(() => newId("imp"));
+  const sumps: StoreSump[] = def.sumps.map((s, i) => {
+    // A sub-Sump comes in under its imported parent, to be reconnected through it.
+    const parent = s.parent === undefined ? undefined : ids[s.parent];
+    return {
+      id: ids[i] as string,
+      label: s.label,
+      state: "needs-reconnect",
+      streams: s.streams,
+      events: s.events,
+      ...(s.remote && parent === undefined ? { remote: s.remote } : {}),
+      ...(parent !== undefined ? { parent, child: s.child } : {}),
+    };
+  });
   const present = new Set<string>();
   const walk = (dir: string, rel: string) => {
     for (const n of readdirSync(dir)) {

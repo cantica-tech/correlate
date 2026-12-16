@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Catalog } from "../../catalog/catalog.js";
 import { Lifecycle } from "../../catalog/lifecycle.js";
 import { ActiveSumps } from "../../catalog/windows.js";
+import type { SumpReply, SumpRequestMessage } from "../../sump/ipc.js";
 import { SessionTokens } from "../../sump/tokens.js";
 import { Vault } from "../../vault/vault.js";
-import { renameSump, replaceSshKey } from "../manage.js";
+import { renameSump, replaceSshKey, uninstallFailure, uninstallSump } from "../manage.js";
 import { checkRemoteDetails } from "../plan.js";
 import { type PendingSump, provisionRemote, type RemoteContext, sshKeyIdFor } from "../remote.js";
 import type { RemoteShell, SshTarget } from "../ssh.js";
@@ -162,5 +163,99 @@ describe("Edit (REQ-000015-sJpO9KMY Requirement 2)", () => {
     catalog.amend(a.id, { hostKey: "SHA256:other" });
     const moved = await replaceSshKey(context(host().connect), a.id, pem());
     expect(moved).toMatchObject({ ok: false, message: "the host key changed" });
+  });
+});
+
+describe("TEST-000322-sJpO9KMY: a sub-Sump is uninstalled through its parent, never over SSH", () => {
+  /** A parent with one sub-Sump; `reply` is the parent's answer to the DELETE. */
+  function withChild(reply: SumpReply) {
+    const h = host();
+    const calls: SumpRequestMessage[] = [];
+    const ctx: RemoteContext = {
+      ...context(h.connect),
+      sumpCall: async (message) => {
+        calls.push(message);
+        return reply;
+      },
+    };
+    const parent = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@gw" });
+    ctx.lifecycle.reachable(parent.id, "start");
+    const child = catalog.recordChild({
+      parentId: parent.id,
+      childId: "ch-5e1a9c03b7d2",
+      host: "web1",
+      sumpPort: 8775,
+    });
+    ctx.lifecycle.reachable(child.id, "its parent reports it active");
+    return { ctx, calls, parent, child, logins: h.logins };
+  }
+
+  it("TEST-000322-sJpO9KMY: calls the parent's DELETE /children/{id}?mode=uninstall and retires it on 204", async () => {
+    const { ctx, calls, parent, child, logins } = withChild({ ok: true, value: null });
+    const r = await uninstallSump(ctx, child.id, { confirmed: true });
+    expect(r).toMatchObject({ ok: true, id: child.id });
+    expect(calls).toEqual([
+      expect.objectContaining({
+        sump: parent.id,
+        method: "DELETE",
+        path: "/children/ch-5e1a9c03b7d2",
+        query: { mode: "uninstall" },
+      }),
+    ]);
+    expect(catalog.get(child.id)?.retiredAt).toBeDefined();
+    expect(ctx.lifecycle.get(child.id)?.state).toBe("retired");
+    expect(catalog.get(parent.id)?.retiredAt).toBeUndefined();
+    expect(logins).toEqual([]);
+  });
+
+  it("TEST-000322-sJpO9KMY: keeps it and reports the parent's step, reason and whether the container remains", async () => {
+    const { ctx, child, logins } = withChild({
+      ok: false,
+      error: {
+        kind: "http",
+        status: 502,
+        message: "502",
+        detail: {
+          detail: {
+            step: "take the sub-Sump down",
+            message: "docker: permission denied",
+            container_remains: true,
+          },
+        },
+      },
+    });
+    const r = await uninstallSump(ctx, child.id, { confirmed: true });
+    expect(r).toEqual({
+      ok: false,
+      step: "take the sub-Sump down",
+      message: "docker: permission denied",
+      containerRemains: true,
+    });
+    expect(uninstallFailure(r)).toBe(
+      "take the sub-Sump down: docker: permission denied; its container is still there",
+    );
+    expect(catalog.get(child.id)?.retiredAt).toBeUndefined();
+    expect(ctx.lifecycle.get(child.id)?.state).toBe("active");
+    expect(logins).toEqual([]);
+  });
+
+  it("TEST-000322-sJpO9KMY: keeps it when the parent does not answer or refuses, saying so", async () => {
+    const silent = withChild({ ok: false, error: { kind: "network", message: "ECONNREFUSED" } });
+    const r = await uninstallSump(silent.ctx, silent.child.id, { confirmed: true });
+    expect(r).toMatchObject({ ok: false, message: "ECONNREFUSED", containerRemains: true });
+    expect(catalog.get(silent.child.id)?.retiredAt).toBeUndefined();
+    const busy = withChild({
+      ok: false,
+      error: {
+        kind: "http",
+        status: 409,
+        message: "409",
+        detail: { detail: "check: the sub-Sump is being provisioned" },
+      },
+    });
+    const b = await uninstallSump(busy.ctx, busy.child.id, { confirmed: true });
+    expect(b).toMatchObject({ ok: false, message: "check: the sub-Sump is being provisioned" });
+    expect(silent.logins).toEqual([]);
+    expect(busy.logins).toEqual([]);
   });
 });

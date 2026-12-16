@@ -88,6 +88,9 @@ export async function probe(
   entry: SumpEntry,
   timeoutMs: number,
 ): Promise<ProbeResult> {
+  // A sub-Sump is audited through its parent (br-SUMP-000005 as narrowed for
+  // sub-Sumps): the app never reaches it, over SSH or otherwise.
+  if (entry.kind === "child") return PROBE_SILENT;
   if (entry.kind === "local")
     return healthAt(entry.id, `http://127.0.0.1:${entry.sumpPort}`, timeoutMs);
   const url = ctx.forwards?.urlOf(entry.id);
@@ -126,7 +129,8 @@ export async function auditSumps(
   ctx: AuditContext,
   options: AuditOptions = {},
 ): Promise<AuditResult[]> {
-  const entries = ctx.catalog.list();
+  // Sub-Sumps are not audited here: their parents report them (FR-000324-sJpO9KMY).
+  const entries = ctx.catalog.list().filter((e) => e.kind !== "child");
   const timeoutMs = options.timeoutMs ?? 10_000;
   const results: AuditResult[] = new Array(entries.length);
   let next = 0;

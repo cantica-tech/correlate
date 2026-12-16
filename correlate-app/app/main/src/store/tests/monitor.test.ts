@@ -75,3 +75,65 @@ describe("REQ-000072-sJpO9KMY: the monitor's passes", () => {
     expect(asked).toEqual(["s1"]);
   });
 });
+
+describe("TEST-000324-sJpO9KMY: sub-Sumps in the panels, monitored through their parent", () => {
+  function withChild(shown?: { state: string; reason: string }) {
+    const store = new ProjectStore({ dir });
+    store.open();
+    const ws = new Workspace(store, { sumpState: (id) => (id === "web1" ? shown : undefined) });
+    const p = ws.create("Payments");
+    store.addSump(p.id, { id: "gw", label: "u@gw", state: "active", streams: [], events: [] });
+    store.save(p.id);
+    return { store, ws, p };
+  }
+
+  it("TEST-000324-sJpO9KMY: adopts a reported sub-Sump under its parent, kept at once, never selected", () => {
+    const { store, ws, p } = withChild({ state: "unreachable", reason: "web1 does not answer gw" });
+    expect(ws.adoptChild("gw", "ch-1", "web1", "web1 (sub-Sump)")).toBe(true);
+    expect(store.isDirty(p.id)).toBe(false);
+    expect(ws.adoptChild("gw", "ch-1", "web1", "web1 (sub-Sump)")).toBe(false);
+    // A parent in no project: nothing.
+    expect(ws.adoptChild("loose", "ch-2", "web2", "web2 (sub-Sump)")).toBe(false);
+    expect(store.get(p.id)?.selectedSump).toBe("gw");
+    const child = sumps(ws).find((s) => s.id === "web1");
+    expect(child).toMatchObject({
+      parent: "gw",
+      selected: false,
+      live: "unreachable",
+      problem: "web1 does not answer gw",
+      reason: "web1 does not answer gw",
+      streams: [],
+    });
+    expect(() => ws.select(p.id, "web1")).toThrow(/is a sub-Sump/);
+    ws.sumpChosen("web1");
+    expect(store.get(p.id)?.selectedSump).toBe("gw");
+  });
+
+  it("TEST-000324-sJpO9KMY: shows a sub-Sump unknown while nothing is reported, and never asks it", async () => {
+    const { ws } = withChild(undefined);
+    ws.adoptChild("gw", "ch-1", "web1", "web1 (sub-Sump)");
+    expect(sumps(ws).find((s) => s.id === "web1")?.live).toBe("unknown");
+    const asked: string[] = [];
+    const monitor = new Monitor(ws, {
+      ask: async (id) => {
+        asked.push(id);
+        return {
+          ok: true,
+          value: {
+            streams: [{ id: "ssh:ops@web1:22", name: "ops@web1" }],
+            events: [],
+            via: { "ssh:ops@web1:22": "web1" },
+          },
+        };
+      },
+      canAsk: () => true,
+      changed: () => {},
+    });
+    await monitor.pass();
+    expect(asked).toEqual(["gw"]);
+    // The parent's stream says who collects it.
+    expect(sumps(ws).find((s) => s.id === "gw")?.streams).toEqual([
+      { id: "ssh:ops@web1:22", name: "ops@web1", via: "via web1 (sub-Sump)" },
+    ]);
+  });
+});

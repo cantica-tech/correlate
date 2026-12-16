@@ -41,6 +41,10 @@ export interface TreeItem {
   editor?: ReactNode;
   /** Shown dimmed, as a row that cannot be opened. */
   dim?: boolean;
+  /** Shown grey, not struck through: a state not known or not usable (a sub-Sump's, FR-000324-sJpO9KMY). */
+  muted?: boolean;
+  /** Said after the label, visibly, such as "via web1 (sub-Sump)" (FR-000324-sJpO9KMY). */
+  detail?: string;
   /** It can be dragged onto a drop target (a metric file or folder). */
   draggable?: boolean;
   /** Rows can be dropped on it (a folder, a Metrics node, Orphaned metrics). */
@@ -241,7 +245,7 @@ export function Tree({
           aria-level={level}
           aria-expanded={hasChildren ? open : undefined}
           aria-selected={item.id === selected}
-          aria-label={item.state ? `${item.label}, ${item.state}` : item.label}
+          aria-label={`${item.detail ? `${item.label} ${item.detail}` : item.label}${item.state ? `, ${item.state}` : ""}`}
           tabIndex={item.id === tabbable && !inert ? 0 : -1}
           data-id={item.id}
           className="pn-item"
@@ -255,8 +259,9 @@ export function Tree({
             className="pn-row"
             data-selected={item.id === selected ? "true" : undefined}
             data-dim={item.dim ? "true" : undefined}
+            data-muted={item.muted ? "true" : undefined}
             style={{ paddingInlineStart: `${4 + (level - 1) * 12}px` }}
-            title={item.state ? `${item.label}: ${item.state}` : item.label}
+            title={`${item.detail ? `${item.label} ${item.detail}` : item.label}${item.state ? `: ${item.state}` : ""}`}
             onClick={click}
             onDoubleClick={(event) => {
               event.stopPropagation();
@@ -305,6 +310,11 @@ export function Tree({
             </span>
             {item.icon ? <Icon name={item.icon} className="pn-icon" /> : null}
             {item.editor ?? <span className="pn-label">{item.label}</span>}
+            {item.detail && !item.editor ? (
+              <span className="pn-detail" aria-hidden={true}>
+                {item.detail}
+              </span>
+            ) : null}
             {item.mark ? (
               <span className="pn-mark" aria-hidden={true}>
                 {item.mark}

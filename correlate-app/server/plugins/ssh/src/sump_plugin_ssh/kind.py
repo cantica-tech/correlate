@@ -104,6 +104,7 @@ class SSHStreamKind:
         self._plugin.forget_stream(stream)
 
     def describe(self, stream: StreamDef) -> dict[str, Any]:
-        """A promoted stream's secondary: the app shows "via <secondary>" (br-FED-000004)."""
-        secondary = self._plugin.store().secondary(stream.id)
+        """A promoted stream's secondary: the app shows "via <secondary>"
+        (br-FED-000004); its record with its `id` and `state` (FR-000321)."""
+        secondary = self._plugin.secondary_brief(stream.id)
         return {"secondary": secondary} if secondary is not None else {}

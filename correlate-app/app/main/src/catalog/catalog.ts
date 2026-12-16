@@ -6,8 +6,11 @@
  *
  * A Sump is recorded only after a successful connect, deduplicated by id,
  * else by where it is: the local Sump is the one entry with id `local`; a
- * remote one is its SSH target, SSH port and Sump port. Deleting is soft
- * (`retiredAt`), so history stays; retired Sumps are left out of `list()`.
+ * remote one is its SSH target, SSH port and Sump port; a sub-Sump
+ * (FR-000323-sJpO9KMY) its parent's catalog id and the parent's id for it,
+ * recorded once its parent reports it (br-SUMP-000001, as narrowed for
+ * sub-Sumps). Deleting is soft (`retiredAt`), so history stays; retired
+ * Sumps are left out of `list()`.
  *
  * A file that is not a database, fails SQLite's integrity check or holds a
  * document that does not validate is refused with `CatalogError("corrupt")`
@@ -35,11 +38,17 @@ const ARCHIVED_LOCAL = /^local-retired-\d+$/;
 /** The catalog's schema version. */
 const SCHEMA_VERSION = "1";
 
+/**
+ * What a Sump is to this app: on this machine, reached over SSH, or a
+ * sub-Sump reached only through its parent (FR-000323-sJpO9KMY).
+ */
+export type SumpKind = "local" | "remote" | "child";
+
 /** One Sump in the catalog. */
 export interface SumpEntry {
   id: string;
   name: string;
-  kind: "local" | "remote";
+  kind: SumpKind;
   /** The Sump's HTTP port on its host (8765 by default). */
   sumpPort: number;
   /** Remote Sumps: `user@host` or `host`, and the SSH port. */
@@ -51,6 +60,15 @@ export interface SumpEntry {
   hostKey?: string;
   /** Remote Sumps: the vault id of the SSH key (`identity`, or `ssh:<id>`). */
   sshKeyId?: string;
+  /**
+   * Sub-Sumps (FR-000323-sJpO9KMY): the catalog id of the parent Sump that
+   * provisioned it and is the app's only way to it; never SSH of the app's own.
+   */
+  parentId?: string;
+  /** Sub-Sumps: the parent's id for it (`ch-<12 hex>`), as `GET /children` lists it. */
+  childId?: string;
+  /** Sub-Sumps: the host it runs on, as its parent reaches it. */
+  host?: string;
   /** The last audit's finding (br-SUMP-000005-sJpO9KMY). */
   existence?: Existence;
   lastContactAt?: string;
@@ -75,6 +93,17 @@ export interface ConnectInput {
   user?: string;
   hostKey?: string;
   sshKeyId?: string;
+}
+
+/** What a parent's report tells the catalog of a sub-Sump (FR-000323-sJpO9KMY). */
+export interface ChildInput {
+  /** The parent's catalog id. */
+  parentId: string;
+  /** The parent's id for it. */
+  childId: string;
+  host: string;
+  sumpPort: number;
+  name?: string;
 }
 
 /** Why the catalog refused. */
@@ -116,6 +145,9 @@ export function entryProblem(doc: unknown): string | undefined {
     "user",
     "hostKey",
     "sshKeyId",
+    "parentId",
+    "childId",
+    "host",
     "existence",
     "lastContactAt",
     "lastContactResult",
@@ -127,13 +159,33 @@ export function entryProblem(doc: unknown): string | undefined {
   if (extra) return `unknown field ${extra}`;
   if (!text(e.id)) return "id missing";
   if (!text(e.name)) return "name missing";
-  if (e.kind !== "local" && e.kind !== "remote") return "kind must be local or remote";
+  if (e.kind !== "local" && e.kind !== "remote" && e.kind !== "child")
+    return "kind must be local, remote or child";
   if (!port(e.sumpPort)) return "sumpPort must be 1-65535";
   if (e.kind === "local" && e.id !== LOCAL_ID) {
     // An uninstalled local Sump is kept as history under an archive id.
     if (!(typeof e.id === "string" && ARCHIVED_LOCAL.test(e.id) && e.retiredAt !== undefined)) {
       return `the local Sump's id must be ${LOCAL_ID}`;
     }
+  }
+  if (e.kind === "child") {
+    // A sub-Sump is reached only through its parent: the app holds no key for it.
+    if (!text(e.parentId)) return "a sub-Sump needs parentId";
+    if (!text(e.childId)) return "a sub-Sump needs childId";
+    if (e.parentId === e.id) return "a sub-Sump is not its own parent";
+    if (e.host !== undefined && !text(e.host)) return "host must be text";
+    if (
+      e.sshTarget !== undefined ||
+      e.sshPort !== undefined ||
+      e.hostKey !== undefined ||
+      e.sshKeyId !== undefined
+    ) {
+      return "a sub-Sump has no SSH target: it is reached through its parent";
+    }
+    return common(e);
+  }
+  if (e.parentId !== undefined || e.childId !== undefined || e.host !== undefined) {
+    return "only a sub-Sump has a parent";
   }
   if (e.kind === "remote") {
     if (!text(e.sshTarget)) return "a remote Sump needs sshTarget";
@@ -150,6 +202,11 @@ export function entryProblem(doc: unknown): string | undefined {
   ) {
     return "a local Sump has no SSH target";
   }
+  return common(e);
+}
+
+/** The checks every kind shares. */
+function common(e: Record<string, unknown>): string | undefined {
   if (e.user !== undefined && !text(e.user)) return "user must be text";
   if (
     e.existence !== undefined &&
@@ -177,6 +234,11 @@ export function entryProblem(doc: unknown): string | undefined {
     return "retiredAt must be a time";
   }
   return undefined;
+}
+
+/** Whether an entry is a sub-Sump: never probed, forwarded or SSHed to by the app. */
+export function isChild(entry: Pick<SumpEntry, "kind"> | undefined): boolean {
+  return entry?.kind === "child";
 }
 
 /** Where a remote Sump is, for deduplication. */
@@ -305,6 +367,45 @@ export class Catalog {
       this.write(entry);
       return entry;
     });
+  }
+
+  /**
+   * Record a sub-Sump its parent reports (FR-000323-sJpO9KMY): the live entry
+   * with the same parent and child id is updated, else one is added (a
+   * retired one stays history: a child id is never reused). No connect of
+   * the app's own is involved: the parent is the only way to it.
+   */
+  recordChild(input: ChildInput, now: Date = new Date()): SumpEntry {
+    const at = now.toISOString();
+    return this.transaction(() => {
+      const existing = this.childOf(input.parentId, input.childId);
+      const entry: SumpEntry = {
+        id: existing?.id ?? randomUUID(),
+        name: existing?.name ?? input.name ?? `${input.host} (sub-Sump)`,
+        kind: "child",
+        sumpPort: input.sumpPort,
+        parentId: input.parentId,
+        childId: input.childId,
+        host: input.host,
+        addedAt: existing?.addedAt ?? at,
+        lastConnectedAt: at,
+      };
+      if (existing?.existence !== undefined) entry.existence = existing.existence;
+      this.write(entry);
+      return entry;
+    });
+  }
+
+  /** The live sub-Sump `childId` of parent `parentId`, if the catalog has it. */
+  childOf(parentId: string, childId: string): SumpEntry | undefined {
+    return this.list().find(
+      (e) => e.kind === "child" && e.parentId === parentId && e.childId === childId,
+    );
+  }
+
+  /** The live sub-Sumps of parent `parentId`. */
+  childrenOf(parentId: string): SumpEntry[] {
+    return this.list().filter((e) => e.kind === "child" && e.parentId === parentId);
   }
 
   /** Change a live Sump's name, or a remote Sump's pinned host key or SSH key id. */

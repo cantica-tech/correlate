@@ -43,7 +43,7 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
   const [active, setActive] = useState<string | null>(null);
   const [open, setOpen] = useState<Open>({ kind: "none" });
   const ref = useRef<HTMLDivElement>(null);
-  /** A promoted stream's secondary, as its parent reaches it now (br-FED-000004). */
+  /** A promoted stream's sub-Sump, as its parent reaches it now (br-FED-000004). */
   const [reach, setReach] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -93,7 +93,7 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
 
   const stream = streams.find((s) => s.id === active);
   const promotedId = stream?.secondary ? stream.id : null;
-  // Current Status of a promoted stream says whether its secondary answers.
+  // Current Status of a promoted stream says whether its sub-Sump answers.
   useEffect(() => {
     setReach(null);
     if (open.kind !== "status" || !promotedId) return;
@@ -125,7 +125,7 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
       onSelect: () => onAction("remove-data-stream"),
     },
     {
-      label: "Promote to a Secondary Sump…",
+      label: "Create Sub-Sump on This Host…",
       icon: "sump",
       onSelect: () => onAction("promote-data-stream"),
     },
@@ -199,14 +199,12 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
       ) : null}
       {open.kind === "status" && stream ? (
         <div id="docker-host-info-popup" className="connection-info-popup" role="tooltip">
-          {[...streamRows(stream), ...(reach ? [["Secondary", reach]] : [])].map(
-            ([name, value]) => (
-              <div className="cip-row" key={name}>
-                <span className="cip-label">{name}</span>
-                <span className="cip-val">{value}</span>
-              </div>
-            ),
-          )}
+          {[...streamRows(stream), ...(reach ? [["Sub-Sump", reach]] : [])].map(([name, value]) => (
+            <div className="cip-row" key={name}>
+              <span className="cip-label">{name}</span>
+              <span className="cip-val">{value}</span>
+            </div>
+          ))}
         </div>
       ) : null}
       {open.kind === "menu" ? (

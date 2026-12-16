@@ -36,10 +36,11 @@ export {
 export { APPEARANCE_CHANGED_EVENT, registerAppearanceIpc } from "./appearance.js";
 export { writeAtomic } from "./atomic.js";
 export { Auditor, probe as probeSump } from "./catalog/audit.js";
+export { ChildReports, childHostState, childrenOf } from "./catalog/children.js";
 export { FiringsFollower } from "./events/firings.js";
 export { EVENTS_FIRED_EVENT, registerEventsIpc } from "./events/ipc.js";
 export { registerExportIpc } from "./exports/ipc.js";
-export { joinCatalog, PROMOTE_TIMEOUT_MS, registerPromoteIpc } from "./federation/promote.js";
+export { joinChild, PROMOTE_TIMEOUT_MS, registerPromoteIpc } from "./federation/promote.js";
 export { identityPublicKey, importIdentity, userName } from "./identity/identity.js";
 export { registerLiveIpc } from "./live.js";
 export { logPrefs, registerLogsIpc } from "./logs.js";
@@ -53,7 +54,7 @@ export { fetchSumpLog, registerShipIpc } from "./ownlog/ship.js";
 export { registerPickerIpc } from "./picker.js";
 export { registerPreferencesIpc } from "./preferences.js";
 export { readKeyFile, registerProvisionIpc } from "./provision/ipc.js";
-export { uninstallSump } from "./provision/manage.js";
+export { uninstallFailure, uninstallSump } from "./provision/manage.js";
 export { reconnectRemote } from "./provision/reconnect.js";
 export { runCommand } from "./provision/runner.js";
 export { connectSsh } from "./provision/ssh.js";
@@ -118,6 +119,7 @@ export function configuredSumps(
     } else if (entry === undefined && id === LOCAL_ID) {
       sump = { name: LOCAL_ID, baseUrl: fallback };
     }
+    // A sub-Sump is never reached directly: only through its parent (FR-000323-sJpO9KMY).
     if (entry?.kind === "remote") {
       // Only through its SSH forward, once up (br-SUMP-000009-sJpO9KMY).
       const url = forwards?.urlOf(id);
@@ -182,6 +184,8 @@ export function reloginWith(
   return async (name) => {
     const sump = resolve(name);
     if (!sump) throw new Error(`no Sump named "${name}"`);
+    if (catalog?.get(name)?.kind === "child")
+      throw new Error(`${name} is a sub-Sump: it is reached through its parent`);
     if (!vault) throw new Error("the key vault is not available");
     if (vault.state === "none" && !vault.needsPassphrase()) vault.create();
     if (vault.state !== "unlocked") throw new Error("the key vault is locked");
@@ -191,8 +195,8 @@ export function reloginWith(
     if (catalog && (entry || name === LOCAL_ID)) {
       const port = Number(new URL(sump.baseUrl).port) || 8765;
       catalog.recordConnect(
-        entry
-          ? { ...entry, id: entry.id, user: result.user }
+        entry && entry.kind !== "child"
+          ? { ...entry, kind: entry.kind, id: entry.id, user: result.user }
           : { kind: "local", sumpPort: port, user: result.user },
       );
     }
@@ -204,7 +208,9 @@ export function reloginWith(
 /**
  * Start the SSH forward of every live remote Sump (br-SUMP-000010-sJpO9KMY:
  * kept connected in the background). A Sump whose key cannot be read now (a
- * locked vault) is skipped and logged; it starts once the vault opens.
+ * locked vault) is skipped and logged; it starts once the vault opens. A
+ * sub-Sump has none: the app reaches it through its parent only
+ * (FR-000323-sJpO9KMY).
  */
 export function startForwards(
   forwards: Forwards,
@@ -214,7 +220,7 @@ export function startForwards(
 ): string[] {
   const started: string[] = [];
   for (const entry of catalog?.list() ?? []) {
-    if (entry.kind !== "remote") continue;
+    if (entry.kind !== "remote") continue; // local: no forward; child: through its parent.
     try {
       forwards.ensure({
         id: entry.id,

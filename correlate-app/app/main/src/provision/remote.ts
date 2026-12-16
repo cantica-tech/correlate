@@ -26,7 +26,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { userName } from "../identity/identity.js";
 import { privateKeyFrom } from "../identity/sshkey.js";
 import type { Forwards } from "../sump/forward.js";
-import type { SumpResolver } from "../sump/ipc.js";
+import type { SumpReply, SumpRequestMessage, SumpResolver } from "../sump/ipc.js";
 import { login } from "../sump/login.js";
 import {
   abandonIfLive,
@@ -126,6 +126,12 @@ export interface RemoteContext extends ProvisionContext {
   loadImage?: (shell: RemoteShell, file: string) => Promise<string>;
   /** Pause between health checks on the host; 2 s. */
   pollMs?: number;
+  /**
+   * A call to a Sump through its session, logging in again as any call does
+   * (`handleSumpRequest`): how a sub-Sump is managed, through its parent
+   * (FR-000322-sJpO9KMY).
+   */
+  sumpCall?: (message: SumpRequestMessage) => Promise<SumpReply>;
 }
 
 /** A host, without its user, lowered: what "the same host" means for New. */
@@ -137,13 +143,18 @@ function hostOf(target: string): string {
 /**
  * The name of a live Sump (in the catalog, or being provisioned) on the same
  * host and Sump port; a retired one does not count, so an uninstalled host
- * can be added again (br-SUMP-000002-sJpO9KMY, cttc BUG-000004-uKKrzikI).
+ * can be added again (br-SUMP-000002-sJpO9KMY, cttc BUG-000004-uKKrzikI). A
+ * sub-Sump on that host counts on its own port only: New Sump… there stays
+ * allowed on another (br-SUMP-000002 as narrowed, FR-000323-sJpO9KMY).
  */
 export function hostWithLiveSump(ctx: RemoteContext, details: RemoteDetails): string | undefined {
   const host = hostOf(details.sshTarget);
   const live = (ctx.catalog?.list() ?? []).find(
     (e) =>
-      e.kind === "remote" && hostOf(e.sshTarget ?? "") === host && e.sumpPort === details.sumpPort,
+      (e.kind === "remote"
+        ? hostOf(e.sshTarget ?? "") === host
+        : e.kind === "child" && (e.host ?? "").toLowerCase() === host) &&
+      e.sumpPort === details.sumpPort,
   );
   if (live) return live.name;
   const pending = [...ctx.pending.values()].find(

@@ -10,7 +10,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ShellBridge, StoreAnswer, WorkspaceView } from "../bridge.js";
+import type { PanelSumpView, ShellBridge, StoreAnswer, WorkspaceView } from "../bridge.js";
 import { fileIcon } from "../projects/nodeIcons.js";
 import { ProjectsArea, projectOfRow } from "../projects/ProjectsArea.js";
 
@@ -39,6 +39,10 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     sumpState: "active" as "active" | "needs-reconnect",
     /** The project lists a file outside the store. */
     external: false,
+    /** Sub-Sumps of s1 (FR-000324-sJpO9KMY). */
+    children: [] as PanelSumpView[],
+    /** s1's stream is collected by a sub-Sump: "via …". */
+    via: undefined as string | undefined,
   };
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
@@ -73,10 +77,12 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
               id: "str-api",
               name: "api",
               ...(opts.disabled ? { disabled: "deploy@host no longer has this data stream" } : {}),
+              ...(opts.via ? { via: opts.via } : {}),
             },
           ],
           events: [{ id: "evt-1", name: "slow" }],
         },
+        ...opts.children,
       ],
       metrics: [
         { kind: "file", id: `m:${id}:a.recording`, name: "a.recording" },
@@ -687,7 +693,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(await labels(`st:${id}:s1:str-api`)).toEqual([
       ["Close Data Stream", false],
       ["Remove Data Stream…", true],
-      ["Promote to a Secondary Sump…", false],
+      ["Create Sub-Sump on This Host…", false],
     ]);
     expect(await labels(`es:${id}:s1`)).toEqual([
       ["Create Event…", false],
@@ -701,7 +707,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     await pick(`ds:${id}:s1`, "New Data Stream…");
     await pick(`ds:${id}:s1`, "Edit Data Streams…");
     await pick(`st:${id}:s1:str-api`, "Remove Data Stream…");
-    await pick(`st:${id}:s1:str-api`, "Promote to a Secondary Sump…");
+    await pick(`st:${id}:s1:str-api`, "Create Sub-Sump on This Host…");
     await pick(`es:${id}:s1`, "Create Event…");
     await pick(`es:${id}:s1`, "Edit Events…");
     await pick(`ev:${id}:s1:evt-1`, "Edit Event…");
@@ -1092,5 +1098,122 @@ describe("REQ-000087-sJpO9KMY: Reconnect… on an imported Sump", () => {
     expect(store.reconnectSump).toHaveBeenCalledWith("s1", { target: "ops@box", sshPort: 2222 });
     expect(said).toContain("deploy@host is reconnected in Payments.");
     expect(dialog()?.open).toBe(false);
+  });
+});
+
+describe("TEST-000324-sJpO9KMY: sub-Sumps in the tree, and Delete Sub-Sump… (FR-000322, FR-000324)", () => {
+  const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
+  const itemOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"]`);
+  const menuOf = async (id: string) => {
+    await act(async () =>
+      rowOf(id)?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
+      ),
+    );
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+  const sub = (id: string, live: string, reason?: string): PanelSumpView => ({
+    id,
+    label: `${id} (sub-Sump)`,
+    state: "active",
+    selected: false,
+    live,
+    problem: live === "unreachable" ? (reason ?? null) : null,
+    recording: false,
+    stale: false,
+    streams: [],
+    events: [],
+    parent: "s1",
+    ...(reason ? { reason } : {}),
+  });
+
+  it("TEST-000324-sJpO9KMY: draws no Sub-Sumps group for a Sump without sub-Sumps", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(itemOf(`ss:${id}:s1`)).toBeNull();
+  });
+
+  it("TEST-000324-sJpO9KMY: lists each sub-Sump under its parent with the sidebar's marks, none selectable", async () => {
+    store.opts.children = [
+      sub("web1", "active"),
+      sub("web2", "unreachable", "web2 does not answer deploy@host since 14:02"),
+      sub("web3", "provisioning"),
+      sub("web4", "unknown", "deploy@host does not answer"),
+      { ...sub("web5", "active"), state: "uninstalling" },
+    ];
+    store.opts.via = "via web1 (sub-Sump)";
+    const id = store.seed("Payments", true);
+    await mount();
+    const group = itemOf(`ss:${id}:s1`);
+    expect(group?.getAttribute("aria-label")).toBe("Sub-Sumps");
+    // Under the parent, not among the Log Sumps.
+    expect(itemOf(`s:${id}:web1`)).toBeNull();
+    expect(group?.closest(`[data-id="s:${id}:s1"]`)).not.toBeNull();
+    const mark = (c: string) => rowOf(`cs:${id}:${c}`)?.querySelector(".pn-mark")?.textContent;
+    const label = (c: string) => itemOf(`cs:${id}:${c}`)?.getAttribute("aria-label");
+    expect(mark("web1")).toBeUndefined();
+    expect(label("web1")).toBe("web1 (sub-Sump)");
+    expect(mark("web2")).toBe("⚠");
+    expect(rowOf(`cs:${id}:web2`)?.title).toBe(
+      "web2 (sub-Sump): unreachable: web2 does not answer deploy@host since 14:02",
+    );
+    expect(rowOf(`cs:${id}:web2`)?.dataset.muted).toBe("true");
+    expect(mark("web3")).toBe("⏳");
+    expect(label("web3")).toBe("web3 (sub-Sump), provisioning");
+    expect(mark("web4")).toBeUndefined();
+    expect(label("web4")).toBe("web4 (sub-Sump), unknown: deploy@host does not answer");
+    expect(rowOf(`cs:${id}:web4`)?.dataset.muted).toBe("true");
+    expect(mark("web5")).toBe("⏳");
+    // A sub-Sump node has no children of its own.
+    expect(itemOf(`cs:${id}:web1`)?.getAttribute("aria-expanded")).toBeNull();
+    // The parent's stream says who collects it.
+    expect(itemOf(`st:${id}:s1:str-api`)?.getAttribute("aria-label")).toBe(
+      "api via web1 (sub-Sump)",
+    );
+    // Clicking or opening a sub-Sump never makes it the tab's Sump.
+    await act(async () => rowOf(`cs:${id}:web1`)?.click());
+    await act(async () =>
+      rowOf(`cs:${id}:web1`)?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+    );
+    expect(store.select).not.toHaveBeenCalledWith(id, "web1");
+    expect(store.openTab).not.toHaveBeenCalledWith(`p:${id}`, "web1", undefined);
+  });
+
+  it("TEST-000322-sJpO9KMY: a sub-Sump's menu is Delete Sub-Sump…, red and last, confirmed, Cancel first", async () => {
+    store.opts.children = [sub("web1", "active")];
+    const id = store.seed("Payments", true);
+    await mount();
+    const entries = await menuOf(`cs:${id}:web1`);
+    expect(entries.map((e) => [e.textContent, e.dataset.danger === "true"])).toEqual([
+      ["Delete Sub-Sump…", true],
+    ]);
+    await act(async () => entries[0]?.click());
+    const dialog = document.querySelector("#dlg-confirm-delete");
+    expect(dialog?.textContent).toContain("deploy@host uninstalls web1 (sub-Sump) from its host");
+    const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
+    expect(buttons.slice(-2).map((b) => b.textContent)).toEqual([
+      "Cancel",
+      "Delete web1 (sub-Sump)",
+    ]);
+    await act(async () => buttons.slice(-2)[0]?.click());
+    expect(store.deleteSump).not.toHaveBeenCalled();
+    // The Delete key asks the same, and confirming deletes it through the store.
+    const row = itemOf(`cs:${id}:web1`);
+    await act(async () => row?.focus());
+    await key(row, "Delete");
+    const confirm = [...document.querySelectorAll("#dlg-confirm-delete button")].slice(-1)[0];
+    await act(async () => (confirm as HTMLButtonElement | undefined)?.click());
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledWith("web1");
+  });
+
+  it("TEST-000324-sJpO9KMY: a stream that already has a sub-Sump cannot get another", async () => {
+    store.opts.via = "via web1 (sub-Sump)";
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`st:${id}:s1:str-api`)).find(
+      (e) => e.textContent === "Create Sub-Sump on This Host…",
+    );
+    expect(entry?.disabled || entry?.getAttribute("aria-disabled") === "true").toBe(true);
   });
 });

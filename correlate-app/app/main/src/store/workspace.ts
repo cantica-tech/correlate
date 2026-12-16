@@ -62,6 +62,8 @@ export interface PanelNamed {
   name: string;
   /** Why it is disabled: its Sump answered without it (br-PROJ-000008). */
   disabled?: string;
+  /** A data stream a sub-Sump collects: "via <host> (sub-Sump)" (FR-000324-sJpO9KMY). */
+  via?: string;
 }
 
 /** A Sump in a panel. */
@@ -82,6 +84,13 @@ export interface PanelSump {
   events: PanelNamed[];
   /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
   remote?: { target: string; sshPort: number; sumpPort: number };
+  /**
+   * A sub-Sump's parent (FR-000324-sJpO9KMY): drawn under it, in its
+   * Sub-Sumps group; never selected, with no children of its own.
+   */
+  parent?: string;
+  /** A sub-Sump's state as shown, from its parent's report, and why. */
+  reason?: string;
 }
 
 /** A loaded project. */
@@ -149,6 +158,8 @@ export interface WorkspaceDeps {
 export interface SumpLists {
   streams: Named[];
   events: Named[];
+  /** Its data streams a sub-Sump collects: stream ID → the sub-Sump's host (FR-000324-sJpO9KMY). */
+  via?: Record<string, string>;
 }
 
 /** Stored and answered, by ID: the stored order, then what the Sump added. */
@@ -594,6 +605,7 @@ export class Workspace {
   }
 
   private sumpView(s: StoreSump, selected: boolean): PanelSump {
+    if (s.parent !== undefined) return this.childView(s);
     const live = this.deps.sumpState?.(s.id);
     const answered = this.answered.get(s.id);
     const problem =
@@ -618,15 +630,88 @@ export class Workspace {
       problem,
       recording: this.deps.recordingSump?.() === s.id,
       stale: answered === undefined || problem !== null,
-      streams: rows(s.streams, answered?.streams, "data stream"),
+      streams: rows(s.streams, answered?.streams, "data stream").map((n) => {
+        const host = answered?.via?.[n.id];
+        return host ? { ...n, via: `via ${host} (sub-Sump)` } : n;
+      }),
       events: rows(s.events, answered?.events, "event"),
       ...(s.remote ? { remote: { ...s.remote } } : {}),
     };
   }
 
-  /** The Sumps of the loaded panels, in order. */
+  /**
+   * A sub-Sump's view (FR-000324-sJpO9KMY): its state as its parent reports
+   * it (`unknown` while the parent does not answer), no lists of its own.
+   */
+  private childView(s: StoreSump): PanelSump {
+    const live = this.deps.sumpState?.(s.id);
+    const state = s.state === "needs-reconnect" ? null : (live?.state ?? "unknown");
+    return {
+      id: s.id,
+      label: s.label,
+      state: s.state,
+      selected: false,
+      live: state,
+      problem: state === "unreachable" ? (live?.reason ?? "unreachable") : null,
+      recording: false,
+      stale: false,
+      streams: [],
+      events: [],
+      parent: s.parent,
+      ...(live?.reason ? { reason: live.reason } : {}),
+    };
+  }
+
+  /**
+   * The Sumps of the loaded panels, in order; sub-Sumps are not asked: they
+   * are monitored through their parent (br-PROJ-000008 as narrowed).
+   */
   panelSumps(): string[] {
-    return this.panels().flatMap((id) => this.store.get(id)?.sumps.map((s) => s.id) ?? []);
+    return this.panels().flatMap(
+      (id) =>
+        this.store
+          .get(id)
+          ?.sumps.filter((s) => s.parent === undefined)
+          .map((s) => s.id) ?? [],
+    );
+  }
+
+  /**
+   * A sub-Sump its parent reports, in the catalog as `catalogId`
+   * (FR-000323-sJpO9KMY, br-PROJ-000004): it joins its parent's project,
+   * under the parent, when it is in no project, kept at once; one imported
+   * with the parent (`needs-reconnect`, the same child ID) takes the
+   * catalog's ID. Nothing changes when the parent is in no project, or the
+   * sub-Sump already is in one; false then, or when the store cannot change.
+   */
+  adoptChild(parentId: string, childId: string, catalogId: string, label: string): boolean {
+    if (this.store.mode !== "writable") return false;
+    const project = this.store.ownerOfSump(parentId);
+    if (!project) return false;
+    if (this.store.ownerOfSump(catalogId)) return false;
+    const imported = project.sumps.find(
+      (s) => s.parent === parentId && s.child === childId && s.state === "needs-reconnect",
+    );
+    this.keepNow(project.id, (p) => ({
+      ...p,
+      sumps: imported
+        ? p.sumps.map((s) =>
+            s.id === imported.id ? { ...s, id: catalogId, label, state: "active" as const } : s,
+          )
+        : [
+            ...p.sumps,
+            {
+              id: catalogId,
+              label,
+              state: "active" as const,
+              streams: [],
+              events: [],
+              parent: parentId,
+              child: childId,
+            },
+          ],
+    }));
+    return true;
   }
 
   /**
@@ -767,8 +852,11 @@ export class Workspace {
     const project = this.store.get(id);
     if (!project || !this.panels().includes(id)) throw new StoreError("That project is not shown.");
     if (sump !== undefined) {
-      if (!project.sumps.some((s) => s.id === sump))
-        throw new StoreError("That Sump is not in this project.");
+      const chosen = project.sumps.find((s) => s.id === sump);
+      if (!chosen) throw new StoreError("That Sump is not in this project.");
+      // br-SUMP-000010 as narrowed: its data is its parent's stream.
+      if (chosen.parent !== undefined)
+        throw new StoreError(`${chosen.label} is a sub-Sump: its data is under its parent.`);
       if (project.selectedSump !== sump) this.setSelectedSump(id, sump);
     }
     this.keep(this.panels(), id);
@@ -1096,15 +1184,17 @@ export class Workspace {
     const owner = this.store.ownerOfSump(catalogId);
     if (owner && owner.id !== projectId)
       throw new StoreError(`That Sump is already in the project ${owner.name}.`);
-    if (owner) {
-      // Already in this very project: the imported entry only goes.
-      this.store.commitSump(projectId, importedId, () => null);
-    } else {
-      this.store.commitSump(projectId, importedId, (s) => {
+    // Its sub-Sumps follow it to the catalog's ID (FR-000323-sJpO9KMY).
+    this.store.commitSumps(projectId, (sumps) =>
+      sumps.flatMap((s) => {
+        if (s.parent === importedId) return [{ ...s, parent: catalogId }];
+        if (s.id !== importedId) return [s];
+        // Already in this very project: the imported entry only goes.
+        if (owner) return [];
         const { remote: _remote, ...rest } = s;
-        return { ...rest, id: catalogId, label, state: "active" };
-      });
-    }
+        return [{ ...rest, id: catalogId, label, state: "active" as const }];
+      }),
+    );
     this.setSelectedSump(projectId, catalogId);
   }
 
@@ -1119,7 +1209,8 @@ export class Workspace {
     const view = this.viewProject();
     const project = view ? this.store.get(view) : undefined;
     if (!project || this.store.mode !== "writable") return;
-    if (project.sumps.some((s) => s.id === id) && project.selectedSump !== id)
+    const chosen = project.sumps.find((s) => s.id === id);
+    if (chosen && chosen.parent === undefined && project.selectedSump !== id)
       this.setSelectedSump(project.id, id);
   }
 }

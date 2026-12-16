@@ -9,6 +9,7 @@ from typing import Any, cast
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sump_plugin_ssh.children import stored_record
 from sump_plugin_ssh.collect import Collection
 from sump_plugin_ssh.datasource import DockerHostDataSource
 from sump_plugin_ssh.plugin import SumpPluginSSH
@@ -208,8 +209,9 @@ def test_promotes_an_ssh_stream_for_the_owner_only(setup, monkeypatch) -> None:
     client.put(f"/streams/{sid}/followed", json={"containers": ["web"], "services": []})
     provisioned: list[dict] = []
 
-    async def provision(shell, **kwargs) -> None:
+    async def provision(shell, **kwargs) -> tuple[int, int]:
         provisioned.append(kwargs)
+        return 8775, 5150
 
     monkeypatch.setattr("sump_plugin_ssh.plugin.provision_secondary", provision)
     monkeypatch.setenv("SUMP_IMAGE", "ghcr.io/cantica/correlate-sump:1.2.3")
@@ -237,20 +239,29 @@ def test_promotes_an_ssh_stream_for_the_owner_only(setup, monkeypatch) -> None:
     assert done.status_code == 200, done.text
     secondary = done.json()["secondary"]
     assert secondary["host"] == "lab" and secondary["owner"] == "alice"
-    assert secondary["sump_port"] == 8775 and secondary["promoted_at"] > 0
+    assert secondary["sump_port"] == 8775 and secondary["cut"] > 0
+    pid = plugin.parent_id()
+    assert secondary["folder"] == f"~/.correlate-sump-child-{pid}"
+    assert secondary["parent_user"] == f"parent-{pid}"
     assert provisioned[0]["owner"] == "alice"
     assert provisioned[0]["followed"] == {"containers": ["web"], "services": []}
     assert provisioned[0]["image"] == "ghcr.io/cantica/correlate-sump:1.2.3"
     assert provisioned[0]["parent_key"].startswith("ssh-ed25519 ")
     assert plugin.collection.applied[-1] == (sid, Followed())
-    assert plugin.store().secondary(sid) == secondary
+    stored = plugin.store().secondary(sid)
+    assert stored is not None and stored["id"] == secondary["id"]
+    assert stored["promoted_at"] == stored["cut"] == secondary["cut"]
     assert sid not in plugin.store().all_followed()
     assert client.post(f"/streams/{sid}/promote", json=body).status_code == 409
     # br-FED-000002: collected by its secondary, which is said on the stream.
     put = client.put(f"/streams/{sid}/followed", json={"containers": ["web"], "services": []})
     assert put.status_code == 409
     listed = {s["id"]: s for s in client.get("/streams").json()["streams"]}
-    assert listed[sid]["secondary"] == secondary and "secondary" not in listed["self"]
+    via = listed[sid]["secondary"]
+    assert {k: via[k] for k in ("id", "host", "ssh_user", "ssh_port", "sump_port")} == {
+        k: secondary[k] for k in ("id", "host", "ssh_user", "ssh_port", "sump_port")
+    }
+    assert via["state"] in ("active", "unreachable") and "secondary" not in listed["self"]
     assert client.get("/streams/self/secondary").status_code == 404
 
     class Client:
@@ -260,7 +271,7 @@ def test_promotes_an_ssh_stream_for_the_owner_only(setup, monkeypatch) -> None:
     monkeypatch.setattr(plugin, "secondary_client", lambda _sid: Client())
     status = client.get(f"/streams/{sid}/secondary").json()
     assert status == {
-        "secondary": secondary,
+        "secondary": stored_record(sid, stored),
         "reachable": False,
         "error": "the secondary is unreachable: refused",
     }

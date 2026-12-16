@@ -1,8 +1,9 @@
 """The Sump's FastAPI app (REQ-000004-sJpO9KMY Requirement 4).
 
-Serves `GET /health`, `GET /records` (br-RECORD-000003-sJpO9KMY) and
-`GET /plugins` (br-PLUGIN-000003-sJpO9KMY), runs the ingest adapter Fluent Bit
-forwards records to (br-RECORD-000001-sJpO9KMY), and loads `sump.plugins`
+Serves `GET /health`, `GET /records` (br-RECORD-000003-sJpO9KMY),
+`GET /plugins` (br-PLUGIN-000003-sJpO9KMY) and `GET /federation/info`
+(FR-000320: its version, clock and parent marker), runs the ingest adapter
+Fluent Bit forwards records to (br-RECORD-000001-sJpO9KMY), and loads `sump.plugins`
 entry points, letting them add routes; `SUMP_DISABLED_PLUGINS` and
 `SUMP_DISABLE_PLUGIN_AUTOLOAD` turn plugins off (br-PLUGIN-000002-sJpO9KMY).
 Every route but `GET /health` and the login needs a session token
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -37,7 +39,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from correlate_sump import __version__
 from correlate_sump.buckets import query_buckets
-from correlate_sump.federation import CURRENT_USER, Federated, FederatedRedis
+from correlate_sump.federation import CURRENT_USER, Federated, FederatedRedis, read_parent
 from correlate_sump.ingest import (
     DEFAULT_HOST,
     DEFAULT_PORT,
@@ -384,6 +386,16 @@ def create_app(
         return {
             "plugins": plugin_manager.report(),
             "unavailable_data_sources": runtime.unavailable_data_sources() if runtime else [],
+        }
+
+    @app.get("/federation/info")
+    async def federation_info() -> dict[str, Any]:
+        """This Sump's version, its clock (epoch ms), and its parent marker,
+        or null when it is no sub-Sump (FR-000320, br-FED-000006); any user."""
+        return {
+            "version": __version__,
+            "now": int(time.time() * 1000),
+            "parent": read_parent(data_dir_from_env(env)),
         }
 
     def _federated(source: str) -> Federated | None:

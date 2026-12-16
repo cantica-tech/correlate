@@ -11,6 +11,10 @@ segments) then works on the joined rows unchanged.
 
 A secondary that cannot be reached leaves its part out: the query answers
 with this Sump's history, and the stream says why (`GET /streams/{id}/secondary`).
+
+A sub-Sump knows it is one by the marker its parent wrote into its data
+folder at creation (`parent.json`, br-FED-000006, FR-000320): `read_parent`
+reads it, for `GET /federation/info` and to refuse making a sub-Sump of its own.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -31,8 +36,27 @@ CURRENT_USER: ContextVar[str | None] = ContextVar("CURRENT_USER", default=None)
 
 #: The prefix of every record stream's key (`ingest.stream_key`).
 KEY_PREFIX = "sump:records:"
+#: The marker a parent writes into its sub-Sump's data folder (br-FED-000006).
+PARENT_MARKER = "parent.json"
+
 #: Added to a remote entry's sequence, so its id never equals a local one.
 REMOTE_SEQ = 1 << 40
+
+
+def read_parent(data_dir: Path) -> dict[str, Any] | None:
+    """The parent marker in `data_dir` (`{parent_user, parent_id,
+    parent_version}`), or None when this Sump is no sub-Sump (FR-000320,
+    br-FED-000006). A marker that cannot be read still marks a sub-Sump: its
+    content is then `{}`, so depth stays refused."""
+    path = data_dir / PARENT_MARKER
+    if not path.exists():
+        return None
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning("federation: %s cannot be read", path)
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 @dataclass

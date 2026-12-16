@@ -1,0 +1,75 @@
+"""A parent's sub-Sumps as its API shows them (FR-000321, br-FED-000004):
+the `Child` record of `GET /children`, made from what `streams.json` keeps
+of a promoted stream's secondary and the state the parent finds it in.
+
+A secondary stored before per-parent places (no `folder`, `project`, ...)
+reads with the place every secondary had then: `~/.correlate-sump-secondary`,
+project `correlate-sump-secondary`, log input on 5150, cut at its promotion.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any
+
+from sump_plugin_ssh.promote import SECONDARY_DIR, SECONDARY_FLUENT_PORT, SECONDARY_PROJECT
+
+#: A child's states (FR-000321): the parent's in-flight work, else its last check.
+PROVISIONING = "provisioning"
+ACTIVE = "active"
+UNREACHABLE = "unreachable"
+UNINSTALLING = "uninstalling"
+
+#: What a sub-Sump answers when asked to make one (br-FED-000006, FR-000320).
+SUB_SUMP_REFUSAL = "a sub-Sump cannot create a sub-Sump"
+
+
+def child_id(stream_id: str) -> str:
+    """A child's ID: "ch-" and the first 12 hex characters of the SHA-256 of
+    its stream's ID, so the same stream always names the same child."""
+    return "ch-" + hashlib.sha256(stream_id.encode()).hexdigest()[:12]
+
+
+def stored_record(stream_id: str, stored: dict[str, Any]) -> dict[str, Any]:
+    """A stored secondary with every field a child has, the defaults of a
+    secondary made before per-parent places filled in."""
+    promoted = stored.get("promoted_at")
+    cut = stored.get("cut") or promoted
+    return {
+        **stored,
+        "id": stored.get("id") or child_id(stream_id),
+        "folder": stored.get("folder") or SECONDARY_DIR,
+        "project": stored.get("project") or SECONDARY_PROJECT,
+        "fluent_port": stored.get("fluent_port") or SECONDARY_FLUENT_PORT,
+        "cut": cut,
+        "created_at": stored.get("created_at") or promoted,
+    }
+
+
+def child_view(
+    stream_id: str,
+    record: dict[str, Any],
+    *,
+    state: str,
+    error: str | None = None,
+    version: str | None = None,
+) -> dict[str, Any]:
+    """The `Child` JSON of `GET /children` (FR-000321, design section 9.1)."""
+    return {
+        "id": record.get("id") or child_id(stream_id),
+        "stream": stream_id,
+        "host": record.get("host"),
+        "ssh_user": record.get("ssh_user"),
+        "ssh_port": record.get("ssh_port"),
+        "sump_port": record.get("sump_port"),
+        "fluent_port": record.get("fluent_port"),
+        "folder": record.get("folder"),
+        "project": record.get("project"),
+        "owner": record.get("owner"),
+        "parent_user": record.get("parent_user"),
+        "created_at": record.get("created_at"),
+        "cut": record.get("cut"),
+        "state": state,
+        "error": error,
+        "version": version,
+    }

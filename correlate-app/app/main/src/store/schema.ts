@@ -1,21 +1,31 @@
 /**
  * The project store's file, `store.yaml` (br-PROJ-000002-sJpO9KMY; design
  * `docs/design/correlate-sidebar.md` section 11.2): `schema: correlate-store`,
- * `version: 1`, the projects with stable IDs, their Sumps (each in one
+ * `version: 2`, the projects with stable IDs, their Sumps (each in one
  * project only, br-PROJ-000004), metrics and external references, the
  * session, and the record of what was migrated (br-PROJ-000003).
  *
+ * Version 2 (FR-000323-sJpO9KMY; `docs/design/hierarchical-sumps.md`
+ * section 9.4) lets a Sump be a sub-Sump: `parent` (its parent's catalog id)
+ * and `child` (the parent's id for it). A sub-Sump is in its parent's
+ * project, its parent has no parent, and it is never a project's selected
+ * Sump. A version-1 store reads as version 2 with nothing else changed.
+ *
  * Pure: reading and writing the text. Reading is strict: anything that is
- * not a version-1 store is refused with the reason, and a higher version is
- * told apart, so the caller keeps the file instead of overwriting it.
+ * not a version-1 or version-2 store is refused with the reason, and a
+ * higher version is told apart, so the caller keeps the file instead of
+ * overwriting it (br-PROJ-000002).
  */
 import { randomBytes } from "node:crypto";
 import { parse, stringify } from "yaml";
 
 /** The store's schema name. */
 export const STORE_SCHEMA = "correlate-store";
-/** The store version this app reads and writes. */
-export const STORE_VERSION = 1;
+/** The store version this app writes; it also reads version 1 (FR-000323-sJpO9KMY). */
+export const STORE_VERSION = 2;
+
+/** The oldest store version this app reads, migrated to `STORE_VERSION` as it is read. */
+export const OLDEST_STORE_VERSION = 1;
 
 /** A track's settings in the analysis view (as a `.correlator` project's). */
 export interface Track {
@@ -49,6 +59,13 @@ export interface StoreSump {
    * SSH target (`user@host`), SSH port and HTTP port; never a key.
    */
   remote?: SumpRemote;
+  /**
+   * A sub-Sump's parent: the catalog ID of a Sump of the same project, itself
+   * with no parent (FR-000323-sJpO9KMY, br-PROJ-000004).
+   */
+  parent?: string;
+  /** A sub-Sump's ID at its parent (`ch-<12 hex>`). */
+  child?: string;
 }
 
 /** A remote Sump's address, as an archive carries it. */
@@ -242,9 +259,13 @@ function project(value: unknown, n: number): StoreProject {
       streams: named(o.streams, `${name}'s streams`),
       events: named(o.events, `${name}'s events`),
       ...(o.remote == null ? {} : { remote: remote(o.remote, `${name}'s Sump ${i + 1}`) }),
+      ...(o.parent == null ? {} : { parent: str(o.parent, `${name}'s Sump ${i + 1}'s parent`) }),
+      ...(o.child == null ? {} : { child: str(o.child, `${name}'s Sump ${i + 1}'s child id`) }),
     };
   });
   const selected = p.selectedSump == null ? null : str(p.selectedSump, `${name}'s selected Sump`);
+  const problem = hierarchyProblem({ name, sumps, selectedSump: selected });
+  if (problem) throw new StoreFormatError(problem);
   return {
     id: str(p.id, `project ${n}'s id`),
     name,
@@ -271,8 +292,44 @@ function project(value: unknown, n: number): StoreProject {
   };
 }
 
-/** Read a store's text; throws `StoreFormatError` when it is not a version-1 store. */
-export function parseStore(text: string): StoreData {
+/**
+ * Why a project's Sumps break the hierarchy (FR-000323-sJpO9KMY,
+ * br-PROJ-000004): a sub-Sump whose parent is not in the same project, a
+ * parent that itself has a parent, a sub-Sump without its ID at the parent
+ * (or that ID on a Sump with no parent), or a selected Sump that has a
+ * parent. `undefined` when there is none.
+ */
+export function hierarchyProblem(
+  project: Pick<StoreProject, "name" | "sumps" | "selectedSump">,
+): string | undefined {
+  const byId = new Map(project.sumps.map((s) => [s.id, s]));
+  for (const s of project.sumps) {
+    if (s.parent === undefined) {
+      if (s.child !== undefined)
+        return `${project.name}'s Sump ${s.label} has a child id but no parent`;
+      continue;
+    }
+    if (s.child === undefined)
+      return `${project.name}'s sub-Sump ${s.label} has no child id at its parent`;
+    const parent = byId.get(s.parent);
+    if (!parent)
+      return `${project.name}'s sub-Sump ${s.label} has its parent ${s.parent} outside the project`;
+    if (parent.id === s.id) return `${project.name}'s sub-Sump ${s.label} is its own parent`;
+    if (parent.parent !== undefined)
+      return `${project.name}'s sub-Sump ${s.label} has a parent, ${parent.label}, that itself has a parent`;
+  }
+  const selected = project.selectedSump ? byId.get(project.selectedSump) : undefined;
+  if (selected?.parent !== undefined)
+    return `${project.name}'s selected Sump ${selected.label} is a sub-Sump`;
+  return undefined;
+}
+
+/**
+ * Read a store's text, and the version it was written as (1 is migrated to
+ * 2 as it is read, nothing else changing; FR-000323-sJpO9KMY). Throws
+ * `StoreFormatError` when it is not a store this app reads.
+ */
+export function parseStoreVersioned(text: string): { data: StoreData; from: number } {
   let raw: unknown;
   try {
     raw = parse(text, { uniqueKeys: true, maxAliasCount: 0 });
@@ -285,8 +342,11 @@ export function parseStore(text: string): StoreData {
     throw new StoreFormatError("its version is not a number");
   if (r.version > STORE_VERSION)
     throw new StoreFormatError(`made by a newer correlate-app (version ${r.version})`, true);
-  if (r.version !== STORE_VERSION)
-    throw new StoreFormatError(`version ${r.version} is not read (${STORE_VERSION} is)`);
+  if (r.version < OLDEST_STORE_VERSION)
+    throw new StoreFormatError(
+      `version ${r.version} is not read (${OLDEST_STORE_VERSION} to ${STORE_VERSION} are)`,
+    );
+  const from = r.version;
   const projects = list(r.projects, "projects").map((p, i) => project(p, i + 1));
   const ids = new Set<string>();
   const sumps = new Map<string, string>();
@@ -308,7 +368,7 @@ export function parseStore(text: string): StoreData {
     return [tab];
   }) as StoreTab[];
   const active = Number(sess.active ?? 0);
-  return {
+  const data: StoreData = {
     schema: STORE_SCHEMA,
     version: STORE_VERSION,
     projects,
@@ -336,6 +396,15 @@ export function parseStore(text: string): StoreData {
       };
     }),
   };
+  return { data, from };
+}
+
+/**
+ * Read a store's text (version 1 or 2, read as 2); throws `StoreFormatError`
+ * when it is not a store this app reads.
+ */
+export function parseStore(text: string): StoreData {
+  return parseStoreVersioned(text).data;
 }
 
 /** A store's text: plain YAML 1.2, no custom tags or aliases. */

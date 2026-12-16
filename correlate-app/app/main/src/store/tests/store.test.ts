@@ -404,3 +404,98 @@ describe("br-PROJ-000006-sJpO9KMY: interrupted moves", () => {
     expect(writeStore(store.snapshot())).toBe(storeText());
   });
 });
+
+describe("TEST-000323-sJpO9KMY: store version 2 and sub-Sumps (FR-000323-sJpO9KMY)", () => {
+  const child = (id: string, parent: string) => ({
+    ...sump(id),
+    label: `${id} (sub-Sump)`,
+    parent,
+    child: `ch-${id}`,
+  });
+
+  it("TEST-000323-sJpO9KMY: reads a version-1 store and writes it back as version 2, nothing else changed", () => {
+    const { store } = open();
+    const p = store.create("Payments");
+    store.addSump(p.id, sump("gateway"));
+    store.save();
+    const v2 = storeText();
+    writeFileSync(path.join(dir, "store.yaml"), v2.replace("version: 2", "version: 1"));
+    const { store: again, problems } = open();
+    expect(problems).toEqual([]);
+    expect(storeText()).toBe(v2);
+    expect(again.get(p.id)?.sumps.map((s) => s.id)).toEqual(["gateway"]);
+  });
+
+  it("TEST-000323-sJpO9KMY: read-only, a version-1 store is read but not written", () => {
+    const { store } = open();
+    store.create("Payments");
+    const v1 = storeText().replace("version: 2", "version: 1");
+    writeFileSync(path.join(dir, "store.yaml"), v1);
+    const { store: again } = open(undefined, true);
+    expect(again.list().map((p) => p.name)).toEqual(["Payments"]);
+    expect(storeText()).toBe(v1);
+  });
+
+  it("TEST-000323-sJpO9KMY: keeps a sub-Sump under its parent, never selecting it", () => {
+    const { store } = open();
+    const p = store.create("Payments");
+    store.addSump(p.id, sump("gateway"));
+    store.addSump(p.id, child("web1", "gateway"));
+    store.save();
+    const again = open().store.get(p.id);
+    expect(again?.sumps.find((s) => s.id === "web1")).toMatchObject({
+      parent: "gateway",
+      child: "ch-web1",
+    });
+    expect(again?.selectedSump).toBe("gateway");
+  });
+
+  it("TEST-000323-sJpO9KMY: refuses a sub-Sump whose parent is not in the project", () => {
+    const { store } = open();
+    const p = store.create("Payments");
+    expect(() => store.addSump(p.id, child("web1", "gateway"))).toThrow(
+      /parent gateway outside the project/,
+    );
+    expect(store.get(p.id)?.sumps).toEqual([]);
+  });
+
+  it("TEST-000323-sJpO9KMY: refuses a parent that has a parent, and a sub-Sump selected, writing nothing", () => {
+    const { store } = open();
+    const p = store.create("Payments");
+    store.addSump(p.id, sump("gateway"));
+    store.addSump(p.id, child("web1", "gateway"));
+    store.save();
+    const before = storeText();
+    expect(() => store.addSump(p.id, child("web2", "web1"))).toThrow(/itself has a parent/);
+    expect(() => store.update(p.id, (x) => ({ ...x, selectedSump: "web1" }))).toThrow(
+      /is a sub-Sump/,
+    );
+    // Removing the parent alone would leave its sub-Sump without one: refused.
+    expect(() => store.commitSump(p.id, "gateway", () => null)).toThrow(/outside the project/);
+    expect(storeText()).toBe(before);
+  });
+
+  it("TEST-000323-sJpO9KMY: when the selected Sump leaves, the next selected is never a sub-Sump", () => {
+    const { store } = open();
+    const p = store.create("Payments");
+    store.addSump(p.id, sump("gateway"));
+    store.addSump(p.id, child("web1", "gateway"));
+    store.addSump(p.id, sump("other"));
+    store.save();
+    store.commitSumps(p.id, (sumps) => sumps.filter((s) => s.id !== "web1"));
+    store.commitSump(p.id, "gateway", () => null);
+    expect(store.get(p.id)?.selectedSump).toBe("other");
+  });
+
+  it("TEST-000323-sJpO9KMY: a deleted project's project.yaml keeps its sub-Sump with its parent's place", () => {
+    const { store } = open();
+    const p = store.create("Payments");
+    store.addSump(p.id, sump("gateway"));
+    store.addSump(p.id, child("web1", "gateway"));
+    store.save();
+    const orphan = store.remove(p.id);
+    const yaml = readFileSync(path.join(orphan, PROJECT_YAML), "utf8");
+    expect(yaml).toContain("parent: 0");
+    expect(yaml).toContain("child: ch-web1");
+  });
+});

@@ -114,8 +114,11 @@ const {
   request,
   registerPromoteIpc,
   identityPublicKey,
-  joinCatalog,
-  PROMOTE_TIMEOUT_MS,
+  joinChild,
+  ChildReports,
+  childrenOf,
+  childHostState,
+  uninstallFailure,
 } = require("./main/dist/main.cjs");
 
 /** Each window's active Sump (br-SUMP-000010); set once the app is ready. */
@@ -372,6 +375,23 @@ app.whenReady().then(() => {
   const afterConnect = () => auditor?.soon();
   const relogin = reloginWith(vault, sumps, tokens, process.env, catalog, lifecycle, afterConnect);
   registerSumpIpc(ipcMain, sumps, tokens, relogin, activeSumps, lifecycle);
+  // Sub-Sumps' states, from their parents' GET /children, read by the health
+  // probe; a listed one the catalog does not know joins it, and its parent's
+  // project if in none (FR-000324, br-SUMP-000011 as narrowed).
+  const childReports = catalog
+    ? new ChildReports({
+        catalog,
+        lifecycle,
+        adopt: (entry, parentId) => {
+          if (workspace?.adoptChild(parentId, entry.childId, entry.id, entry.name))
+            storeChanged?.();
+        },
+        changed: () => storeChanged?.(),
+        logger: console,
+      })
+    : undefined;
+  /** The store's view has changed; set once the workspace exists. */
+  let storeChanged = null;
   // Each window's active data stream, on its active Sump (REQ-000027). A
   // recording is bound to the Sump and stream it started on: switching
   // never abandons it (br-REC-000001 as narrowed 2026-12-15, REQ-000079), so
@@ -462,7 +482,8 @@ app.whenReady().then(() => {
       const state = recording.state();
       return state.status === "idle" ? null : (state.target?.sump ?? null);
     },
-    sumpState: (id) => lifecycle.get(id),
+    // A sub-Sump's state is its parent's report, "unknown" while the parent is silent (FR-000324).
+    sumpState: (id) => childReports?.shown(id) ?? lifecycle.get(id),
     // The main window's Sump, for adding it to a project (REQ-000086).
     windowSump: () => {
       const id = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.id : null;
@@ -470,7 +491,7 @@ app.whenReady().then(() => {
     },
     sumpLabel,
   });
-  const storeChanged = () => broadcast(STORE_CHANGED_EVENT, workspace.view());
+  storeChanged = () => broadcast(STORE_CHANGED_EVENT, workspace.view());
   // The tabs of the last run (REQ-000080): those whose project or file is
   // gone left out, said once.
   for (const text of workspace.restoreTabs()) notifications.add(text);
@@ -502,11 +523,19 @@ app.whenReady().then(() => {
         value: {
           streams: (streams.value?.streams ?? []).map((s) => ({ id: s.id, name: s.label ?? s.id })),
           events: (events.value?.events ?? []).map((e) => ({ id: e.id, name: e.name ?? e.id })),
+          // The streams a sub-Sump collects: "via <host> (sub-Sump)" (FR-000324).
+          via: Object.fromEntries(
+            (streams.value?.streams ?? [])
+              .filter((s) => typeof s.secondary?.host === "string")
+              .map((s) => [s.id, s.secondary.host]),
+          ),
         },
       };
     },
     // Not a Sump that does not answer, is retired, or is being uninstalled.
     canAsk: (sump) => {
+      // A sub-Sump is asked through its parent only (br-PROJ-000008 as narrowed).
+      if (catalog?.get(sump)?.kind === "child") return false;
       const state = lifecycle.get(sump)?.state;
       if (state && state !== "active") return false;
       return (
@@ -678,7 +707,7 @@ app.whenReady().then(() => {
       },
       uninstall: async (sump) => {
         const r = await uninstallSump(remoteCtx, sump, { confirmed: true });
-        return r.ok ? { ok: true } : { ok: false, message: r.message ?? "it failed" };
+        return r.ok ? { ok: true } : { ok: false, message: uninstallFailure(r) || "it failed" };
       },
       changed: storeChanged,
       nameOf: (sump) => catalog.get(sump)?.name,
@@ -863,8 +892,21 @@ app.whenReady().then(() => {
         Boolean(catalog?.get(marker.target.sump) ?? marker.target.sump === "local"),
       );
   });
-  // A Sump a window is on is probed every 5 s, the others every 30 s.
-  const probe = new HealthProbe(lifecycle, sumps, { inUse: () => activeSumps.inUse() });
+  // A Sump a window is on is probed every 5 s, the others every 30 s; each
+  // probed Sump's GET /children gives its sub-Sumps' states (FR-000324).
+  const probe = new HealthProbe(lifecycle, sumps, {
+    inUse: () => activeSumps.inUse(),
+    children: childReports && {
+      isChild: (id) => catalog?.get(id)?.kind === "child",
+      report: (parentId, children) => childReports.report(parentId, children),
+      read: async (parentId) => {
+        const r = await askSump(parentId, "/children");
+        if (r.ok) return childrenOf(r.value);
+        // A Sump older than sub-Sumps has no such route: it has none.
+        return r.error.kind === "http" && r.error.status === 404 ? [] : null;
+      },
+    },
+  });
   probe.start();
   // The lists of the panels' Sumps now and every 60 s (REQ-000072); an
   // uninstall a stop cut off finished, put back or kept (REQ-000071).
@@ -874,6 +916,11 @@ app.whenReady().then(() => {
     hostState: async (id) => {
       const entry = catalog?.get(id);
       if (!entry) return "gone";
+      // A sub-Sump: asked of its parent, never reached directly (FR-000322).
+      if (entry.kind === "child")
+        return childHostState(
+          await askSump(entry.parentId, `/children/${encodeURIComponent(entry.childId)}`),
+        );
       const seen = await probeSump(
         { catalog, vault, forwards, connect: connectSsh },
         entry,
@@ -904,6 +951,8 @@ app.whenReady().then(() => {
     forwards,
     afterConnect,
     audit: auditor ? () => auditor.run() : undefined,
+    // A Sump asked through its session: a sub-Sump's parent (FR-000322).
+    sumpCall: (message) => handleSumpRequest(message, sumps, tokens, relogin, undefined, lifecycle),
   };
   // The New Sump dialog's file choosers (REQ-058): an SSH key, or a Sump image file.
   registerProvisionIpc(ipcMain, remoteCtx, {
@@ -944,8 +993,9 @@ app.whenReady().then(() => {
       },
     },
   });
-  // Promote… (REQ-052): the window's Sump promotes a stream; the secondary
-  // joins the catalog through this app's own first connect.
+  // Create Sub-Sump on This Host… (FR-000324): the window's Sump creates a
+  // sub-Sump for a stream, after the user's consent; it joins the catalog and
+  // the store under its parent, with no connection of the app's own.
   registerPromoteIpc(ipcMain, (event) => ({
     sump: () => {
       const id = activeSumps.get(event.sender.id);
@@ -958,7 +1008,19 @@ app.whenReady().then(() => {
     },
     post: (sump, path, body) =>
       request(sump, "POST", path, { body, timeoutMs: PROMOTE_TIMEOUT_MS }),
-    join: (secondary) => joinCatalog(remoteCtx, secondary),
+    join: (parentId, child) =>
+      joinChild(
+        {
+          catalog,
+          lifecycle,
+          adopt: (entry, parent) => {
+            if (workspace?.adoptChild(parent, entry.childId, entry.id, entry.name))
+              storeChanged?.();
+          },
+        },
+        parentId,
+        child,
+      ),
   }));
   // The passphrase's derived key lives only for the session.
   // Events' firings, from every Sump the app is logged in to (REQ-046, D7):

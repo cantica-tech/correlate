@@ -104,23 +104,31 @@ interface Confirming {
 
 /**
  * The project a row is in: `p:<id>`, `p:<id>/…`, and `<kind>:<id>:…` for a
- * Sump (`s`), its Data Streams (`ds`) and Events (`es`) nodes, a stream
- * (`st`), an event (`ev`), a folder (`f`) or a file (`m`, `x`).
+ * Sump (`s`), its Data Streams (`ds`), Events (`es`) and Sub-Sumps (`ss`)
+ * nodes, a sub-Sump (`cs`), a stream (`st`), an event (`ev`), a folder (`f`)
+ * or a file (`m`, `x`).
  */
 export function projectOfRow(row: string): string | null {
-  const m = /^(?:p:([^/]+)|(?:s|ds|es|st|ev|f|m|x):([^:]+):)/.exec(row);
+  const m = /^(?:p:([^/]+)|(?:s|ds|es|ss|cs|st|ev|f|m|x):([^:]+):)/.exec(row);
   return m ? (m[1] ?? m[2] ?? null) : null;
 }
 
-/** A Sump node's parts: its kind, project, Sump, and stream or event ID. */
+/** A Sump node's kind: the Sump, its groups, a stream or event, a sub-Sump (FR-000324-sJpO9KMY). */
+export type SumpRowKind = "s" | "ds" | "es" | "ss" | "cs" | "st" | "ev";
+
+/**
+ * A Sump node's parts: its kind, project, Sump, and stream or event ID. For
+ * the Sub-Sumps group (`ss`) the Sump is the parent; for a sub-Sump (`cs`)
+ * it is the sub-Sump itself.
+ */
 export function sumpRow(
   row: string,
-): { kind: "s" | "ds" | "es" | "st" | "ev"; project: string; sump: string; item?: string } | null {
-  const m = /^(s|ds|es|st|ev):([^:]+):([^:]+)(?::(.+))?$/.exec(row);
+): { kind: SumpRowKind; project: string; sump: string; item?: string } | null {
+  const m = /^(s|ds|es|ss|cs|st|ev):([^:]+):([^:]+)(?::(.+))?$/.exec(row);
   if (!m) return null;
   const [, kind, project, sump, item] = m;
   return {
-    kind: kind as "s" | "ds" | "es" | "st" | "ev",
+    kind: kind as SumpRowKind,
     project: project as string,
     sump: sump as string,
     ...(item === undefined ? {} : { item }),
@@ -149,6 +157,24 @@ function sumpMark(s: PanelSumpView): { mark?: string; state?: string } {
   return { mark, state: parts.length > 0 ? parts.join("; ") : undefined };
 }
 
+/**
+ * A sub-Sump's mark and state (FR-000324-sJpO9KMY), with the sidebar's marks:
+ * none when active; ⚠ grey with the parent's reason when unreachable; the
+ * spinner while provisioning or uninstalling; grey "unknown" while its
+ * parent does not answer.
+ */
+export function childMark(s: PanelSumpView): { mark?: string; state?: string; muted?: boolean } {
+  if (s.state === "uninstalling") return { mark: "⏳", state: "uninstalling" };
+  if (s.state === "needs-reconnect")
+    return { mark: "⚠", state: "needs reconnecting, through its parent", muted: true };
+  if (s.live === "provisioning") return { mark: "⏳", state: "provisioning" };
+  if (s.live === "uninstalling") return { mark: "⏳", state: "uninstalling" };
+  if (s.live === "unreachable")
+    return { mark: "⚠", state: `unreachable: ${s.reason ?? s.problem ?? ""}`, muted: true };
+  if (s.live === "active") return {};
+  return { state: s.reason ? `unknown: ${s.reason}` : "unknown", muted: true };
+}
+
 /** A Sump's data streams or events as rows. */
 function namedItems(
   list: readonly PanelNamedView[],
@@ -160,6 +186,7 @@ function namedItems(
     id: row(n.id),
     icon,
     label: n.name,
+    ...(n.via ? { detail: n.via } : {}),
     mark: n.disabled ? "⊘" : undefined,
     state: n.disabled ? `disabled: ${n.disabled}` : stale ? "last known" : undefined,
     dim: Boolean(n.disabled) || stale,
@@ -199,6 +226,26 @@ function nodeItems(
   );
 }
 
+/** A parent Sump's Sub-Sumps group (FR-000324-sJpO9KMY); none when it has no sub-Sump. */
+function subSumpsGroup(panel: PanelView, parent: PanelSumpView): TreeItem[] {
+  const children = panel.sumps.filter((c) => c.parent === parent.id);
+  if (children.length === 0) return [];
+  return [
+    {
+      id: `ss:${panel.id}:${parent.id}`,
+      icon: "sidebar-sources",
+      label: "Sub-Sumps",
+      // A sub-Sump node has no children of its own.
+      children: children.map((c) => ({
+        id: `cs:${panel.id}:${c.id}`,
+        icon: "sump" as const,
+        label: c.label,
+        ...childMark(c),
+      })),
+    },
+  ];
+}
+
 /** A project's tree. */
 function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[] {
   return [
@@ -214,37 +261,40 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
           id: `p:${panel.id}/sumps`,
           icon: "sidebar-sources",
           label: "Log Sumps",
-          children: panel.sumps.map((s) => ({
-            id: `s:${panel.id}:${s.id}`,
-            icon: "sump" as const,
-            label: s.label,
-            ...sumpMark(s),
-            dim: s.state === "uninstalling" || s.problem !== null,
-            children: [
-              {
-                id: `ds:${panel.id}:${s.id}`,
-                icon: "data-stream" as const,
-                label: "Data Streams",
-                children: namedItems(
-                  s.streams,
-                  (id) => `st:${panel.id}:${s.id}:${id}`,
-                  s.stale,
-                  "stream",
-                ),
-              },
-              {
-                id: `es:${panel.id}:${s.id}`,
-                icon: "events" as const,
-                label: "Events",
-                children: namedItems(
-                  s.events,
-                  (id) => `ev:${panel.id}:${s.id}:${id}`,
-                  s.stale,
-                  "create-event",
-                ),
-              },
-            ],
-          })),
+          children: panel.sumps
+            .filter((s) => s.parent === undefined)
+            .map((s) => ({
+              id: `s:${panel.id}:${s.id}`,
+              icon: "sump" as const,
+              label: s.label,
+              ...sumpMark(s),
+              dim: s.state === "uninstalling" || s.problem !== null,
+              children: [
+                {
+                  id: `ds:${panel.id}:${s.id}`,
+                  icon: "data-stream" as const,
+                  label: "Data Streams",
+                  children: namedItems(
+                    s.streams,
+                    (id) => `st:${panel.id}:${s.id}:${id}`,
+                    s.stale,
+                    "stream",
+                  ),
+                },
+                {
+                  id: `es:${panel.id}:${s.id}`,
+                  icon: "events" as const,
+                  label: "Events",
+                  children: namedItems(
+                    s.events,
+                    (id) => `ev:${panel.id}:${s.id}:${id}`,
+                    s.stale,
+                    "create-event",
+                  ),
+                },
+                ...subSumpsGroup(panel, s),
+              ],
+            })),
         },
         {
           id: `p:${panel.id}/metrics`,
@@ -657,6 +707,41 @@ export function ProjectsArea({
       back: `s:${panel.id}:${sump.id}`,
     });
   };
+  /**
+   * Delete Sub-Sump… (FR-000322-sJpO9KMY): after a confirmation, the node is
+   * marked uninstalling and its parent asked to uninstall it; it leaves the
+   * project once the parent says it is gone, and stays, with the step and
+   * whether its container remains, otherwise.
+   */
+  const askDeleteChild = (panel: PanelView, child: PanelSumpView) => {
+    if (!writable) return say(why);
+    if (child.state === "uninstalling") return say(`${child.label} is already being uninstalled.`);
+    const parent = panel.sumps.find((s) => s.id === child.parent)?.label ?? "its parent";
+    const imported = child.state === "needs-reconnect";
+    setConfirming({
+      title: `Delete ${child.label}?`,
+      steps: imported
+        ? [
+            `${child.label} came in with an imported project and was never connected here, so nothing is uninstalled from its host.`,
+            `${child.label} leaves ${panel.name}.`,
+          ]
+        : [
+            `${parent} uninstalls ${child.label} from its host: its container, image and data are removed, and its folder deleted.`,
+            `${parent} collects the stream itself again.`,
+            `${child.label} leaves ${panel.name}.`,
+          ],
+      button: `Delete ${child.label}`,
+      run: async () => {
+        if (!store?.deleteSump) return say("Deleting a sub-Sump is not available here.");
+        if (!imported) say(`Asking ${parent} to uninstall ${child.label}…`);
+        const answer = await store.deleteSump(child.id);
+        setView(answer.view);
+        if (answer.message) say(answer.message);
+        focusRow(answer.ok ? `s:${panel.id}:${child.parent ?? ""}` : `cs:${panel.id}:${child.id}`);
+      },
+      back: `cs:${panel.id}:${child.id}`,
+    });
+  };
   /** Delete Event…: asked of its Sump from here, then the Sump asked again. */
   const askDeleteEvent = (panel: PanelView, sump: PanelSumpView, event: PanelNamedView) =>
     setConfirming({
@@ -955,6 +1040,30 @@ export function ProjectsArea({
     ];
   };
 
+  /**
+   * A sub-Sump node's menu (FR-000322-sJpO9KMY): Delete Sub-Sump…, red and
+   * last. (Update… and Detach… come with a later phase.)
+   */
+  const childEntries = (panel: PanelView, child: PanelSumpView): MenuEntry[] => {
+    const busy = child.state === "uninstalling" ? `${child.label} is being uninstalled` : undefined;
+    const parent = panel.sumps.find((s) => s.id === child.parent)?.label ?? "its parent";
+    return [
+      {
+        label: "Delete Sub-Sump…",
+        danger: true,
+        disabled: Boolean(busy) || !writable,
+        title:
+          busy ??
+          (!writable
+            ? why
+            : child.state === "needs-reconnect"
+              ? `${child.label} leaves ${panel.name}; nothing is uninstalled`
+              : `${parent} uninstalls ${child.label} from its host; it leaves ${panel.name}`),
+        onSelect: () => askDeleteChild(panel, child),
+      },
+    ];
+  };
+
   /** The menu of a row, and what it is called; null for rows without one. */
   const menuFor = (row: string): { label: string; entries: MenuEntry[] } | null => {
     const files = explorer.menuFor(row);
@@ -968,6 +1077,9 @@ export function ProjectsArea({
       const target = { sump: sump.id };
       if (parts.kind === "s")
         return { label: `Sump ${sump.label}`, entries: sumpEntries(panel, sump) };
+      if (parts.kind === "cs")
+        return { label: `Sub-Sump ${sump.label}`, entries: childEntries(panel, sump) };
+      if (parts.kind === "ss") return null;
       if (parts.kind === "ds")
         return {
           label: `Data Streams of ${sump.label}`,
@@ -1022,8 +1134,11 @@ export function ProjectsArea({
             },
             "separator",
             {
-              label: "Promote to a Secondary Sump…",
-              title: "Make this stream's host a Sump of its own",
+              label: "Create Sub-Sump on This Host…",
+              disabled: Boolean(item.via),
+              title: item.via
+                ? `This stream already has a sub-Sump: it is collected ${item.via}`
+                : "Install a Sump on this stream's host, under this Sump; you are asked first",
               onSelect: () => node("promote-data-stream", { sump: sump.id, stream: item.id }),
             },
           ],
@@ -1073,6 +1188,7 @@ export function ProjectsArea({
     if (!n) return;
     const { parts, panel, sump, item } = n;
     if (parts.kind === "s") return askDeleteSump(panel, sump);
+    if (parts.kind === "cs") return askDeleteChild(panel, sump);
     if (!item) return;
     if (item.disabled) return askForget(sump, parts.kind === "st" ? "stream" : "event", item, row);
     if (parts.kind === "st") return node("remove-data-stream", { sump: sump.id, stream: item.id });

@@ -1059,6 +1059,20 @@
   margin-left: auto;
   color: var(--muted);
 }
+/* A stream a sub-Sump collects: "via web1 (sub-Sump)" after its name (FR-000324-sJpO9KMY). */
+#action-bar .pn-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 0.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+/* A sub-Sump not known or not usable: grey, not struck through (FR-000324-sJpO9KMY). */
+#action-bar .pn-row[data-muted="true"] .pn-label {
+  color: var(--muted);
+}
 #action-bar .pn-shield {
   position: absolute;
   inset: 0;

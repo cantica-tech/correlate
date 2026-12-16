@@ -181,3 +181,62 @@ describe("br-SUMP-000002-sJpO9KMY: an uninstalled local Sump is kept as history"
     expect(entryProblem({ ...a, hostKey: "MD5:aa" })).toContain("hostKey");
   });
 });
+
+describe("TEST-000323-sJpO9KMY: a sub-Sump in the catalog (FR-000323-sJpO9KMY)", () => {
+  const child = { parentId: "gw", childId: "ch-5e1a9c03b7d2", host: "web1", sumpPort: 8775 };
+
+  it("TEST-000323-sJpO9KMY: records a sub-Sump under its parent, with no SSH target or key, once", () => {
+    const c = catalog();
+    const parent = c.recordConnect({ ...remote, id: "gw" }, T1);
+    const first = c.recordChild(child, T1);
+    expect(first).toMatchObject({
+      kind: "child",
+      name: "web1 (sub-Sump)",
+      parentId: parent.id,
+      childId: "ch-5e1a9c03b7d2",
+      host: "web1",
+      sumpPort: 8775,
+    });
+    expect(first.sshTarget).toBeUndefined();
+    expect(first.sshKeyId).toBeUndefined();
+    const again = c.recordChild({ ...child, sumpPort: 8776 }, T2);
+    expect(again.id).toBe(first.id);
+    expect(again).toMatchObject({ sumpPort: 8776, addedAt: T1.toISOString() });
+    expect(c.childOf("gw", "ch-5e1a9c03b7d2")?.id).toBe(first.id);
+    expect(c.childrenOf("gw").map((e) => e.id)).toEqual([first.id]);
+    // Retired, it stays history; the same child id reported again is a new entry.
+    c.retire(first.id, T2);
+    expect(c.childrenOf("gw")).toEqual([]);
+    expect(c.recordChild(child, T2).id).not.toBe(first.id);
+  });
+
+  it.each([
+    ["no parentId", { parentId: undefined }, "needs parentId"],
+    ["no childId", { childId: undefined }, "needs childId"],
+    ["an SSH target", { sshTarget: "ops@web1" }, "no SSH target"],
+    ["an SSH key", { sshKeyId: "identity" }, "no SSH target"],
+    ["a pinned host key", { hostKey: "SHA256:abc" }, "no SSH target"],
+  ])("TEST-000323-sJpO9KMY: entryProblem refuses a sub-Sump with %s", (_what, patch, why) => {
+    const base = {
+      id: "c-1",
+      name: "web1 (sub-Sump)",
+      kind: "child",
+      sumpPort: 8775,
+      parentId: "gw",
+      childId: "ch-1",
+      host: "web1",
+      addedAt: T1.toISOString(),
+      lastConnectedAt: T1.toISOString(),
+    };
+    expect(entryProblem(base)).toBeUndefined();
+    expect(entryProblem({ ...base, ...patch })).toContain(why);
+  });
+
+  it("TEST-000323-sJpO9KMY: entryProblem refuses a parent on a Sump that is not a sub-Sump", () => {
+    const c = catalog();
+    const a = c.recordConnect(remote, T1);
+    expect(entryProblem({ ...a, parentId: "gw" })).toBe("only a sub-Sump has a parent");
+    expect(entryProblem({ ...a, childId: "ch-1" })).toBe("only a sub-Sump has a parent");
+    expect(entryProblem({ ...a, kind: "other" })).toContain("local, remote or child");
+  });
+});

@@ -200,11 +200,23 @@ class StreamStore:
         found = self._secondaries.get(stream_id)
         return dict(found) if found else None
 
+    def secondaries(self) -> dict[str, dict[str, Any]]:
+        """Every promoted stream's secondary, by stream ID (FR-000321)."""
+        return {sid: dict(found) for sid, found in self._secondaries.items()}
+
     def set_secondary(self, stream_id: str, secondary: dict[str, Any]) -> None:
         """Keep the stream's secondary: from now on it collects the stream."""
         with self._lock:
             self._secondaries[stream_id] = dict(secondary)
             self._save()
+
+    def forget_secondary(self, stream_id: str) -> dict[str, Any] | None:
+        """Forget the stream's secondary, once uninstalled (br-FED-000008,
+        FR-000322): from now on this Sump collects the stream again."""
+        with self._lock:
+            found = self._secondaries.pop(stream_id, None)
+            self._save()
+        return found
 
     def set_followed(self, stream_id: str, followed: Followed) -> Followed:
         """Make `stream_id`'s followed set exactly `followed`, saved before it returns."""

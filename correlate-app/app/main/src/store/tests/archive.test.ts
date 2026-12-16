@@ -248,3 +248,45 @@ describe("REQ-000074-sJpO9KMY: Import Project…", () => {
     expect(existsSync(path.join(s.metrics.root, ".partial-import-abcd"))).toBe(false);
   });
 });
+
+describe("TEST-000323-sJpO9KMY: a sub-Sump travels with its parent in an archive", () => {
+  it("TEST-000323-sJpO9KMY: exports it with its parent's place, and imports it under the imported parent", () => {
+    const s = store();
+    const p = s.create("Payments");
+    s.addSump(p.id, { id: "gw", label: "deploy@gw", state: "active", streams: [], events: [] });
+    s.addSump(p.id, {
+      id: "web1",
+      label: "web1 (sub-Sump)",
+      state: "active",
+      streams: [],
+      events: [],
+      parent: "gw",
+      child: "ch-1",
+    });
+    const target = path.join(dir, "payments.zip");
+    writeArchive(planExport(s, p.id), target, (id) => (id === "gw" ? REMOTE : undefined));
+    expect(checkArchive(target).definition?.sumps).toEqual([
+      { label: "deploy@gw", remote: REMOTE, streams: [], events: [] },
+      { label: "web1 (sub-Sump)", streams: [], events: [], parent: 0, child: "ch-1" },
+    ]);
+    const answer = importArchive(store("b"), target);
+    if (!answer.ok) throw new Error(answer.reason);
+    const [parent, child] = answer.project.sumps;
+    expect(child).toMatchObject({
+      label: "web1 (sub-Sump)",
+      state: "needs-reconnect",
+      parent: parent?.id,
+      child: "ch-1",
+    });
+    expect(child?.remote).toBeUndefined();
+  });
+
+  it("TEST-000323-sJpO9KMY: refuses an archive whose sub-Sump has no parent in it", () => {
+    const file = archive({
+      "project.yaml": `schema: correlate-project\nversion: 1\nname: Payments\nsumps:\n  - label: web1\n    parent: 3\n    child: ch-1\nmetrics: []\n`,
+    });
+    const other = store("c");
+    expect(() => importArchive(other, file)).toThrow(/no parent in the archive/);
+    expect(other.list()).toEqual([]);
+  });
+});

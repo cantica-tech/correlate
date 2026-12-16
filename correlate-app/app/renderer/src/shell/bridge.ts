@@ -49,22 +49,42 @@ export interface ListedSump {
 /** What a switch answers: done, refused, or a confirmation needed first. */
 export type SwitchResult = { ok: true; id: string } | { ok: false; step: string; message: string };
 
-/** A secondary Sump, as its parent keeps it (REQ-000052-sJpO9KMY). */
+/**
+ * A promoted stream's sub-Sump, as its parent's `GET /streams` gives it
+ * (REQ-000052-sJpO9KMY; FR-000324-sJpO9KMY: now with its child `id` and
+ * `state`); the other fields come from Sumps older than sub-Sumps.
+ */
 export interface SecondaryInfo {
   host: string;
-  ssh_port: number;
-  ssh_user: string;
-  sump_port: number;
-  owner: string;
-  parent_user: string;
-  promoted_at: number;
+  id?: string;
+  state?: string;
+  ssh_port?: number;
+  ssh_user?: string;
+  sump_port?: number;
+  owner?: string;
+  parent_user?: string;
+  promoted_at?: number;
 }
 
-/** What Promote answers: the secondary, and whether it joined the catalog. */
+/** A sub-Sump, as its parent answers `POST /children` (FR-000324-sJpO9KMY). */
+export interface ChildInfo {
+  id: string;
+  stream: string;
+  host: string;
+  ssh_user: string;
+  ssh_port: number;
+  sump_port: number;
+  folder?: string;
+  state: string;
+  error: string | null;
+  version: string | null;
+}
+
+/** What Create Sub-Sump answers: the sub-Sump, and whether it joined the catalog. */
 export type PromoteResult =
   | {
       ok: true;
-      secondary: SecondaryInfo;
+      child: ChildInfo;
       catalog: { ok: true; id: string; name: string } | { ok: false; message: string };
     }
   | { ok: false; message: string };
@@ -235,6 +255,14 @@ export interface PanelSumpView {
   events: PanelNamedView[];
   /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
   remote?: { target: string; sshPort: number; sumpPort: number };
+  /**
+   * A sub-Sump's parent (FR-000324-sJpO9KMY): drawn in the parent's
+   * Sub-Sumps group; `live` is then the parent's report (`provisioning`,
+   * `active`, `unreachable`, `uninstalling`) or `unknown`.
+   */
+  parent?: string;
+  /** Why a sub-Sump is in its state, as its parent says. */
+  reason?: string;
 }
 
 /** A Sump's data stream or event (Phase 3, REQ-000069-sJpO9KMY). */
@@ -243,6 +271,8 @@ export interface PanelNamedView {
   name: string;
   /** Why it is disabled: its Sump answered without it (br-PROJ-000008). */
   disabled?: string;
+  /** A stream a sub-Sump collects: "via <host> (sub-Sump)" (FR-000324-sJpO9KMY). */
+  via?: string;
 }
 
 /** What the project panels ask of the window that shows the live view (Phase 3). */
@@ -357,7 +387,7 @@ export interface ShellBridge {
       stream: string,
       confirmed?: boolean,
     ): Promise<{ ok: boolean; step?: string; message?: string }>;
-    /** Promote an SSH stream to a secondary Sump on its host (REQ-000052-sJpO9KMY). */
+    /** Create a sub-Sump on an SSH stream's host, after the user's consent (FR-000324-sJpO9KMY). */
     promote?(stream: string): Promise<PromoteResult>;
   };
   /** The analysis view's open files (REQ-000033-sJpO9KMY, REQ-000034-sJpO9KMY). */

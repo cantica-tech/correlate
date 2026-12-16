@@ -30,9 +30,12 @@ import {
 import { checkName, freeName, nameKey } from "./names.js";
 import {
   emptyStore,
+  hierarchyProblem,
   type MigrationRecord,
   newId,
   parseStore,
+  parseStoreVersioned,
+  STORE_VERSION,
   type StoreData,
   type StoreFormatError,
   type StoreMetric,
@@ -138,8 +141,12 @@ export class ProjectStore {
     if (existsSync(this.file)) {
       const text = readFileSync(this.file, "utf8");
       try {
-        this.committed = parseStore(text);
+        const { data, from } = parseStoreVersioned(text);
+        this.committed = data;
         this.lastText = text;
+        // An older version is written back as this one, nothing else changed
+        // (FR-000323-sJpO9KMY); read-only, it is only read as it.
+        if (from < STORE_VERSION && this.modeValue === "writable") this.commit(data);
       } catch (error) {
         const e = error as StoreFormatError;
         if (e.newer) {
@@ -361,13 +368,15 @@ export class ProjectStore {
 
   /**
    * Add a Sump to a project; refused when another project has it
-   * (br-PROJ-000004). Unsaved until `save`.
+   * (br-PROJ-000004), or when it is a sub-Sump whose parent is not in the
+   * project (FR-000323-sJpO9KMY). Unsaved until `save`. A sub-Sump never
+   * becomes the selected Sump.
    */
   addSump(id: string, sump: StoreSump): StoreProject {
     return this.update(id, (p) => ({
       ...p,
       sumps: [...p.sumps.filter((s) => s.id !== sump.id), sump],
-      selectedSump: p.selectedSump ?? sump.id,
+      selectedSump: p.selectedSump ?? (sump.parent === undefined ? sump.id : null),
     }));
   }
 
@@ -378,19 +387,39 @@ export class ProjectStore {
    * changes in the unsaved copy only.
    */
   commitSump(id: string, sumpId: string, change: (sump: StoreSump) => StoreSump | null): void {
+    this.commitSumps(
+      id,
+      (sumps) =>
+        sumps.flatMap((s) => {
+          if (s.id !== sumpId) return [s];
+          const next = change(clone(s));
+          return next ? [next] : [];
+        }),
+      sumpId,
+    );
+  }
+
+  /**
+   * Change a project's Sumps on disk at once, and in its unsaved copy too, as
+   * `commitSump` does for one; for changes that must land together, such as
+   * a parent and its sub-Sumps (FR-000323-sJpO9KMY). On disk only when the
+   * saved project has `only` (or, without it, any Sump).
+   */
+  commitSumps(id: string, change: (sumps: StoreSump[]) => StoreSump[], only?: string): void {
     this.writable();
     const apply = (p: StoreProject): StoreProject => {
-      const sumps = p.sumps.flatMap((s) => {
-        if (s.id !== sumpId) return [s];
-        const next = change(clone(s));
-        return next ? [next] : [];
-      });
+      const sumps = change(clone(p.sumps));
       const keep = sumps.some((s) => s.id === p.selectedSump);
-      return { ...p, sumps, selectedSump: keep ? p.selectedSump : (sumps[0]?.id ?? null) };
+      // A sub-Sump is never selected (br-SUMP-000010 as narrowed for sub-Sumps).
+      const first = sumps.find((s) => s.parent === undefined)?.id ?? null;
+      return { ...p, sumps, selectedSump: keep ? p.selectedSump : first };
     };
     const saved = this.committed.projects.find((p) => p.id === id);
     if (!saved && !this.working.has(id)) this.require(id);
-    if (saved?.sumps.some((s) => s.id === sumpId))
+    if (
+      saved &&
+      (only === undefined ? saved.sumps.length > 0 : saved.sumps.some((s) => s.id === only))
+    )
       this.commit({
         ...this.committed,
         projects: this.committed.projects.map((p) => (p.id === id ? apply(p) : p)),
@@ -556,6 +585,8 @@ export class ProjectStore {
       const owner = this.ownerOfSump(s.id, project.id);
       if (owner) throw new StoreError(`The Sump ${s.label} belongs to the project ${owner.name}.`);
     }
+    const problem = hierarchyProblem(project);
+    if (problem) throw new StoreError(`${problem}.`);
   }
 
   private require(id: string): StoreProject {
@@ -578,8 +609,16 @@ export class ProjectStore {
       throw new StoreError("The project store is not available; see the status bar's history.");
   }
 
-  /** Write `next` and make it the committed store; on failure nothing changes. */
+  /**
+   * Write `next` and make it the committed store; on failure nothing changes.
+   * A store whose Sumps break the hierarchy is never written
+   * (FR-000323-sJpO9KMY): the next start would refuse it.
+   */
   private commit(next: StoreData): void {
+    for (const p of next.projects) {
+      const problem = hierarchyProblem(p);
+      if (problem) throw new StoreError(`${problem}.`);
+    }
     const text = writeStore(next);
     this.io.write(this.file, text);
     this.committed = next;
@@ -749,7 +788,15 @@ export function projectYaml(project: StoreProject, at: Date): string {
       name: project.name,
       created: project.created,
       deleted: at.toISOString(),
-      sumps: project.sumps.map((s) => ({ label: s.label, streams: s.streams, events: s.events })),
+      sumps: project.sumps.map((s) => ({
+        label: s.label,
+        streams: s.streams,
+        events: s.events,
+        // A sub-Sump is kept with its parent's place in this list (FR-000323-sJpO9KMY).
+        ...(s.parent !== undefined
+          ? { parent: project.sumps.findIndex((x) => x.id === s.parent), child: s.child }
+          : {}),
+      })),
       metrics: project.metrics.map((m) => ({ path: m.path, tracks: m.tracks })),
       external: project.external.map((e) => ({ path: e.path, folder: e.folder, tracks: e.tracks })),
     },

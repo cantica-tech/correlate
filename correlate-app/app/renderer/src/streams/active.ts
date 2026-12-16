@@ -29,13 +29,13 @@ export function streamPillState(stream: Stream | undefined): "up" | "down" | "ch
 export function streamWhere(stream: Stream): string {
   if (stream.kind === "self") return "the Sump's own host";
   const where = stream.id.replace(/^ssh:/, "");
-  // br-FED-000004-sJpO9KMY: a promoted stream is collected by its secondary.
+  // br-FED-000004-sJpO9KMY: a promoted stream is collected by its sub-Sump.
   return stream.secondary ? `${where} via ${secondaryLabel(stream)}` : where;
 }
 
-/** A promoted stream's secondary, as the catalog names it ("<host> (secondary)"). */
+/** A promoted stream's sub-Sump, as the tree names it ("<host> (sub-Sump)", FR-000324-sJpO9KMY). */
 export function secondaryLabel(stream: Stream): string {
-  return stream.secondary ? `${stream.secondary.host} (secondary)` : "";
+  return stream.secondary ? `${stream.secondary.host} (sub-Sump)` : "";
 }
 
 /** Current Status's rows for a stream. */
