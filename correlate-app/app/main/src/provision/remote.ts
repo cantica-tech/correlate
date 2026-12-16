@@ -73,8 +73,8 @@ export interface RemoteContext extends ProvisionContext {
   audit?: () => Promise<unknown>;
   /** Pending Sumps, until Item 17 connects them. */
   pending: Map<string, PendingSump>;
-  /** Streams the image to the host when it cannot pull it. */
-  streamImage?: (shell: RemoteShell, image: string) => Promise<void>;
+  /** Streams the image to the host when it cannot pull it; `pullError` is the host's reason. */
+  streamImage?: (shell: RemoteShell, image: string, pullError: string) => Promise<void>;
   /** Loads a local image file on the host; its image's name (FEAT-000060). */
   loadImage?: (shell: RemoteShell, file: string) => Promise<string>;
   /** Pause between health checks on the host; 2 s. */
@@ -181,14 +181,84 @@ export async function loadImageFile(shell: RemoteShell, file: string): Promise<s
   return names[0] as string;
 }
 
-/** Stream `docker save <image>` from here into `docker load` on the host. */
-export async function streamImageOverSsh(shell: RemoteShell, image: string): Promise<void> {
+/** The last non-empty line of a command's error output: Docker's own reason. */
+function lastLine(text: string): string {
+  return (
+    text
+      .trim()
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .at(-1) ?? ""
+  );
+}
+
+/** Whether this computer's Docker has `image`; `docker image inspect` exits 0. */
+export function hasLocalImage(image: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const inspect = spawn("docker", ["image", "inspect", image], {
+      shell: false,
+      windowsHide: true,
+      stdio: "ignore",
+    });
+    inspect.on("error", () => resolve(false));
+    inspect.on("close", (code) => resolve(code === 0));
+  });
+}
+
+/**
+ * What the user can do when the host cannot get the image: the advice that
+ * ends each failure of the copy, naming the New Log Sump dialog's field.
+ */
+function imageAdvice(image: string): string {
+  return `Pull or build ${image} on this computer, or choose another Server image in the dialog: a registry reference the host can pull, or a .tar image file.`;
+}
+
+/**
+ * Stream `docker save <image>` from here into `docker load` on the host, the
+ * fallback when the host could not pull it (`pullError`, the host's reason).
+ * Each failure says what was tried and why it failed: this computer lacking
+ * the image too, `docker save` failing, or `docker load` failing on the host.
+ * Without the first two checks the host's `docker load` read an empty stream
+ * and answered only "unrecognized image format".
+ */
+export async function streamImageOverSsh(
+  shell: RemoteShell,
+  image: string,
+  pullError = "",
+  hasImage: (image: string) => Promise<boolean> = hasLocalImage,
+): Promise<void> {
+  const why = lastLine(pullError) || "docker pull failed";
+  if (!(await hasImage(image))) {
+    throw new ProvisionError(
+      "get the Sump's image",
+      `the host could not pull ${image} (${why}), and this computer does not have it to copy over SSH. ${imageAdvice(image)}`,
+    );
+  }
   const save = spawn("docker", ["save", image], { shell: false, windowsHide: true });
+  let saveError = "";
+  save.stderr.on("data", (chunk: Buffer) => {
+    saveError += chunk.toString();
+  });
+  const saved = new Promise<number | null>((resolve) => {
+    save.on("error", (error) => {
+      saveError ||= error.message;
+      resolve(-1);
+    });
+    save.on("close", resolve);
+  });
   const loaded = await shell.exec("docker load", { input: save.stdout, timeoutMs: 30 * 60_000 });
+  const saveCode = await saved;
+  if (saveCode !== 0) {
+    throw new ProvisionError(
+      "copy the image to the host",
+      `the host could not pull ${image} (${why}), so it was copied from this computer, but docker save failed here: ${lastLine(saveError) || `exit ${saveCode}`}. ${imageAdvice(image)}`,
+    );
+  }
   if (loaded.code !== 0) {
     throw new ProvisionError(
       "copy the image to the host",
-      loaded.stderr.trim() || "docker load failed",
+      `the host could not pull ${image} (${why}), so it was copied from this computer, but docker load failed on the host: ${lastLine(loaded.stderr) || `exit ${loaded.code}`}`,
     );
   }
 }
@@ -291,7 +361,7 @@ export async function provisionRemote(
     }
     if (have.code !== 0) {
       log.warn(`the host could not pull the image (${have.stderr.trim()}); copying it over SSH`);
-      await (ctx.streamImage ?? streamImageOverSsh)(shell, image);
+      await (ctx.streamImage ?? streamImageOverSsh)(shell, image, have.stderr);
     }
     const group = await must(
       shell,

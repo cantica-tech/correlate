@@ -9,7 +9,13 @@ import { ActiveSumps } from "../../catalog/windows.js";
 import { SessionTokens } from "../../sump/tokens.js";
 import { Vault } from "../../vault/vault.js";
 import { checkRemoteDetails } from "../plan.js";
-import { type PendingSump, provisionRemote, type RemoteContext, sshKeyIdFor } from "../remote.js";
+import {
+  type PendingSump,
+  provisionRemote,
+  type RemoteContext,
+  sshKeyIdFor,
+  streamImageOverSsh,
+} from "../remote.js";
 import type { RemoteResult, RemoteShell, SshTarget } from "../ssh.js";
 
 // REQ-000014-sJpO9KMY Requirements 4 and 5 (br-SUMP-000007-sJpO9KMY):
@@ -140,13 +146,14 @@ describe("REQ-000014-sJpO9KMY: provisioning on a host over SSH", () => {
     });
     const streamed: string[] = [];
     const ctx = context(host.connect, {
-      streamImage: async (_shell, image) => {
-        streamed.push(image);
+      streamImage: async (_shell, image, pullError) => {
+        streamed.push(`${image} (${pullError})`);
       },
     });
     const result = await provisionRemote(ctx, details);
     expect(result.ok).toBe(true);
-    expect(streamed).toEqual(["correlate-sump:dev"]);
+    // The host's reason goes along, for the copy's own errors to quote.
+    expect(streamed).toEqual(["correlate-sump:dev (pull access denied for correlate-sump)"]);
     // Streamed before the socket's group is read and the Sump started, once.
     expect(ups).toBe(1);
   });
@@ -221,6 +228,59 @@ describe("br-SUMP-000007-sJpO9KMY: a failed remote provisioning leaves nothing b
       ok: false,
       step: "connect over SSH",
       message: "All configured authentication methods failed",
+    });
+  });
+});
+
+describe("copying the image when the host cannot pull it says why it failed", () => {
+  /** A shell whose `docker load` reads its input to the end, then answers `answer`. */
+  function loadingShell(answer: RemoteResult): RemoteShell {
+    return {
+      hostKey: "SHA256:host",
+      exec: async (_command, options = {}) => {
+        const input = options.input;
+        if (input && typeof input !== "string" && !Buffer.isBuffer(input)) {
+          await new Promise<void>((resolve) => {
+            input.on("end", resolve).on("close", resolve).on("error", resolve).resume();
+          });
+        }
+        return answer;
+      },
+      probePort: async () => "open" as const,
+      close: () => {},
+    };
+  }
+  const image = "ghcr.io/cantica-tech/correlate-sump:0.0.0-missing";
+  const pullError = "Error response from daemon\nmanifest unknown\n";
+
+  it("names the host's pull error, this computer lacking the image, and what to do", async () => {
+    const shell = loadingShell(ok());
+    const failed = streamImageOverSsh(shell, image, pullError, async () => false);
+    await expect(failed).rejects.toMatchObject({
+      step: "get the Sump's image",
+      reason: expect.stringMatching(
+        /^the host could not pull ghcr\.io\S+0\.0\.0-missing \(manifest unknown\), and this computer does not have it to copy over SSH\. Pull or build .* choose another Server image/,
+      ),
+    });
+  });
+
+  it("reports docker save's own failure, not the host's empty-stream error", async () => {
+    // docker save fails here, whether Docker is missing or the image is.
+    const shell = loadingShell({
+      code: 1,
+      stdout: "",
+      stderr: "unrecognized image format",
+      timedOut: false,
+    });
+    const failed = streamImageOverSsh(shell, image, pullError, async () => true);
+    await expect(failed).rejects.toMatchObject({
+      step: "copy the image to the host",
+      reason: expect.stringMatching(
+        /\(manifest unknown\), so it was copied from this computer, but docker save failed here: .+\. Pull or build/,
+      ),
+    });
+    await expect(failed).rejects.not.toMatchObject({
+      reason: expect.stringContaining("unrecognized image format"),
     });
   });
 });
