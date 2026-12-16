@@ -8,6 +8,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ICONS } from "../../icons/icons.generated.js";
 import { MenuBar } from "../../menubar/MenuBar.js";
 import { Transport } from "../../recording/Transport.js";
 import type { TabView } from "../bridge.js";
@@ -216,5 +217,27 @@ describe("REQ-000079-sJpO9KMY: the recording items follow the active tab", () =>
     expect(host.querySelector<HTMLButtonElement>('[data-action="save-project"]')?.disabled).toBe(
       false,
     );
+  });
+});
+
+describe("REQ-000085-sJpO9KMY: each tab's type icon", () => {
+  it("shows a project's tab with the project icon, a track's with track, a recording's with recordind", async () => {
+    await render(
+      <TabStrip
+        tabs={[tab("p:Payments"), tab("m:Payments:web.track"), tab("o:run.recording")]}
+        active="p:Payments"
+        onActivate={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    const icons = [...host.querySelectorAll<HTMLElement>(".tab-icon")].map((i) => i.innerHTML);
+    // Each icon's markup, as the page serializes it.
+    const drawn = (svg: string) => {
+      const box = document.createElement("div");
+      box.innerHTML = svg;
+      return box.innerHTML;
+    };
+    expect(icons).toEqual([ICONS.project, ICONS.track, ICONS.recordind].map(drawn));
+    expect(host.querySelector(".tab-icon")?.getAttribute("aria-hidden")).toBe("true");
   });
 });
