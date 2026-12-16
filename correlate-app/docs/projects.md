@@ -40,7 +40,11 @@ exactly one project.
   it joins that project.
 - The status bar's Sump switcher lists the active project's Sumps, then the
   Sumps in no project. Choosing a Sump in no project adds it to the active
-  project.
+  project, unsaved until Save.
+- If the window's own Sump is in no project, the Sump pill's menu offers
+  **Add to** followed by the shown project's name, and the Sump's entry in
+  the switcher ends with "· add to" and that name. Either puts the Sump in
+  that project, as its selected Sump.
 - A Sump's row shows its state: ⚠ when it cannot be reached or needs
   reconnecting, ⏺ while it records.
 - Its data streams and events appear under it. A stream the Sump no longer
