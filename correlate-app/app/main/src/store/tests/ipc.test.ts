@@ -532,3 +532,30 @@ describe("REQ-000077, REQ-000080-sJpO9KMY: the tabs' channels", () => {
     expect(view.tabs?.map((t) => t.key)).toEqual([`p:${created}`]);
   });
 });
+
+describe("REQ-000086-sJpO9KMY: store:adoptSump", () => {
+  it("adds the main window's Sump to the shown project, or says why not", async () => {
+    let windowSump: string | null = "s9";
+    const store = new ProjectStore({ dir: path.join(dir, "data") });
+    store.open();
+    const workspace = new Workspace(store, { windowSump: () => windowSump });
+    const handlers = new Map<string, (e: object, m?: unknown) => unknown>();
+    registerStoreIpc({ handle: (c, l) => void handlers.set(c, l) }, workspace, new OpenFiles(), {
+      mainWindow: () => MAIN,
+      broadcast: () => {},
+      toMain: () => {},
+    });
+    const call = () =>
+      Promise.resolve(
+        handlers.get(STORE_CHANNELS.adoptSump)?.({ sender: { id: MAIN } }),
+      ) as Promise<StoreAnswer>;
+    expect(await call()).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/project's tab/),
+    });
+    workspace.create("Payments");
+    expect(await call()).toMatchObject({ ok: true, message: "s9 joined Payments; Save keeps it." });
+    windowSump = null;
+    expect(await call()).toMatchObject({ ok: false, message: "There is no Sump in this window." });
+  });
+});

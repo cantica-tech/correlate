@@ -122,6 +122,8 @@ export interface WorkspaceView {
   orphans: TreeNode[];
   /** The main window's tabs, in the order opened (REQ-000077-sJpO9KMY). */
   tabs: TabView[];
+  /** The main window's Sump and the project holding it, if any (REQ-000086-sJpO9KMY). */
+  windowSump?: { id: string; label: string; project: string | null } | null;
   /** The active tab's key; null with no tab. */
   activeTab: string | null;
 }
@@ -134,6 +136,10 @@ export interface WorkspaceDeps {
   recordingSump?: () => string | null;
   /** A Sump's lifecycle state and its reason (br-SUMP-000011). */
   sumpState?: (id: string) => { state: string; reason: string } | undefined;
+  /** The main window's Sump, if it has one (REQ-000086-sJpO9KMY). */
+  windowSump?: () => string | null;
+  /** A Sump's name, as the catalog has it. */
+  sumpLabel?: (id: string) => string | undefined;
   exists?: (file: string) => boolean;
 }
 
@@ -322,6 +328,7 @@ export class Workspace {
       selected,
       orphans: scanFolder(this.store.metrics.orphanDir(), (rel) => `o:${rel}`),
       tabs: this.tabViews(),
+      windowSump: this.windowSump(),
       activeTab: (() => {
         const tab = this.activeTab();
         return tab ? Workspace.keyOf(tab) : null;
@@ -1029,6 +1036,43 @@ export class Workspace {
     this.store.addSump(project.id, { id, label, state: "active", streams: [], events: [] });
     this.store.update(project.id, (p) => ({ ...p, selectedSump: id }));
     return true;
+  }
+
+  /** The main window's Sump, named, and the project holding it, loaded or not. */
+  private windowSump(): { id: string; label: string; project: string | null } | null {
+    const id = this.deps.windowSump?.() ?? null;
+    if (!id) return null;
+    return {
+      id,
+      label: this.deps.sumpLabel?.(id) ?? id,
+      project: this.store.ownerOfSump(id)?.name ?? null,
+    };
+  }
+
+  /**
+   * Add the main window's Sump, in no project, to the active tab's project as
+   * its selected Sump, unsaved until Save (REQ-000086-sJpO9KMY). Refused,
+   * saying why, with no Sump in the window, one already in a project, or no
+   * project's tab shown. Returns what the status bar says.
+   */
+  adoptWindowSump(): string {
+    const sump = this.windowSump();
+    if (!sump) throw new StoreError("There is no Sump in this window.");
+    if (sump.project) throw new StoreError(`${sump.label} is already in ${sump.project}.`);
+    const id = this.viewProject();
+    const project = id ? this.store.get(id) : undefined;
+    if (!project) throw new StoreError("Show a project's tab first: the Sump joins that project.");
+    if (this.store.mode !== "writable")
+      throw new StoreError("The project store cannot be changed here: the status bar says why.");
+    this.store.addSump(project.id, {
+      id: sump.id,
+      label: sump.label,
+      state: "active",
+      streams: [],
+      events: [],
+    });
+    this.store.update(project.id, (p) => ({ ...p, selectedSump: sump.id }));
+    return `${sump.label} joined ${project.name}; Save keeps it.`;
   }
 
   /** The active tab's project's selected Sump. */

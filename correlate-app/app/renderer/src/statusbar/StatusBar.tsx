@@ -84,6 +84,12 @@ export interface StatusBarProps {
    * file's project and why (REQ-000077-sJpO9KMY).
    */
   sumpLocked?: string | null;
+  /**
+   * Add the window's Sump, in no project, to the active tab's project
+   * (REQ-000086-sJpO9KMY): the entry's label ("Add to Payments"), why it
+   * cannot be done (or null), and the action.
+   */
+  adopt?: { label: string; disabled: string | null; run: () => void };
 }
 
 /** The status bar. */
@@ -100,6 +106,7 @@ export function StatusBar({
   recording = "idle",
   onRecording,
   sumpLocked = null,
+  adopt,
 }: StatusBarProps) {
   const [visible, setVisible] = useState(true);
   const [history, setHistory] = useState<Notice[]>([]);
@@ -223,6 +230,18 @@ export function StatusBar({
     sumpEntry("New Sump…", "new", "new-sump", "Provision a Sump"),
     sumpEntry("Edit Sump…", "edit", "update-sump", "Rename a Sump or replace its key"),
     sumpEntry("Uninstall Sump…", "remove", "uninstall-sump", "Remove a Sump"),
+    ...(adopt
+      ? [
+          {
+            label: adopt.label,
+            icon: "project" as const,
+            disabled: adopt.disabled !== null,
+            title:
+              adopt.disabled ?? "Put this window's Sump in the shown project, as its selected Sump",
+            onSelect: adopt.run,
+          },
+        ]
+      : []),
     "separator",
     { label: "Current Status", icon: "current-status", onSelect: () => void showStatus() },
   ];
@@ -333,9 +352,23 @@ export function StatusBar({
                   data-active={String(sump.current)}
                   data-reachable={String(sump.state === "active")}
                   aria-current={sump.current ? "true" : undefined}
-                  onClick={sump.current ? undefined : () => void switchTo(sump)}
+                  onClick={
+                    sump.current
+                      ? adopt && adopt.disabled === null
+                        ? () => {
+                            setOpen({ kind: "none" });
+                            adopt.run();
+                          }
+                        : undefined
+                      : () => void switchTo(sump)
+                  }
                 >
-                  <span className="gateway-item-label">{sump.name}</span>
+                  <span className="gateway-item-label">
+                    {sump.name}
+                    {sump.current && adopt && adopt.disabled === null
+                      ? ` · ${adopt.label.replace(/^Add/, "add")}`
+                      : ""}
+                  </span>
                   <span className="gateway-item-loc">{whereIs(sump)}</span>
                 </button>,
               ])

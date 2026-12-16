@@ -541,3 +541,24 @@ describe("Phase 5: tabs (REQ-000077, REQ-000080-sJpO9KMY)", () => {
     expect(view.tabs[0]).toMatchObject({ project: null, label: "run.recording" });
   });
 });
+
+describe("REQ-000086-sJpO9KMY: the window's Sump, in no project, joins the shown project", () => {
+  it("joins the active tab's project, selected and unsaved; refused saying why otherwise", () => {
+    let windowSump: string | null = null;
+    const ws = new Workspace(openStore(), {
+      windowSump: () => windowSump,
+      sumpLabel: (id) => `deploy@${id}`,
+    });
+    expect(() => ws.adoptWindowSump()).toThrow("There is no Sump in this window.");
+    windowSump = "s9";
+    expect(() => ws.adoptWindowSump()).toThrow("Show a project's tab first");
+    const a = ws.create("Payments");
+    expect(ws.view().windowSump).toEqual({ id: "s9", label: "deploy@s9", project: null });
+    expect(ws.adoptWindowSump()).toBe("deploy@s9 joined Payments; Save keeps it.");
+    expect(ws.store.get(a.id)).toMatchObject({ selectedSump: "s9", sumps: [{ id: "s9" }] });
+    expect(ws.store.isDirty(a.id)).toBe(true);
+    expect(ws.view().windowSump?.project).toBe("Payments");
+    ws.create("Billing");
+    expect(() => ws.adoptWindowSump()).toThrow("deploy@s9 is already in Payments.");
+  });
+});

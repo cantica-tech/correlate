@@ -81,6 +81,7 @@ export const STORE_CHANNELS = {
   describe: "store:describe",
   folders: "store:folders",
   openTab: "store:openTab",
+  adoptSump: "store:adoptSump",
   activateTab: "store:activateTab",
   closeTab: "store:closeTab",
   exportProject: "store:exportProject",
@@ -434,6 +435,11 @@ export function registerStoreIpc(
         };
       }),
     ),
+  );
+  // The main window's Sump, in no project, joins the active tab's (REQ-000086-sJpO9KMY).
+  ipcMain.handle(
+    STORE_CHANNELS.adoptSump,
+    change(() => ({ message: workspace.adoptWindowSump() })),
   );
   ipcMain.handle(
     STORE_CHANNELS.activateTab,

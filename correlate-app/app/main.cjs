@@ -461,6 +461,12 @@ app.whenReady().then(() => {
       return state.status === "idle" ? null : (state.target?.sump ?? null);
     },
     sumpState: (id) => lifecycle.get(id),
+    // The main window's Sump, for adding it to a project (REQ-000086).
+    windowSump: () => {
+      const id = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.id : null;
+      return id === null ? null : (activeSumps?.get(id) ?? null);
+    },
+    sumpLabel,
   });
   const storeChanged = () => broadcast(STORE_CHANGED_EVENT, workspace.view());
   // The tabs of the last run (REQ-000080): those whose project or file is

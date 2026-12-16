@@ -114,3 +114,49 @@ describe("Phase 5: the status bar in a tab (REQ-000077, REQ-000079-sJpO9KMY)", (
     expect(went).toBe(1);
   });
 });
+
+describe("REQ-000086-sJpO9KMY: adding the window's Sump to the shown project", () => {
+  it("offers Add to <project> in the pill's menu, and on the switcher's current entry", async () => {
+    let added = 0;
+    const adopt = { label: "Add to Payments", disabled: null, run: () => void added++ };
+    const entry = await openMenu({ onSumpAction: () => {}, adopt }, { id: "s1", name: "Lab" });
+    expect(entry("Add to Payments")?.disabled).toBe(false);
+    await act(async () => entry("Add to Payments")?.click());
+    expect(added).toBe(1);
+  });
+
+  it("is disabled saying why when it cannot be done", async () => {
+    const why = "Lab is already in Billing";
+    const entry = await openMenu(
+      { onSumpAction: () => {}, adopt: { label: "Add to Payments", disabled: why, run: () => {} } },
+      { id: "s1", name: "Lab" },
+    );
+    expect(entry("Add to Payments")?.disabled).toBe(true);
+    expect(entry("Add to Payments")?.title).toBe(why);
+  });
+});
+
+describe("REQ-000086-sJpO9KMY: the switcher's current entry", () => {
+  it("says it can be added to the shown project, and adds it when chosen", async () => {
+    let added = 0;
+    const b = bridge({ id: "s1", name: "Lab" });
+    b.sump.list = async () => [
+      { id: "s1", name: "Lab", kind: "local", current: true, state: "active" } as never,
+    ];
+    await act(async () =>
+      root.render(
+        <StatusBar
+          bridge={b}
+          adopt={{ label: "Add to Payments", disabled: null, run: () => void added++ }}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>("#server-status-btn")?.click());
+    const current = host.querySelector<HTMLButtonElement>(
+      '#gateway-dropdown [aria-current="true"]',
+    );
+    expect(current?.textContent).toContain("Lab · add to Payments");
+    await act(async () => current?.click());
+    expect(added).toBe(1);
+  });
+});

@@ -281,6 +281,8 @@ export interface WorkspaceView {
   /** The main window's tabs, in the order opened. */
   tabs?: TabView[];
   activeTab?: string | null;
+  /** The main window's Sump and the project holding it, if any (REQ-000086-sJpO9KMY). */
+  windowSump?: { id: string; label: string; project: string | null } | null;
 }
 
 /** What a change of the store answers. */
@@ -403,6 +405,8 @@ export interface ShellBridge {
     /** The tabs (REQ-000077-sJpO9KMY): open a row's tab, activate or close one. */
     openTab?(row: string, sump?: string, stream?: string): Promise<StoreAnswer>;
     activateTab?(key: string): Promise<StoreAnswer>;
+    /** Add the main window's Sump, in no project, to the active tab's project (REQ-000086-sJpO9KMY). */
+    adoptSump?(): Promise<StoreAnswer>;
     closeTab?(key: string): Promise<StoreAnswer>;
     describe?(
       row: string,

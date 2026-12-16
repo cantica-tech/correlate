@@ -1084,6 +1084,24 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         recording={recording}
         onBackToLive={backToLive}
         onRecording={recordingPanel ? goToRecording : undefined}
+        adopt={
+          tabbed && bridge.store?.adoptSump
+            ? {
+                label: `Add to ${tabPanel?.name ?? "a Project"}`,
+                disabled: !workspace?.windowSump
+                  ? "no Sump in this window"
+                  : workspace.windowSump.project
+                    ? `${workspace.windowSump.label} is already in ${workspace.windowSump.project}`
+                    : activeTab?.kind !== "project" || !tabPanel
+                      ? "show a project's tab first: the Sump joins that project"
+                      : null,
+                run: () =>
+                  void bridge.store?.adoptSump?.().then((r) => {
+                    if (r.message) void bridge.status.add(r.message);
+                  }),
+              }
+            : undefined
+        }
         sumpLocked={
           tabbed && activeTab?.kind === "metric"
             ? `${activeTab.label} is ${activeTab.project ? `in ${workspace?.panels.find((p) => p.id === activeTab.project)?.name ?? "its project"}` : "in Orphaned metrics"}: the Sump switcher acts in a project's tab`

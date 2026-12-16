@@ -209,6 +209,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "exportProject",
       "importProject",
       "openTab",
+      "adoptSump",
       "activateTab",
       "closeTab",
       "tracks",
@@ -239,6 +240,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
     await store.importProject?.("/p.zip", "Copy");
     // Phase 5 (REQ-000077-sJpO9KMY): the tabs.
     await store.openTab?.("p:prj-1", "s1", "api");
+    await store.adoptSump?.();
     await store.activateTab?.("p:prj-1");
     await store.closeTab?.("p:prj-1");
     expect(invoked.splice(0)).toEqual([
@@ -265,6 +267,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["store:exportProject", { id: "prj-1", goOn: true }],
       ["store:importProject", { file: "/p.zip", name: "Copy" }],
       ["store:openTab", { row: "p:prj-1", sump: "s1", stream: "api" }],
+      ["store:adoptSump"],
       ["store:activateTab", { key: "p:prj-1" }],
       ["store:closeTab", { key: "p:prj-1" }],
     ]);

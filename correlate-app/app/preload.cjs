@@ -113,6 +113,7 @@ const STORE_CHANNELS = {
   exportProject: "store:exportProject",
   importProject: "store:importProject",
   openTab: "store:openTab",
+  adoptSump: "store:adoptSump",
   activateTab: "store:activateTab",
   closeTab: "store:closeTab",
 };
@@ -339,6 +340,8 @@ contextBridge.exposeInMainWorld("correlate", {
     /** Open a tree row's tab (a project's on `sump` and `stream` if given), or activate it. */
     openTab: (row, sump, stream) =>
       ipcRenderer.invoke(STORE_CHANNELS.openTab, { row, sump, stream }),
+    /** Add the main window's Sump, in no project, to the active tab's project. */
+    adoptSump: () => ipcRenderer.invoke(STORE_CHANNELS.adoptSump),
     /** Activate an open tab. */
     activateTab: (key) => ipcRenderer.invoke(STORE_CHANNELS.activateTab, { key }),
     /** Close a tab; a file's lets its data go. */
