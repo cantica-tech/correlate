@@ -40,6 +40,10 @@ tasks:
     desc: Check that the app and the Sump carry one version (br-BUILD-000007)
     cmd: uv run --no-project --python 3.13 python scripts/check_versions.py
 
+  docs:
+    desc: Lint the user documentation in docs/ with mado
+    cmd: mado check docs
+
   lint:
     desc: Lint both parts (Biome, ruff)
     cmds:

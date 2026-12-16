@@ -108,6 +108,64 @@ jobs:
       - run: task server:install
       - run: task server:check
 
+  # The root tasks, as a developer runs them on a fresh clone (REQ-000002,
+  # FR-000011-sJpO9KMY): `task install` and `task check` for both parts at
+  # once, then a deliberate lint error in each part, which `task check` must
+  # refuse. And the user documentation, linted with mado (FR-000313-sJpO9KMY).
+  root:
+    name: root tasks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: correlate-app/app/package-lock.json
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: correlate-app/server/uv.lock
+      # mado's release binary, pinned by its SHA-256 (GitHub's digest for the
+      # v0.4.0 asset); crates.io's `mado` is another program.
+      - name: Install mado 0.4.0
+        env:
+          MADO_URL: https://github.com/akiomik/mado/releases/download/v0.4.0/mado-Linux-gnu-x86_64.tar.gz
+          MADO_SHA256: cb540bf0af659b7add3507f57bcd4025f2b6382d1509fb56bf9dd3f624eed380
+        run: |
+          mkdir -p "$RUNNER_TEMP/mado"
+          curl -sSfL -o "$RUNNER_TEMP/mado/mado.tar.gz" "$MADO_URL"
+          echo "$MADO_SHA256  $RUNNER_TEMP/mado/mado.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/mado/mado.tar.gz" -C "$RUNNER_TEMP/mado" mado
+          echo "$RUNNER_TEMP/mado" >> "$GITHUB_PATH"
+      - run: task install
+      # Under a virtual display, for the app's end-to-end tests.
+      - run: xvfb-run -a task check
+      - run: task docs
+      - name: A lint error in either part makes task check fail
+        run: |
+          refuses() {
+            if xvfb-run -a task check > "$RUNNER_TEMP/check.log" 2>&1; then
+              echo "task check passed with a lint error in $1"; exit 1
+            fi
+            grep -q "task: Failed to run task \"$1:lint\"" "$RUNNER_TEMP/check.log" || {
+              cat "$RUNNER_TEMP/check.log"; echo "task check failed, but not at $1:lint"; exit 1; }
+            echo "task check refused the lint error in $1"
+          }
+          echo 'debugger;' > app/renderer/src/ci-lint-probe.ts
+          refuses app
+          rm app/renderer/src/ci-lint-probe.ts
+          printf 'import os\n' > server/ci_lint_probe.py
+          refuses server
+          rm server/ci_lint_probe.py
+
   # Every new commit cites a catalyst artifact or rule ID, or its subject starts
   # `chore:`. CI has no criterion, so IDs are checked by shape only, with the
   # CLI of the catalyst release this deployment runs (catalyst.toml).
