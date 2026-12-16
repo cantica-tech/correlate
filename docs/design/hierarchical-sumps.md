@@ -2,8 +2,10 @@
 
 **Status:** Decided. The user took the eight decisions of section 12 on
 2026-12-16, each as recommended, and accepted the six new rules of section 8
-as proposed (`br-FED-000006` to `br-FED-000011`); the changes to existing
-rules in section 8 still wait for the user's review. Nothing here is built yet. It
+as proposed (`br-FED-000006` to `br-FED-000011`) and the changes to
+`br-FED-000001`, `br-FED-000002`, `br-FED-000004` and `br-STREAM-000008`;
+the changes to the SUMP and PROJ rules in section 8 still wait for the
+user's review. Nothing here is built yet. It
 answers `RM-000091-sJpO9KMY` ([correlate-sidebar
 roadmap](../roadmap/correlate-sidebar.md), section 8) and
 `FEAT-000095-sJpO9KMY`.
@@ -454,7 +456,8 @@ like any other), `br-CONN-000008`, `br-CONN-000009`, `br-RECORD-000001`,
 of the parent stays private, its replicated data included),
 `br-PROJ-000002`, `br-PROJ-000007`, `br-PROJ-000009`.
 
-**Narrowed or extended:**
+**Narrowed or extended** (the FED and STREAM changes applied on 2026-12-16;
+the SUMP and PROJ changes still under review):
 
 - `br-SUMP-000001`: a sub-Sump is recorded in the catalog after its parent
   first reports it active, not after a connect of the app's own.
