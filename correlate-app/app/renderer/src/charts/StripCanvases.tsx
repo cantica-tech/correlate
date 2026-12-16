@@ -76,6 +76,12 @@ export interface StripCanvasesProps {
   hidden?: boolean;
   /** What the strips are of, for screen readers. */
   label: string;
+  /**
+   * The scrolling area's own name (`Charts`, `Host charts`): it is a focusable
+   * region, so the keyboard can scroll it (WCAG 2.1.1, axe's
+   * scrollable-region-focusable; RM-000094-sJpO9KMY).
+   */
+  regionLabel: string;
   onCursor: (t: number) => void;
   onZoom: (ta: number, tb: number) => void;
   onRecenter: (t: number) => void;
@@ -95,7 +101,7 @@ export function StripCanvases(props: StripCanvasesProps) {
   // The Appearance pane's colors: the strips redraw when they change (REQ-000050).
   const look = useAppearance();
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const boxRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLElement>(null);
   const canvases = useRef<(HTMLCanvasElement | null)[]>([]);
   const downX = useRef<number | null>(null);
 
@@ -170,7 +176,16 @@ export function StripCanvases(props: StripCanvasesProps) {
   }, [size, data, lines, view, cursor, nowT, hidden, bands, look]);
 
   return (
-    <div id={id} ref={boxRef} hidden={hidden}>
+    // A named section is a region; it takes focus so the keyboard can
+    // scroll it (WCAG 2.1.1).
+    <section
+      id={id}
+      ref={boxRef}
+      hidden={hidden}
+      aria-label={props.regionLabel}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus for the keyboard to scroll it (WCAG 2.1.1, axe's scrollable-region-focusable)
+      tabIndex={0}
+    >
       {props.children}
       {STRIPS.map((strip, i) => (
         <canvas
@@ -223,6 +238,6 @@ export function StripCanvases(props: StripCanvasesProps) {
           }}
         />
       ))}
-    </div>
+    </section>
   );
 }

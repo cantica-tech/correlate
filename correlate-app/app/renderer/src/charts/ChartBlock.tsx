@@ -693,6 +693,7 @@ export function ChartBlock({
           </div>
           <StripCanvases
             id="charts"
+            regionLabel="Charts"
             lines={lines}
             data={data}
             empty={empty !== null}
@@ -730,6 +731,7 @@ export function ChartBlock({
             <div className="panel-head-divider" />
             <StripCanvases
               id="host-charts"
+              regionLabel="Host charts"
               lines={HOST_LINES}
               data={hostData}
               hidden={!hostOpen || hostLoading}

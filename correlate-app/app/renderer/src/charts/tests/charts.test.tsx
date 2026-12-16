@@ -70,11 +70,16 @@ describe("br-STYLE-000001-sJpO9KMY: charts.css is cttc's", () => {
   const ours = readFileSync(path.join(here, "../charts.css"), "utf8");
   const blocks = cssBlocks(ours);
 
-  it.each(blocks.map((b) => [`${b.from}-${b.to}`, b] as const))(
+  it.each(blocks.filter((b) => b.from).map((b) => [`${b.from}-${b.to}`, b] as const))(
     "block %s is cttc's lines",
     (_n, block) => {
-      expect(block.from).toBeDefined();
       expect(bare(block.body)).toBe(cttcRules(block.from as number, block.to as number));
     },
   );
+
+  it("lists every block of ours with its reason", () => {
+    expect(blocks.filter((b) => !b.from).map((b) => b.head)).toEqual([
+      expect.stringMatching(/^ours: the strips' scrolling area takes focus/),
+    ]);
+  });
 });

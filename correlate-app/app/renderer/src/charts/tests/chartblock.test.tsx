@@ -332,3 +332,22 @@ describe("TEST-000292-sJpO9KMY: coming back to a tab", () => {
     expect(Date.parse(String(last?.query?.to))).toBeGreaterThan(NOW - FOLLOW_LAG_MS);
   });
 });
+
+describe("TEST-000317-sJpO9KMY: the charts' scrolling area is reachable by keyboard", () => {
+  it("is a focusable region with a name, the host's strips too", async () => {
+    await renderBlock({ initialView: PAUSED });
+    for (const [id, name] of [
+      ["charts", "Charts"],
+      ["host-charts", "Host charts"],
+    ] as const) {
+      const area = host.querySelector<HTMLElement>(`#${id}`);
+      expect(area, id).not.toBeNull();
+      // A <section> with a name is a region.
+      expect(area?.tagName, id).toBe("SECTION");
+      expect(area?.getAttribute("aria-label"), id).toBe(name);
+      expect(area?.tabIndex, id).toBe(0);
+      area?.focus();
+      expect(document.activeElement, id).toBe(area);
+    }
+  });
+});

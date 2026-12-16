@@ -21,17 +21,13 @@ beforeAll(() => {
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
 /**
- * Findings in elements drawn as cttc draws them, kept so by the parity rule
- * (`br-STYLE-000001`): changing them is its own roadmap item,
- * `RM-000094-sJpO9KMY`. Anything else serious fails.
+ * Findings kept on purpose, each with its reason. Anything else serious
+ * fails. The light theme's faint text and the charts' unreachable scrolling
+ * area, once listed here, were fixed by `RM-000094-sJpO9KMY` (the darker
+ * `--muted` and `--accent` recorded in renderer/src/theme/departures.ts; a
+ * focusable, named `#charts`).
  */
 const KNOWN: { rule: string; target: RegExp }[] = [
-  {
-    rule: "color-contrast",
-    target:
-      /^(#btn-back-to-live|#host-loading|\.panel-head-controls > \.muted|\.ts|#app-status-bar-text|#status-bar-history-btn|#ab-redock)$/,
-  },
-  { rule: "scrollable-region-focusable", target: /^#charts$/ },
   // A tree row's name is its own label, its children's text aside (the
   // WAI-ARIA tree pattern); this experimental rule reads all of it.
   { rule: "label-content-name-mismatch", target: /^div\[(data-id|aria-label)=/ },

@@ -19,6 +19,7 @@ import { build } from "esbuild";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { clock } from "../../renderer/src/logs/api.js";
+import { departuresCss, TOKEN_DEPARTURES } from "../../renderer/src/theme/departures.js";
 import { COMPONENT_LIMIT, compare, type Mask, readPng, writePng } from "./compare.js";
 import {
   cttcAbandonDialog,
@@ -65,7 +66,12 @@ const FIXTURES = [
 
 /**
  * Intended differences from cttc, each with its reason: a fixture listed
- * here is masked or allowed more.
+ * here is masked or allowed more. The design tokens that depart from cttc's
+ * (`TOKEN_DEPARTURES`, renderer/src/theme/departures.ts: the light `--muted`
+ * and `--accent`, darkened for WCAG AA contrast, RM-000094-sJpO9KMY) are not
+ * listed here: cttc's pages load them after cttc's own stylesheet
+ * (`dist/cttc-departures.css`, written by `buildOurs`), so every fixture
+ * compares cttc's rules drawn in the app's colors, strictly.
  */
 const INTENDED: Partial<Record<string, { masks?: Mask[]; limit?: number; reason: string }>> = {
   "live-prefs-window": {
@@ -80,8 +86,13 @@ const THEMES = ["light", "dark"] as const;
 let app: ElectronApplication | undefined;
 let page: Page;
 
-/** Bundle our side of the parity checks into `dist/`. */
+/**
+ * Bundle our side of the parity checks into `dist/`, and write there the
+ * token departures cttc's pages load after cttc's stylesheet.
+ */
 async function buildOurs(): Promise<void> {
+  mkdirSync(path.join(here, "dist"), { recursive: true });
+  writeFileSync(path.join(here, "dist", "cttc-departures.css"), departuresCss(TOKEN_DEPARTURES));
   await build({
     entryPoints: [
       path.join(here, "page/ours.tsx"),

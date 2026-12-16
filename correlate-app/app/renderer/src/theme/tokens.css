@@ -3,7 +3,9 @@
  * properties, light and dark, value for value and with their names kept
  * (decision D8), so cttc's rules can be ported line for line. Source: cttc
  * app/renderer/style.css lines 1-69 (commit d8a444b); the parity test holds
- * this file to cttc-tokens.reference.css. The theme choice (system, light,
+ * this file to cttc-tokens.reference.css, but for the departures recorded with
+ * their reasons in departures.ts (the light --muted and --accent, darkened for
+ * WCAG AA contrast, RM-000094-sJpO9KMY). The theme choice (system, light,
  * dark) is applied by the main process with nativeTheme.themeSource, which
  * drives `prefers-color-scheme` below.
  */
@@ -16,12 +18,14 @@
   --page: #f9f9f7;
   --text-primary: #0b0b0b;
   --text-secondary: #52514e;
-  --muted: #898781;
+  /* departs from cttc's #898781, too faint for text (departures.ts) */
+  --muted: #64635e;
   --grid: #e1e0d9;
   --baseline: #c3c2b7;
   --border: rgba(11, 11, 11, 0.13);
   --border-strong: rgba(11, 11, 11, 0.22);
-  --accent: #2a78d6;
+  /* departs from cttc's #2a78d6, too faint for text (departures.ts) */
+  --accent: #1f66bd;
   /* user-configurable via File > Preferences > Theme (see app.js prefs.hlColor) */
   --hl-color: #eaff00;
   --hl: color-mix(in srgb, var(--hl-color) 30%, transparent);
