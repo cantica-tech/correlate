@@ -12,11 +12,13 @@ import { Vault } from "../../vault/vault.js";
 import {
   checkComposeLoopback,
   composeFile,
+  IMAGE_REPOSITORY,
   LOCAL_PROJECT,
   type ProvisionContext,
   parseSocketGroup,
   provisionLocal,
   socketGroupArgs,
+  sumpImage,
 } from "../local.js";
 import { type CommandResult, ProvisionError, type Runner } from "../runner.js";
 
@@ -227,4 +229,25 @@ describe("br-SUMP-000002-sJpO9KMY: this machine's Sump can be added again", () =
     expect(ctx.lifecycle.get("local")?.state).toBe("active");
     // Two provisionings: slower than vitest's 5 s on Windows runners.
   }, 20_000);
+});
+
+describe("TEST-000221-sJpO9KMY: the app asks for the Sump image of its own version", () => {
+  it("TEST-000221-sJpO9KMY: runs the registry's image tagged with the app's version, unless told another", async () => {
+    expect(sumpImage({}, "1.4.2")).toBe(`${IMAGE_REPOSITORY}:1.4.2`);
+    expect(IMAGE_REPOSITORY).toBe("ghcr.io/cantica-tech/correlate-sump");
+    // An empty override is no override.
+    expect(sumpImage({ CORRELATE_SUMP_IMAGE: "" }, "1.4.2")).toBe(`${IMAGE_REPOSITORY}:1.4.2`);
+    expect(sumpImage({ CORRELATE_SUMP_IMAGE: "correlate-sump:dev" }, "1.4.2")).toBe(
+      "correlate-sump:dev",
+    );
+    // Provisioning this machine's Sump uses it: Docker is asked for that image.
+    const base = context(async (_command, args) =>
+      args.includes("up") ? { code: 1, stdout: "", stderr: "stop here", timedOut: false } : ok,
+    );
+    const ctx = { ...base, env: { CORRELATE_USER: "olivier" }, appVersion: "1.4.2" };
+    expect(await provisionLocal(ctx)).toMatchObject({ ok: false, step: "start the Sump" });
+    const asked = base.commands.filter((c) => c.includes(`${IMAGE_REPOSITORY}:1.4.2`));
+    expect(asked.length).toBeGreaterThan(0);
+    expect(base.commands.flat().some((a) => a.includes("correlate-sump:dev"))).toBe(false);
+  });
 });

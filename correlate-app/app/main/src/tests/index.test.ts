@@ -1,8 +1,12 @@
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openVault } from "../index.js";
+import { Catalog } from "../catalog/catalog.js";
+import { openVault, startForwards } from "../index.js";
+import type { Forwards, ForwardTarget } from "../sump/forward.js";
+import { Vault } from "../vault/vault.js";
 
 // REQ-000008-sJpO9KMY Requirement 5: the app opens its vault in user data.
 
@@ -43,5 +47,64 @@ describe("br-VAULT-000001-sJpO9KMY: the app's vault", () => {
     });
     expect(vault).toBeUndefined();
     expect(warnings[0]).toContain("unreadable");
+  });
+});
+
+describe("TEST-000079-sJpO9KMY: forwards for every live remote Sump", () => {
+  it("TEST-000079-sJpO9KMY: starts one for each live remote Sump in the catalog, skipping one without its key", () => {
+    userData = mkdtempSync(path.join(tmpdir(), "user-data-"));
+    const catalog = Catalog.open(path.join(userData, "catalog.db"));
+    try {
+      const vault = new Vault(path.join(userData, "vault"), undefined, {
+        scrypt: { N: 2 ** 10, r: 8, p: 1 },
+        logger: { info: () => {}, warn: () => {} },
+      });
+      vault.create("a passphrase", "a passphrase");
+      const pem = () =>
+        generateKeyPairSync("ed25519").privateKey.export({
+          type: "pkcs8",
+          format: "pem",
+        }) as string;
+      vault.put("identity", pem());
+      vault.put("key-b", pem());
+      catalog.recordConnect({ kind: "local", sumpPort: 8765 });
+      const a = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@a" });
+      const b = catalog.recordConnect({
+        kind: "remote",
+        sumpPort: 9000,
+        sshTarget: "b",
+        sshPort: 2222,
+        sshKeyId: "key-b",
+      });
+      const noKey = catalog.recordConnect({
+        kind: "remote",
+        sumpPort: 8765,
+        sshTarget: "ops@c",
+        sshKeyId: "missing",
+      });
+      const retired = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "d" });
+      catalog.retire(retired.id);
+      const ensured: ForwardTarget[] = [];
+      const forwards = {
+        ensure: (t: ForwardTarget) => void ensured.push(t),
+      } as unknown as Forwards;
+      const warnings: string[] = [];
+      const started = startForwards(forwards, catalog, vault, { warn: (m) => warnings.push(m) });
+      expect(started.sort()).toEqual([a.id, b.id].sort());
+      expect(ensured.map((t) => [t.id, t.sumpPort, t.ssh.host, t.ssh.port]).sort()).toEqual(
+        [
+          [a.id, 8765, "a", 22],
+          [b.id, 9000, "b", 2222],
+        ].sort(),
+      );
+      expect(ensured.find((t) => t.id === a.id)?.ssh.username).toBe("ops");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(noKey.id);
+      // No vault (or no catalog): nothing starts, and nothing throws.
+      expect(startForwards(forwards, catalog, undefined, { warn: () => {} })).toEqual([]);
+      expect(startForwards(forwards, undefined, vault)).toEqual([]);
+    } finally {
+      catalog.close();
+    }
   });
 });

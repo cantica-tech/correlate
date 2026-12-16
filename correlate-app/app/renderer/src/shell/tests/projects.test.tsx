@@ -266,9 +266,19 @@ const props = {
   onNode: vi.fn(),
 };
 
+/** Requests to a node's Sump: an event's GET answers it, anything else is accepted. */
+const sumpRequest = vi.fn(async (m: { method: string; path: string }) => ({
+  ok: true as const,
+  value: m.method === "GET" && m.path.startsWith("/events/") ? { id: "evt-1", version: 3 } : {},
+}));
+
 const flush = () => act(async () => {});
 async function mount(collapsed = false) {
-  const bridge = { store, sidebar: { onAsk: () => () => {} } } as unknown as ShellBridge;
+  const bridge = {
+    store,
+    sidebar: { onAsk: () => () => {} },
+    sump: { request: sumpRequest },
+  } as unknown as ShellBridge;
   await act(async () =>
     root.render(
       <ProjectsArea bridge={bridge} collapsed={collapsed} say={(t) => said.push(t)} {...props} />,
@@ -298,6 +308,7 @@ beforeEach(() => {
   store = fakeStore();
   said.length = 0;
   for (const f of Object.values(props)) f.mockClear();
+  sumpRequest.mockClear();
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -506,6 +517,74 @@ describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
   });
 });
 
+describe("TEST-000256-sJpO9KMY: the toolbar's arrow keys, and focus back to what opened a menu or dialog", () => {
+  it("TEST-000256-sJpO9KMY: moves focus along the toolbar with the arrows, Home and End, one tab stop", async () => {
+    await mount();
+    const toolbar = host.querySelector('[role="toolbar"]');
+    await act(async () => tool("new")?.focus());
+    const steps: [string, string][] = [
+      ["ArrowRight", "load"],
+      ["ArrowDown", "import"],
+      ["ArrowLeft", "load"],
+      ["ArrowUp", "new"],
+      ["ArrowLeft", "preferences"],
+      ["ArrowRight", "new"],
+      ["End", "preferences"],
+      ["Home", "new"],
+    ];
+    for (const [k, expected] of steps) {
+      await key(document.activeElement, k);
+      expect(document.activeElement, `${k} → ${expected}`).toBe(tool(expected));
+    }
+    // A disabled button is still reached, and stays the toolbar's one tab stop.
+    await key(document.activeElement, "ArrowRight");
+    await key(document.activeElement, "ArrowRight");
+    await key(document.activeElement, "ArrowRight");
+    expect(document.activeElement).toBe(tool("export"));
+    const stops = [...(toolbar?.querySelectorAll("button") ?? [])].filter((b) => b.tabIndex === 0);
+    expect(stops).toEqual([tool("export")]);
+  });
+
+  it("TEST-000256-sJpO9KMY: gives focus back to the row a menu or dialog was opened on, and to Load", async () => {
+    const id = store.seed("Payments", true);
+    store.seed("Stored", false);
+    await mount();
+    const row = host.querySelector<HTMLElement>(`[data-id="p:${id}"]`);
+
+    // The project menu by keyboard: Shift+F10 on the row, Escape gives the row focus back.
+    await act(async () => row?.focus());
+    await act(async () => {
+      row?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }),
+      );
+    });
+    const menu = document.querySelector("#ctxmenu");
+    expect(menu?.getAttribute("role")).toBe("menu");
+    expect(menu?.contains(document.activeElement)).toBe(true);
+    await key(document.activeElement, "Escape");
+    expect(document.querySelector("#ctxmenu")).toBeNull();
+    expect(document.activeElement).toBe(row);
+
+    // Delete Project…'s dialog: Cancel gives the row focus back.
+    await key(row, "Delete");
+    const cancel = [
+      ...document.querySelectorAll<HTMLButtonElement>("#dlg-confirm-delete button"),
+    ].find((b) => b.textContent === "Cancel");
+    await act(async () => cancel?.click());
+    await flush();
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(host.querySelector(`[data-id="p:${id}"]`));
+
+    // Load's menu: Escape gives Load focus back.
+    await act(async () => tool("load")?.click());
+    const filter = host.querySelector<HTMLInputElement>('[aria-label="Filter the projects"]');
+    await key(filter, "Escape");
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(host.querySelector(".pn-load")).toBeNull();
+    expect(document.activeElement).toBe(tool("load"));
+  });
+});
+
 describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9KMY)", () => {
   const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
   const menuOf = async (id: string) => {
@@ -584,6 +663,89 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     await act(async () => (confirm as HTMLButtonElement | undefined)?.click());
     await flush();
     expect(store.removeNamed).toHaveBeenCalledWith("s1", "stream", "str-api");
+  });
+
+  it("TEST-000264-sJpO9KMY: the Data Streams, stream, Events and event menus run on their Sump and item", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    const pick = async (row: string, label: string) => {
+      const entry = (await menuOf(row)).find((e) => e.textContent === label);
+      expect(entry, `${label} on ${row}`).toBeDefined();
+      await act(async () => entry?.click());
+      await flush();
+    };
+    const labels = async (row: string) => {
+      const entries = await menuOf(row);
+      const got = entries.map((e) => [e.textContent, e.dataset.danger === "true"]);
+      await key(document.querySelector("#ctxmenu"), "Escape");
+      return got;
+    };
+    expect(await labels(`ds:${id}:s1`)).toEqual([
+      ["New Data Stream…", false],
+      ["Edit Data Streams…", false],
+    ]);
+    expect(await labels(`st:${id}:s1:str-api`)).toEqual([
+      ["Close Data Stream", false],
+      ["Remove Data Stream…", true],
+      ["Promote to a Secondary Sump…", false],
+    ]);
+    expect(await labels(`es:${id}:s1`)).toEqual([
+      ["Create Event…", false],
+      ["Edit Events…", false],
+    ]);
+    expect(await labels(`ev:${id}:s1:evt-1`)).toEqual([
+      ["Edit Event…", false],
+      ["Delete Event…", true],
+    ]);
+
+    await pick(`ds:${id}:s1`, "New Data Stream…");
+    await pick(`ds:${id}:s1`, "Edit Data Streams…");
+    await pick(`st:${id}:s1:str-api`, "Remove Data Stream…");
+    await pick(`st:${id}:s1:str-api`, "Promote to a Secondary Sump…");
+    await pick(`es:${id}:s1`, "Create Event…");
+    await pick(`es:${id}:s1`, "Edit Events…");
+    await pick(`ev:${id}:s1:evt-1`, "Edit Event…");
+    expect(props.onNode.mock.calls).toEqual([
+      ["new-data-stream", { sump: "s1" }],
+      ["edit-data-streams", { sump: "s1" }],
+      ["remove-data-stream", { sump: "s1", stream: "str-api" }],
+      ["promote-data-stream", { sump: "s1", stream: "str-api" }],
+      ["create-event", { sump: "s1" }],
+      ["edit-events", { sump: "s1" }],
+      ["edit-event", { sump: "s1", event: "evt-1" }],
+    ]);
+
+    // Close Data Stream pauses the stream on its own Sump, with no dialog.
+    await pick(`st:${id}:s1:str-api`, "Close Data Stream");
+    expect(sumpRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sump: "s1",
+        method: "PUT",
+        path: "/streams/str-api/paused",
+        body: { paused: true },
+      }),
+    );
+    expect(said.slice(-1)[0]).toBe("Closed data stream api; its selection is kept");
+
+    // Delete Event… confirms, Cancel first, then deletes that event's version on its Sump.
+    await pick(`ev:${id}:s1:evt-1`, "Delete Event…");
+    const dialog = document.querySelector("#dlg-confirm-delete");
+    const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
+    expect(buttons.slice(-2).map((b) => b.textContent)).toEqual(["Cancel", "Delete slow"]);
+    await act(async () => buttons.slice(-1)[0]?.click());
+    await flush();
+    expect(sumpRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ sump: "s1", method: "GET", path: "/events/evt-1" }),
+    );
+    expect(sumpRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sump: "s1",
+        method: "DELETE",
+        path: "/events/evt-1",
+        query: { version: 3 },
+      }),
+    );
+    expect(said).toContain("Deleted the event slow.");
   });
 
   it("lists each step when a project's deletion fails part-way; the project stays", async () => {

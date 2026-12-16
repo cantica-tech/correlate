@@ -308,6 +308,49 @@ describe("REQ-000034-sJpO9KMY: a window's open files", () => {
     expect(files.list(1)).toEqual({ files: [], active: null });
   });
 
+  it("TEST-000276-sJpO9KMY: after a rename or move, the view's file list shows the new path; one deleted is closed", () => {
+    const files = new OpenFiles();
+    const open = (window: number, p: string) =>
+      files.set(window, readCttcArchive(archive(), resolved(p)));
+    open(1, "/p/a.recording");
+    open(1, "/p/sub/b.track");
+    open(1, "/p/sub/c.recording");
+    open(2, "/q/other.recording");
+    // A file renamed: its entry, label and the active one follow.
+    files.switchTo(1, resolved("/p/a.recording"));
+    expect(files.rename(resolved("/p/a.recording"), resolved("/p/renamed.recording"))).toEqual([1]);
+    expect(files.list(1)).toMatchObject({
+      active: resolved("/p/renamed.recording"),
+      files: [
+        { path: resolved("/p/renamed.recording"), label: "renamed.recording" },
+        { path: resolved("/p/sub/b.track") },
+        { path: resolved("/p/sub/c.recording") },
+      ],
+    });
+    expect(files.get(1)?.path).toBe(resolved("/p/renamed.recording"));
+    // A folder moved: what was inside it follows; a mere prefix does not.
+    open(1, "/p/subway.recording");
+    expect(files.rename(resolved("/p/sub"), resolved("/m/moved"))).toEqual([1]);
+    expect(files.list(1).files.map((f) => f.path)).toEqual([
+      resolved("/p/renamed.recording"),
+      resolved("/m/moved/b.track"),
+      resolved("/m/moved/c.recording"),
+      resolved("/p/subway.recording"),
+    ]);
+    expect(files.has(1, resolved("/m/moved/b.track"))).toBe(true);
+    expect(files.has(1, resolved("/p/sub/b.track"))).toBe(false);
+    expect(files.list(2).files.map((f) => f.path)).toEqual([resolved("/q/other.recording")]);
+    expect(files.rename(resolved("/nowhere"), resolved("/else"))).toEqual([]);
+    // A folder deleted: its files are closed first, the others kept.
+    expect(files.closeUnder(resolved("/m/moved"))).toEqual([1]);
+    expect(files.list(1).files.map((f) => f.path)).toEqual([
+      resolved("/p/renamed.recording"),
+      resolved("/p/subway.recording"),
+    ]);
+    expect(files.showing(resolved("/m/moved/c.recording"))).toBe(false);
+    expect(files.closeUnder(resolved("/nowhere"))).toEqual([]);
+  });
+
   it("answers its channels, the shown file's delays applied", async () => {
     const files = new OpenFiles();
     await openFiles(

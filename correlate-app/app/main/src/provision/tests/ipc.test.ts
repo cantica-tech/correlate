@@ -1,4 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { Auditor } from "../../catalog/audit.js";
+import { Catalog } from "../../catalog/catalog.js";
 import { Lifecycle } from "../../catalog/lifecycle.js";
 import { SessionTokens } from "../../sump/tokens.js";
 import {
@@ -19,7 +24,7 @@ import type { RemoteContext } from "../remote.js";
 
 // REQ-000014-sJpO9KMY Requirement 6: the provisioning calls for the screens.
 
-function setup(dockerUp: boolean) {
+function setup(dockerUp: boolean, extra: Partial<RemoteContext> = {}) {
   const handlers = new Map<string, (event: unknown, message: unknown) => unknown>();
   const ctx: RemoteContext = {
     run: async () => ({
@@ -35,6 +40,7 @@ function setup(dockerUp: boolean) {
     appVersion: "0.1.0",
     pending: new Map(),
     logger: { info: () => {}, warn: () => {} },
+    ...extra,
   };
   registerProvisionIpc(
     { handle: (channel, handler) => void handlers.set(channel, handler as never) },
@@ -57,6 +63,37 @@ describe("REQ-000015-sJpO9KMY: managing Sumps over the bridge", () => {
     expect(await call(SWITCH_CHANNEL, { id: "x" })).toMatchObject({ ok: false });
     expect(await call(UNINSTALL_CHANNEL, { id: "x" })).toMatchObject({ ok: false, step: "check" });
     expect(await call(AUDIT_CHANNEL)).toMatchObject({ ok: false, step: "check" });
+  });
+});
+
+describe("TEST-000086-sJpO9KMY: sump:audit on the bridge", () => {
+  it("TEST-000086-sJpO9KMY: runs the wired audit and returns each live Sump's result", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ipc-audit-test-"));
+    const catalog = Catalog.open(path.join(dir, "catalog.db"));
+    try {
+      // Remote Sumps with no forward, no SSH and no vault: the audit can say
+      // nothing of them, deterministically, without the network.
+      const a = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@a" });
+      const b = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@b" });
+      const gone = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@c" });
+      catalog.retire(gone.id);
+      const auditor = new Auditor({ catalog }, { timeoutMs: 1_000 });
+      const { call } = setup(true, { catalog, audit: () => auditor.run() });
+      const answer = (await call(AUDIT_CHANNEL)) as {
+        ok: boolean;
+        results: { id: string; existence: string; lastContactResult: string }[];
+      };
+      expect(answer.ok).toBe(true);
+      expect(answer.results.map((r) => r.id).sort()).toEqual([a.id, b.id].sort());
+      for (const result of answer.results) {
+        expect(result).toMatchObject({ existence: "unknown", lastContactResult: "failed" });
+        // Each finding is written back to the catalog.
+        expect(catalog.get(result.id)?.lastContactResult).toBe("failed");
+      }
+    } finally {
+      catalog.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,8 +1,12 @@
+// @vitest-environment jsdom
 /**
  * The app's side of events (REQ-000046-sJpO9KMY Requirement 3): the Sump's
  * `/events` API called with versions, its refusals in words (a stale edit
- * flagged to reload), cttc's summaries, and the form's checks.
+ * flagged to reload), cttc's summaries, the form's checks, and its trigger
+ * (REQ-000047-sJpO9KMY).
  */
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import type { SumpRequester } from "../../shell/bridge.js";
 import {
@@ -10,12 +14,14 @@ import {
   conditionsText,
   createEvent,
   deleteEvent,
+  type EventSpec,
   listEvents,
+  localZone,
   type SumpEvent,
   triggerText,
   updateEvent,
 } from "../api.js";
-import { conditionsOf } from "../EventFormDialog.js";
+import { conditionsOf, EventFormDialog } from "../EventFormDialog.js";
 import { artifactText } from "../EventListDialog.js";
 
 const event = {
@@ -138,5 +144,107 @@ describe("REQ-000046-sJpO9KMY: the form's checks, as cttc's", () => {
     expect(conditionsOf([{ ...row, threshold: "" }])).toBe("threshold must be a valid number");
     expect(conditionsOf([{ ...row, threshold: "high" }])).toBe("threshold must be a valid number");
     expect(conditionsOf([{ ...row, type: "log", pattern: "(" }])).toBe("invalid regex: (");
+  });
+});
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+// jsdom has no modal dialogs: open and close stand in for them.
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+  this.setAttribute("open", "");
+};
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+  this.removeAttribute("open");
+};
+
+/** Type `value` into an input or pick it in a select, as the user would. */
+function enter(el: HTMLInputElement | HTMLSelectElement, value: string) {
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
+  Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set?.call(el, value);
+  el.dispatchEvent(
+    new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }),
+  );
+}
+
+describe("REQ-000047-sJpO9KMY: the form's trigger", () => {
+  /** The form open to create an event on stream `self`; the Sump's calls kept. */
+  async function form() {
+    const calls: { method: string; path: string; body?: unknown }[] = [];
+    const request: SumpRequester = async (m) => {
+      calls.push(m);
+      if (m.path === "/streams")
+        return { ok: true, value: { streams: [{ id: "self", label: "self" }] } };
+      return { ok: true, value: { ...event, ...(m.body as object) } };
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () =>
+      root.render(
+        createElement(EventFormDialog, {
+          open: true,
+          editing: null,
+          request,
+          activeStream: "self",
+          say: () => {},
+          onSaved: () => {},
+          onStale: () => {},
+          onClose: () => {},
+        }),
+      ),
+    );
+    const $ = <T extends Element>(sel: string) => host.querySelector(sel) as T;
+    const posted = () => calls.find((c) => c.method === "POST")?.body as EventSpec | undefined;
+    const create = async () => act(async () => $<HTMLButtonElement>("#dlg-event-create").click());
+    await act(async () => enter($("#event-name"), "nightly"));
+    return { $, posted, create, done: () => act(() => root.unmount()) };
+  }
+
+  it("TEST-000202-sJpO9KMY: once at a time sends the time with the app's zone, shown, the conditions hidden", async () => {
+    const f = await form();
+    const conditions = f.$<HTMLElement>("#event-conditions");
+    expect(conditions.hidden).toBe(false);
+    expect(f.$<HTMLElement>("#event-once-row").hidden).toBe(true);
+    await act(async () => enter(f.$("#event-trigger"), "once"));
+    expect(conditions.hidden).toBe(true);
+    expect(f.$<HTMLElement>("#event-add-condition").closest("div")?.hidden).toBe(true);
+    const row = f.$<HTMLElement>("#event-once-row");
+    expect(row.hidden).toBe(false);
+    expect(row.textContent).toContain(localZone());
+    await act(async () => enter(f.$("#event-once-at"), "2026-12-20T09:30"));
+    await f.create();
+    expect(f.posted()).toMatchObject({
+      name: "nightly",
+      stream: "self",
+      conditions: [],
+      schedule: { kind: "once", at: new Date("2026-12-20T09:30").getTime(), tz: localZone() },
+    });
+    await f.done();
+  });
+
+  it("TEST-000202-sJpO9KMY: on a cron schedule sends it with the app's zone, shown, the conditions hidden", async () => {
+    const f = await form();
+    await act(async () => enter(f.$("#event-trigger"), "cron"));
+    expect(f.$<HTMLElement>("#event-conditions").hidden).toBe(true);
+    expect(f.$<HTMLElement>("#event-once-row").hidden).toBe(true);
+    const row = f.$<HTMLElement>("#event-cron-row");
+    expect(row.hidden).toBe(false);
+    expect(row.textContent).toContain(localZone());
+    await act(async () => enter(f.$("#event-cron"), " 15 3 * * 1 "));
+    await f.create();
+    expect(f.posted()).toMatchObject({
+      conditions: [],
+      schedule: { kind: "cron", cron: "15 3 * * 1", tz: localZone() },
+    });
+    await f.done();
+  });
+
+  it("TEST-000202-sJpO9KMY: on conditions sends them, no schedule but the zone", async () => {
+    const f = await form();
+    await f.create();
+    expect(f.posted()).toMatchObject({
+      conditions: [{ type: "metric", metric: "cpu", op: ">", threshold: 80 }],
+      schedule: { kind: "none", tz: localZone() },
+    });
+    await f.done();
   });
 });
