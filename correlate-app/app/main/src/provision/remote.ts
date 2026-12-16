@@ -226,8 +226,15 @@ export async function streamImageOverSsh(
   shell: RemoteShell,
   image: string,
   pullError = "",
-  hasImage: (image: string) => Promise<boolean> = hasLocalImage,
+  local: {
+    /** Whether this computer has the image; `hasLocalImage`. */
+    hasImage?: (image: string) => Promise<boolean>;
+    /** The command that writes the image to its output; `docker save <image>`. */
+    save?: (image: string) => [string, string[]];
+  } = {},
 ): Promise<void> {
+  const hasImage = local.hasImage ?? hasLocalImage;
+  const [command, args] = local.save?.(image) ?? ["docker", ["save", image]];
   const why = lastLine(pullError) || "docker pull failed";
   if (!(await hasImage(image))) {
     throw new ProvisionError(
@@ -235,7 +242,7 @@ export async function streamImageOverSsh(
       `the host could not pull ${image} (${why}), and this computer does not have it to copy over SSH. ${imageAdvice(image)}`,
     );
   }
-  const save = spawn("docker", ["save", image], { shell: false, windowsHide: true });
+  const save = spawn(command, args, { shell: false, windowsHide: true });
   let saveError = "";
   save.stderr.on("data", (chunk: Buffer) => {
     saveError += chunk.toString();

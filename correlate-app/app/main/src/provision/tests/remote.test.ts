@@ -255,7 +255,7 @@ describe("copying the image when the host cannot pull it says why it failed", ()
 
   it("names the host's pull error, this computer lacking the image, and what to do", async () => {
     const shell = loadingShell(ok());
-    const failed = streamImageOverSsh(shell, image, pullError, async () => false);
+    const failed = streamImageOverSsh(shell, image, pullError, { hasImage: async () => false });
     await expect(failed).rejects.toMatchObject({
       step: "get the Sump's image",
       reason: expect.stringMatching(
@@ -265,18 +265,28 @@ describe("copying the image when the host cannot pull it says why it failed", ()
   });
 
   it("reports docker save's own failure, not the host's empty-stream error", async () => {
-    // docker save fails here, whether Docker is missing or the image is.
+    // A stand-in for docker save that fails as Docker does for a missing image.
+    const save = (name: string): [string, string[]] => [
+      process.execPath,
+      [
+        "-e",
+        `process.stderr.write("Error response from daemon: No such image: ${name}\\n"); process.exit(1)`,
+      ],
+    ];
     const shell = loadingShell({
       code: 1,
       stdout: "",
       stderr: "unrecognized image format",
       timedOut: false,
     });
-    const failed = streamImageOverSsh(shell, image, pullError, async () => true);
+    const failed = streamImageOverSsh(shell, image, pullError, {
+      hasImage: async () => true,
+      save,
+    });
     await expect(failed).rejects.toMatchObject({
       step: "copy the image to the host",
       reason: expect.stringMatching(
-        /\(manifest unknown\), so it was copied from this computer, but docker save failed here: .+\. Pull or build/,
+        /\(manifest unknown\), so it was copied from this computer, but docker save failed here: Error response from daemon: No such image: ghcr\S+0\.0\.0-missing\. Pull or build/,
       ),
     });
     await expect(failed).rejects.not.toMatchObject({
