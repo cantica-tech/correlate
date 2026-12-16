@@ -126,10 +126,13 @@ Pause and Stop Recording, and the chart's ⏺ ⏸ ⏹) act on the active tab:
   Archives over 4 GiB (zip64) are not read. If the project's name is taken,
   the new panel opens with its name ready to edit, `<name> (2)`, and Escape
   imports nothing.
-- An imported project's Sumps show **needs reconnecting**. Reconnecting this
-  computer to a Sump it did not install is not built yet. Until then
-  Reconnect… is shown disabled, and Delete Log Sump only takes such a Sump
-  out of the project.
+- An imported project's Sumps show **needs reconnecting**. **Reconnect…** on
+  such a Sump lets this computer in over SSH, as installing does: give the
+  SSH user@host and port (filled in from the archive) and the key that opens
+  the host. Your key is added to the Sump's users and the owner stays. A
+  Sump this computer already knows is linked at once; one that was local on
+  the other computer is linked to this computer's local Sump. Until then,
+  Delete Log Sump only takes such a Sump out of the project.
 
 ## If something goes wrong
 

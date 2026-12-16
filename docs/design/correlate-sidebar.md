@@ -488,7 +488,9 @@ by the user on the date given.
 - **Reconnect… is deferred** (2026-12-15, `FEAT-000080-sJpO9KMY` revision):
   no flow connects this app to a Sump it did not install. An imported Sump
   shows "needs reconnecting", Reconnect… is listed disabled, and Delete Log
-  Sump only takes it out of its project. The work is `RM-000093-sJpO9KMY`.
+  Sump only takes it out of its project. The work is `RM-000093-sJpO9KMY`,
+  built on 2026-12-16 (`FEAT-000093-sJpO9KMY`): Reconnect… lets this
+  machine in over SSH with the Sump's own `add-key`, the owner staying.
 - **Switching never abandons a recording** (2026-12-15, `FEAT-000085-sJpO9KMY`
   revision; `br-REC-000001` narrowed): a recording is bound to the Sump and
   stream it started on, so switching tabs, Sumps or streams asks nothing.

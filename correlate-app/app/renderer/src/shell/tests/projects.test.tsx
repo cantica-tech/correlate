@@ -60,6 +60,9 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
           id: "s1",
           label: "deploy@host",
           state: opts.sumpState,
+          ...(opts.sumpState === "needs-reconnect"
+            ? { remote: { target: "ops@box", sshPort: 2222, sumpPort: 8765 } }
+            : {}),
           selected: true,
           live: "active",
           problem: null,
@@ -228,6 +231,10 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       if (activeTab === key) activeTab = tabs[0] ?? null;
       return answer();
     }),
+    // Reconnect… (REQ-000087-sJpO9KMY).
+    reconnectSump: vi.fn(async () =>
+      answer({ message: "deploy@host is reconnected in Payments." }),
+    ),
     adopt: vi.fn(),
     tracks: vi.fn(),
     setTrack: vi.fn(),
@@ -818,7 +825,7 @@ describe("Phase 4: project archives and imported Sumps (REQ-000074-sJpO9KMY)", (
     expect(said).toContain("Imported Payments (2). Its Sump needs reconnecting on this machine.");
   });
 
-  it("marks an imported Sump as needing reconnecting, with Reconnect… disabled and no uninstall", async () => {
+  it("marks an imported Sump as needing reconnecting, offering Reconnect…, and Delete uninstalls nothing", async () => {
     const id = store.seed("Payments", true);
     store.opts.sumpState = "needs-reconnect";
     await mount();
@@ -832,7 +839,9 @@ describe("Phase 4: project archives and imported Sumps (REQ-000074-sJpO9KMY)", (
     );
     const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
     const reconnect = entries.find((e) => e.textContent === "Reconnect…");
-    expect(reconnect?.getAttribute("aria-disabled") ?? String(reconnect?.disabled)).toBe("true");
+    expect(reconnect?.getAttribute("aria-disabled") ?? String(reconnect?.disabled)).not.toBe(
+      "true",
+    );
     await act(async () =>
       entries.find((e) => e.textContent?.startsWith("Delete Log Sump"))?.click(),
     );
@@ -885,5 +894,41 @@ describe("FEAT-000091-sJpO9KMY: each node's type icon", () => {
     expect(fileIcon("old.cttc-metric")).toBe("track");
     expect(fileIcon("run.recording")).toBe("recordind");
     expect(fileIcon("old.cttc-record")).toBe("recordind");
+  });
+});
+
+describe("REQ-000087-sJpO9KMY: Reconnect… on an imported Sump", () => {
+  const dialog = () => document.querySelector<HTMLDialogElement>("#dlg-reconnect-sump");
+  const field = (label: string) =>
+    [...(dialog()?.querySelectorAll<HTMLLabelElement>("label") ?? [])]
+      .find((l) => l.textContent?.startsWith(label))
+      ?.querySelector("input");
+
+  it("opens with the archive's user@host and SSH port, then reconnects with them", async () => {
+    const id = store.seed("Payments", true);
+    store.opts.sumpState = "needs-reconnect";
+    await mount();
+    const row = host.querySelector<HTMLElement>(`[data-id="s:${id}:s1"] > .pn-row`);
+    await act(async () =>
+      row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })),
+    );
+    await act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')]
+        .find((e) => e.textContent === "Reconnect…")
+        ?.click(),
+    );
+    await flush();
+    expect(dialog()?.open).toBe(true);
+    expect(field("SSH target")?.value).toBe("ops@box");
+    expect(field("SSH port")?.value).toBe("2222");
+    await act(async () =>
+      [...(dialog()?.querySelectorAll("button") ?? [])]
+        .find((b) => b.textContent === "Reconnect")
+        ?.click(),
+    );
+    await flush();
+    expect(store.reconnectSump).toHaveBeenCalledWith("s1", { target: "ops@box", sshPort: 2222 });
+    expect(said).toContain("deploy@host is reconnected in Payments.");
+    expect(dialog()?.open).toBe(false);
   });
 });

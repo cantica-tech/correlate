@@ -75,6 +75,8 @@ const {
   probeSump,
   registerSeriesIpc,
   registerProvisionIpc,
+  readKeyFile,
+  reconnectRemote,
   registerSidebarIpc,
   registerStreamIpc,
   registerStatusIpc,
@@ -544,6 +546,38 @@ app.whenReady().then(() => {
   };
   registerStoreIpc(ipcMain, workspace, openFiles, {
     fileOps,
+    // Reconnecting an imported Sump (REQ-000087): one this machine knows at
+    // that address, this machine's local Sump, or over SSH, let in there.
+    reconnect: {
+      known: (remote) => {
+        const found = (catalog?.list() ?? []).find(
+          (e) =>
+            e.kind === "remote" &&
+            e.retiredAt === undefined &&
+            (e.sshTarget ?? "").toLowerCase() === remote.target.toLowerCase() &&
+            (e.sshPort ?? 22) === remote.sshPort &&
+            e.sumpPort === remote.sumpPort,
+        );
+        return found?.id ?? null;
+      },
+      local: () => {
+        const entry = catalog?.get("local");
+        return entry && entry.retiredAt === undefined ? entry.id : null;
+      },
+      remote: (remote, options) =>
+        reconnectRemote(
+          remoteCtx,
+          {
+            sshTarget: remote.target,
+            sshPort: remote.sshPort,
+            sumpPort: remote.sumpPort,
+            name: options.name,
+          },
+          { keyPem: options.keyPem },
+        ),
+      label: (id) => catalog?.get(id)?.name,
+      keyFile: (file) => readKeyFile(file),
+    },
     // A tab opened from the detached sidebar shows in the main window, brought forward.
     focusMain: () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;

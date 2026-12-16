@@ -38,6 +38,7 @@ import type {
 import { explorerRow, treeOf, useExplorer } from "./Explorer.js";
 import { NameEditor } from "./NameEditor.js";
 import { fileIcon } from "./nodeIcons.js";
+import { ReconnectDialog } from "./ReconnectDialog.js";
 import { Tree, type TreeItem } from "./Tree.js";
 
 /** The area's props. */
@@ -302,6 +303,8 @@ export function ProjectsArea({
     steps: NonNullable<StoreAnswer["steps"]>;
   } | null>(null);
   const [conflicts, setConflicts] = useState<{ id: string; name: string }[]>([]);
+  /** Reconnect…'s imported Sump (REQ-000087-sJpO9KMY). */
+  const [reconnecting, setReconnecting] = useState<PanelSumpView | null>(null);
   /** Export Project…: the files the project lists that are gone, before going on. */
   const [exportMissing, setExportMissing] = useState<{
     id: string;
@@ -887,9 +890,11 @@ export function ProjectsArea({
         ? [
             {
               label: "Reconnect…",
-              disabled: true,
-              title: `${sump.label} came in with an imported project; connecting this machine to it is not built yet`,
-              onSelect: () => undefined,
+              disabled: !writable,
+              title: writable
+                ? `Connect this machine to ${sump.label}, which came with an imported project`
+                : why,
+              onSelect: () => setReconnecting(sump),
             },
           ]
         : []),
@@ -1337,6 +1342,12 @@ export function ProjectsArea({
           ))}
         </ol>
       </Dialog>
+      <ReconnectDialog
+        bridge={bridge}
+        sump={reconnecting}
+        onClose={() => setReconnecting(null)}
+        say={say}
+      />
       {explorer.dialogs}
       <Dialog
         id="dlg-export-missing"

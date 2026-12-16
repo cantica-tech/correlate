@@ -559,3 +559,122 @@ describe("REQ-000086-sJpO9KMY: store:adoptSump", () => {
     expect(await call()).toMatchObject({ ok: false, message: "There is no Sump in this window." });
   });
 });
+
+describe("REQ-000087-sJpO9KMY: store:reconnectSump", () => {
+  const REMOTE = { target: "ops@box", sshPort: 22, sumpPort: 8765 };
+  const reconnectSetup = (
+    over: Partial<NonNullable<Parameters<typeof registerStoreIpc>[3]["reconnect"]>> = {},
+  ) => {
+    const calls: unknown[] = [];
+    const t = setup(
+      {},
+      {
+        reconnect: {
+          known: () => null,
+          local: () => null,
+          remote: async (remote, options) => {
+            calls.push({ remote, options });
+            return { ok: true, id: "cat-1" };
+          },
+          label: (id) => (id === "cat-1" ? "ops@box" : undefined),
+          keyFile: () => "PEM",
+          ...over,
+        },
+      },
+    );
+    const p = t.workspace.create("Payments");
+    t.store.addSump(p.id, {
+      id: "imp-1",
+      label: "ops@box",
+      state: "needs-reconnect",
+      remote: REMOTE,
+      streams: [],
+      events: [],
+    });
+    t.store.save(p.id);
+    return { ...t, p, calls };
+  };
+
+  it("reconnects over SSH with the dialog's target and key file; the entry becomes the catalog's, active and selected, at once", async () => {
+    const { call, store, p, calls } = reconnectSetup();
+    const r = await call(STORE_CHANNELS.reconnectSump, {
+      sump: "imp-1",
+      target: "me@box",
+      sshPort: 2222,
+      keyFile: "/k",
+    });
+    expect(r).toMatchObject({ ok: true, message: "ops@box is reconnected in Payments." });
+    expect(calls).toEqual([
+      {
+        remote: { target: "me@box", sshPort: 2222, sumpPort: 8765 },
+        options: { name: "ops@box", keyPem: "PEM" },
+      },
+    ]);
+    const saved = new ProjectStore({ dir: path.join(dir, "data") });
+    saved.open({ readOnly: true });
+    expect(saved.get(p.id)).toMatchObject({
+      selectedSump: "cat-1",
+      sumps: [{ id: "cat-1", label: "ops@box", state: "active" }],
+    });
+    expect(saved.get(p.id)?.sumps[0]?.remote).toBeUndefined();
+    expect(store.isDirty(p.id)).toBe(false);
+  });
+
+  it("says why and changes nothing when the reconnect fails", async () => {
+    const { call, store, p } = reconnectSetup({
+      remote: async () => ({
+        ok: false,
+        step: "find the Sump",
+        message: "no Sump runs on ops@box",
+      }),
+    });
+    const r = await call(STORE_CHANNELS.reconnectSump, { sump: "imp-1" });
+    expect(r).toMatchObject({
+      ok: false,
+      message: "Could not find the Sump: no Sump runs on ops@box",
+    });
+    expect(store.get(p.id)?.sumps[0]).toMatchObject({ id: "imp-1", state: "needs-reconnect" });
+  });
+
+  it("links a Sump this machine knows without SSH, and refuses one another project holds", async () => {
+    const { call, store, workspace, p, calls } = reconnectSetup({ known: () => "cat-1" });
+    const other = workspace.create("Billing");
+    store.addSump(other.id, {
+      id: "cat-1",
+      label: "ops@box",
+      state: "active",
+      streams: [],
+      events: [],
+    });
+    store.save(other.id);
+    const refused = await call(STORE_CHANNELS.reconnectSump, { sump: "imp-1" });
+    expect(refused).toMatchObject({
+      ok: false,
+      message: "That Sump is already in the project Billing.",
+    });
+    store.commitSump(other.id, "cat-1", () => null);
+    expect(await call(STORE_CHANNELS.reconnectSump, { sump: "imp-1" })).toMatchObject({ ok: true });
+    expect(calls).toEqual([]);
+    expect(store.get(p.id)?.sumps.map((s) => s.id)).toEqual(["cat-1"]);
+  });
+
+  it("links an imported local Sump to this machine's local Sump, or says there is none", async () => {
+    const { call, store, p } = reconnectSetup();
+    store.addSump(p.id, {
+      id: "imp-2",
+      label: "local",
+      state: "needs-reconnect",
+      streams: [],
+      events: [],
+    });
+    const none = await call(STORE_CHANNELS.reconnectSump, { sump: "imp-2" });
+    expect(none).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/no local Sump: New Log Sump/),
+    });
+    expect(await call(STORE_CHANNELS.reconnectSump, { sump: "nope" })).toMatchObject({
+      ok: false,
+      message: "That Sump does not need reconnecting.",
+    });
+  });
+});

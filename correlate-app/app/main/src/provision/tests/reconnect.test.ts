@@ -1,0 +1,161 @@
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Catalog } from "../../catalog/catalog.js";
+import { Lifecycle } from "../../catalog/lifecycle.js";
+import { ActiveSumps } from "../../catalog/windows.js";
+import { LOGIN_NAMESPACE } from "../../identity/sshkey.js";
+import { Forwards } from "../../sump/forward.js";
+import { serve, type TestServer } from "../../sump/tests/servers.js";
+import { healthyHost, sshHost } from "../../sump/tests/sshhost.js";
+import { SessionTokens } from "../../sump/tokens.js";
+import { Vault } from "../../vault/vault.js";
+import { unlockedIdentity } from "../local.js";
+import { reconnectRemote } from "../reconnect.js";
+import type { PendingSump, RemoteContext } from "../remote.js";
+
+// REQ-000087-sJpO9KMY (FEAT-000093): an imported Sump reconnected over SSH,
+// end to end with an SSH host and a Sump in this process: its container found,
+// this machine let in with `add-key`, then the forward, the login, the catalog.
+
+const quiet = { info: () => {}, warn: () => {} };
+let dir: string;
+let catalog: Catalog;
+const cleanups: (() => unknown)[] = [];
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "firstconnect-test-"));
+  catalog = Catalog.open(path.join(dir, "catalog.db"));
+});
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+  catalog.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** A fake Sump: /health, the challenge, and a login answering `loginStatus`. */
+async function fakeSump(loginStatus = 200): Promise<TestServer> {
+  const s = await serve((req, res) => {
+    let body = "";
+    req.on("data", (c) => {
+      body += c;
+    });
+    req.on("end", () => {
+      const json = (status: number, value: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(value));
+      };
+      if (req.url === "/health") return json(200, { status: "ok", redis: true });
+      if (req.url === "/session/challenge") {
+        return json(200, { challenge: "c", namespace: LOGIN_NAMESPACE, expires_in: 60 });
+      }
+      if (req.url === "/session/login") {
+        return loginStatus === 200
+          ? json(200, { token: "t", user: JSON.parse(body).user, owner: true })
+          : json(401, { detail: "login refused" });
+      }
+      return json(200, { path: req.url, authorized: req.headers.authorization === "Bearer t" });
+    });
+  });
+  cleanups.push(() => s.close());
+  return s;
+}
+
+function context(): RemoteContext & { forwards: Forwards } {
+  const vault = new Vault(path.join(dir, "vault"), undefined, {
+    scrypt: { N: 2 ** 10, r: 8, p: 1 },
+    logger: quiet,
+  });
+  vault.create("a passphrase", "a passphrase");
+  const lifecycle = new Lifecycle(catalog, undefined, { info: () => {} });
+  const forwards = new Forwards({ lifecycle, baseDelayMs: 50, maxDelayMs: 200, logger: quiet });
+  cleanups.push(() => forwards.stopAll());
+  return {
+    run: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false }),
+    lifecycle,
+    tokens: new SessionTokens(),
+    vault,
+    env: { CORRELATE_USER: "olivier", CORRELATE_SUMP_IMAGE: "correlate-sump:dev" },
+    appVersion: "0.1.0",
+    catalog,
+    active: new ActiveSumps(catalog),
+    pending: new Map<string, PendingSump>(),
+    forwards,
+    pollMs: 10,
+    firstConnectTimeoutMs: 5_000,
+    logger: quiet,
+  };
+}
+
+/** The host with a Sump running: `ps -q sump` answers its container. */
+const withSump = (command: string): [number, string] =>
+  command.includes(" ps -q sump") ? [0, "c0ffee\n"] : healthyHost(command, "");
+
+describe("REQ-000087-sJpO9KMY: reconnecting an imported Sump", () => {
+  it("lets this machine in with add-key, connects through the forward, logs in and records it", async () => {
+    const sump = await fakeSump();
+    const ctx = context();
+    const host = await sshHost(unlockedIdentity(ctx).key, withSump);
+    cleanups.push(() => host.close());
+    const sumpPort = Number(new URL(sump.sump.baseUrl).port);
+    const result = await reconnectRemote(ctx, {
+      sshTarget: "ops@127.0.0.1",
+      sshPort: host.port,
+      sumpPort,
+      name: "ops@box",
+    });
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+    if (!result.ok) return;
+    const added = host.commands.find((c) => c.includes("add-key"));
+    expect(added).toBe(
+      "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump exec -T sump python -m correlate_sump.users add-key --user 'olivier'",
+    );
+    // Nothing installed or started there.
+    expect(host.commands.some((c) => / up |pull|set-owner/.test(c))).toBe(false);
+    expect(catalog.get(result.id)).toMatchObject({
+      kind: "remote",
+      name: "ops@box",
+      sshTarget: "ops@127.0.0.1",
+      sumpPort,
+      user: "olivier",
+      sshKeyId: "identity",
+    });
+    expect(ctx.lifecycle.get(result.id)?.state).toBe("active");
+  });
+
+  it("changes nothing when no Sump runs on the host, pointing to New Log Sump", async () => {
+    const ctx = context();
+    const host = await sshHost(unlockedIdentity(ctx).key, healthyHost);
+    cleanups.push(() => host.close());
+    const result = await reconnectRemote(ctx, {
+      sshTarget: "ops@127.0.0.1",
+      sshPort: host.port,
+      sumpPort: 8765,
+    });
+    expect(result).toEqual({
+      ok: false,
+      step: "find the Sump",
+      message: "no Sump runs on ops@127.0.0.1; New Log Sump… installs one",
+    });
+    expect(host.commands.some((c) => c.includes("add-key"))).toBe(false);
+    expect(catalog.list()).toEqual([]);
+  });
+
+  it("deletes a key file it imported when a step fails", async () => {
+    const ctx = context();
+    const other = generateKeyPairSync("ed25519");
+    const pem = other.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const host = await sshHost(other.privateKey, () => [1, "permission denied"]);
+    cleanups.push(() => host.close());
+    const result = await reconnectRemote(
+      ctx,
+      { sshTarget: "ops@127.0.0.1", sshPort: host.port, sumpPort: 8765 },
+      { keyPem: pem },
+    );
+    expect(result).toMatchObject({ ok: false, step: "check Docker on the host" });
+    // No Sump's key is left in the vault: none is held for any Sump.
+    expect(ctx.vault?.findOrphans(["identity"])).toEqual([]);
+    expect(catalog.list()).toEqual([]);
+  });
+});

@@ -114,6 +114,7 @@ const STORE_CHANNELS = {
   importProject: "store:importProject",
   openTab: "store:openTab",
   adoptSump: "store:adoptSump",
+  reconnectSump: "store:reconnectSump",
   activateTab: "store:activateTab",
   closeTab: "store:closeTab",
 };
@@ -342,6 +343,9 @@ contextBridge.exposeInMainWorld("correlate", {
       ipcRenderer.invoke(STORE_CHANNELS.openTab, { row, sump, stream }),
     /** Add the main window's Sump, in no project, to the active tab's project. */
     adoptSump: () => ipcRenderer.invoke(STORE_CHANNELS.adoptSump),
+    /** Reconnect an imported Sump, over SSH with a key file or the identity key. */
+    reconnectSump: (sump, options) =>
+      ipcRenderer.invoke(STORE_CHANNELS.reconnectSump, { sump, ...options }),
     /** Activate an open tab. */
     activateTab: (key) => ipcRenderer.invoke(STORE_CHANNELS.activateTab, { key }),
     /** Close a tab; a file's lets its data go. */

@@ -1,0 +1,158 @@
+/**
+ * Reconnect… for a Sump that came with an imported project (FEAT-000093,
+ * REQ-000087-sJpO9KMY): user@host and SSH port filled in from the archive,
+ * the key that opens the host (this app's own, or a key file put in the
+ * vault), then this machine is let in over SSH, as installing a Sump does.
+ * A Sump this machine already knows at that address is linked without SSH.
+ * A failure names its step and changes nothing.
+ */
+import { type FormEvent, useEffect, useState } from "react";
+import { Button, Dialog } from "../../components/index.js";
+import type { PanelSumpView, ShellBridge } from "../bridge.js";
+
+/** The dialog's props. */
+export interface ReconnectDialogProps {
+  bridge: ShellBridge;
+  /** The imported Sump to reconnect, or null when closed. */
+  sump: PanelSumpView | null;
+  onClose: () => void;
+  /** Tell the user, in the status bar's live region. */
+  say: (text: string) => void;
+}
+
+/** The dialog. */
+export function ReconnectDialog({ bridge, sump, onClose, say }: ReconnectDialogProps) {
+  const [target, setTarget] = useState("");
+  const [port, setPort] = useState(22);
+  const [keyMode, setKeyMode] = useState<"own" | "file">("own");
+  const [keyFile, setKeyFile] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!sump) return;
+    setTarget(sump.remote?.target ?? "");
+    setPort(sump.remote?.sshPort ?? 22);
+    setKeyMode("own");
+    setKeyFile("");
+    setError("");
+    setBusy(false);
+  }, [sump]);
+
+  const remote = Boolean(sump?.remote);
+  const choose = async () => {
+    const file = await bridge.sump.chooseFile?.("key");
+    if (file) setKeyFile(file);
+  };
+
+  const reconnect = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!sump || !bridge.store?.reconnectSump) return;
+    if (remote) {
+      if (!/^[^\s@]+@[^\s@]+$/.test(target.trim())) return setError("The SSH target is user@host.");
+      if (!Number.isInteger(port) || port < 1 || port > 65535)
+        return setError("The SSH port is a whole number from 1 to 65535.");
+      if (keyMode === "file" && !keyFile) return setError("Choose the SSH private key file.");
+    }
+    setError("");
+    setBusy(true);
+    say(`Reconnecting ${sump.label}…`);
+    const answer = await bridge.store.reconnectSump(
+      sump.id,
+      remote
+        ? {
+            target: target.trim(),
+            sshPort: port,
+            ...(keyMode === "file" ? { keyFile } : {}),
+          }
+        : {},
+    );
+    setBusy(false);
+    if (!answer.ok) return setError(answer.message ?? "The Sump was not reconnected.");
+    if (answer.message) say(answer.message);
+    onClose();
+  };
+
+  return (
+    <Dialog
+      id="dlg-reconnect-sump"
+      open={sump !== null}
+      onClose={busy ? () => {} : onClose}
+      title={sump ? `Reconnect ${sump.label}` : ""}
+      actions={
+        <>
+          <Button onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button kind="primary" onClick={() => void reconnect()} disabled={busy}>
+            {busy ? "Reconnecting…" : "Reconnect"}
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={(event) => void reconnect(event)}>
+        <p className="dlg-intro muted">
+          {remote
+            ? "This machine is let in over SSH, as when a Sump is installed: its key is added to the Sump's users, the owner stays. A Sump this machine already knows there is linked at once."
+            : "This Sump was local on the machine it came from: it is linked to this machine's own local Sump, if there is one in no project."}
+        </p>
+        {remote ? (
+          <>
+            <label className="ctl block">
+              SSH target (user@host)
+              <input
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                disabled={busy}
+                spellCheck={false}
+              />
+            </label>
+            <label className="ctl block">
+              SSH port
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                value={port}
+                onChange={(e) => setPort(Number(e.target.value))}
+                disabled={busy}
+              />
+            </label>
+            <fieldset className="keys-box" disabled={busy}>
+              <legend>The key that opens the host</legend>
+              <label className="radio-row">
+                <input
+                  type="radio"
+                  name="reconnect-key"
+                  checked={keyMode === "own"}
+                  onChange={() => setKeyMode("own")}
+                />
+                This app's own key
+              </label>
+              <label className="radio-row">
+                <input
+                  type="radio"
+                  name="reconnect-key"
+                  checked={keyMode === "file"}
+                  onChange={() => setKeyMode("file")}
+                />
+                A key file
+              </label>
+              {keyMode === "file" ? (
+                <div className="ctl">
+                  <input type="text" readOnly value={keyFile} placeholder="No file chosen" />
+                  <Button onClick={() => void choose()}>Choose…</Button>
+                </div>
+              ) : null}
+            </fieldset>
+          </>
+        ) : null}
+        {error ? (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </form>
+    </Dialog>
+  );
+}

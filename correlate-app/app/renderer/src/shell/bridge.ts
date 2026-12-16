@@ -233,6 +233,8 @@ export interface PanelSumpView {
   stale: boolean;
   streams: PanelNamedView[];
   events: PanelNamedView[];
+  /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
+  remote?: { target: string; sshPort: number; sumpPort: number };
 }
 
 /** A Sump's data stream or event (Phase 3, REQ-000069-sJpO9KMY). */
@@ -407,6 +409,11 @@ export interface ShellBridge {
     activateTab?(key: string): Promise<StoreAnswer>;
     /** Add the main window's Sump, in no project, to the active tab's project (REQ-000086-sJpO9KMY). */
     adoptSump?(): Promise<StoreAnswer>;
+    /** Reconnect an imported Sump (REQ-000087-sJpO9KMY), with a key file or the identity key. */
+    reconnectSump?(
+      sump: string,
+      options?: { target?: string; sshPort?: number; keyFile?: string },
+    ): Promise<StoreAnswer>;
     closeTab?(key: string): Promise<StoreAnswer>;
     describe?(
       row: string,

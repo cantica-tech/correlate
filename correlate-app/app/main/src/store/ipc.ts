@@ -82,6 +82,7 @@ export const STORE_CHANNELS = {
   folders: "store:folders",
   openTab: "store:openTab",
   adoptSump: "store:adoptSump",
+  reconnectSump: "store:reconnectSump",
   activateTab: "store:activateTab",
   closeTab: "store:closeTab",
   exportProject: "store:exportProject",
@@ -156,6 +157,21 @@ export interface StoreIpcDeps {
   uninstall?: UninstallDeps;
   /** The metric file explorer (REQ-000073-sJpO9KMY). */
   fileOps?: FileOps;
+  /**
+   * Reconnecting an imported Sump (REQ-000087-sJpO9KMY): a Sump this machine
+   * already knows at an address, this machine's local Sump, and the
+   * reconnect over SSH itself.
+   */
+  reconnect?: {
+    known: (remote: { target: string; sshPort: number; sumpPort: number }) => string | null;
+    local: () => string | null;
+    remote: (
+      remote: { target: string; sshPort: number; sumpPort: number },
+      options: { keyPem?: string; name: string },
+    ) => Promise<{ ok: true; id: string } | { ok: false; step: string; message: string }>;
+    label: (id: string) => string | undefined;
+    keyFile: (file: string) => string;
+  };
   /** Bring the main window forward: a tab opened from the detached sidebar (REQ-000077-sJpO9KMY). */
   focusMain?: () => void;
   /** A deleted project's folder moved to its orphan folder: its open views follow (FEAT-000082). */
@@ -435,6 +451,70 @@ export function registerStoreIpc(
         };
       }),
     ),
+  );
+  // An imported Sump reconnected (REQ-000087-sJpO9KMY): linked to a Sump this
+  // machine knows, or reached over SSH and let in; then its lists read again.
+  ipcMain.handle(
+    STORE_CHANNELS.reconnectSump,
+    changeLater(async (m) => {
+      const id = text(field(m, "sump"), "A Sump");
+      const found = workspace.importedSump(id);
+      if (!found) throw new Error("That Sump does not need reconnecting.");
+      const r = deps.reconnect;
+      if (!r) throw new Error("Reconnecting is not available here.");
+      const { project, sump } = found;
+      let catalogId: string | null;
+      if (!sump.remote) {
+        catalogId = r.local();
+        if (!catalogId)
+          throw new Error(
+            `${sump.label} was local on the machine it came from, and this machine has no local Sump: New Log Sump… installs one.`,
+          );
+      } else {
+        // The archive's user@host and SSH port, unless the dialog changed them.
+        const target = field(m, "target");
+        const sshPort = field(m, "sshPort");
+        if (
+          target !== undefined &&
+          (typeof target !== "string" || !/^[^\s@]+@[^\s@]+$/.test(target))
+        )
+          throw new Error("The SSH target is user@host.");
+        if (
+          sshPort !== undefined &&
+          (typeof sshPort !== "number" ||
+            !Number.isInteger(sshPort) ||
+            sshPort < 1 ||
+            sshPort > 65535)
+        )
+          throw new Error("The SSH port is a whole number from 1 to 65535.");
+        const remote = {
+          ...sump.remote,
+          ...(typeof target === "string" ? { target } : {}),
+          ...(typeof sshPort === "number" ? { sshPort } : {}),
+        };
+        catalogId = r.known(remote);
+        if (!catalogId) {
+          const keyFile = field(m, "keyFile");
+          const keyPem = field(m, "keyPem");
+          const answer = await r.remote(remote, {
+            name: sump.label,
+            keyPem:
+              typeof keyFile === "string" && keyFile
+                ? r.keyFile(keyFile)
+                : typeof keyPem === "string" && keyPem.trim()
+                  ? keyPem
+                  : undefined,
+          });
+          if (!answer.ok)
+            return { ok: false, message: `Could not ${answer.step}: ${answer.message}` };
+          catalogId = answer.id;
+        }
+      }
+      const label = r.label(catalogId) ?? sump.label;
+      workspace.relinkSump(project.id, sump.id, catalogId, label);
+      await deps.monitor?.pass([catalogId]);
+      return { message: `${label} is reconnected in ${project.name}.` };
+    }),
   );
   // The main window's Sump, in no project, joins the active tab's (REQ-000086-sJpO9KMY).
   ipcMain.handle(

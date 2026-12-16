@@ -80,6 +80,8 @@ export interface PanelSump {
   stale: boolean;
   streams: PanelNamed[];
   events: PanelNamed[];
+  /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
+  remote?: { target: string; sshPort: number; sumpPort: number };
 }
 
 /** A loaded project. */
@@ -618,6 +620,7 @@ export class Workspace {
       stale: answered === undefined || problem !== null,
       streams: rows(s.streams, answered?.streams, "data stream"),
       events: rows(s.events, answered?.events, "event"),
+      ...(s.remote ? { remote: { ...s.remote } } : {}),
     };
   }
 
@@ -1073,6 +1076,36 @@ export class Workspace {
     });
     this.store.update(project.id, (p) => ({ ...p, selectedSump: sump.id }));
     return `${sump.label} joined ${project.name}; Save keeps it.`;
+  }
+
+  /** A Sump that came with an imported project and needs reconnecting, and its project. */
+  importedSump(id: string): { project: StoreProject; sump: StoreSump } | null {
+    for (const project of this.store.list()) {
+      const sump = project.sumps.find((s) => s.id === id);
+      if (sump?.state === "needs-reconnect") return { project, sump };
+    }
+    return null;
+  }
+
+  /**
+   * An imported Sump, reconnected (REQ-000087-sJpO9KMY): its entry takes the
+   * catalog's ID and name, becomes active and the project's selected Sump,
+   * written at once. Refused when another project holds that Sump.
+   */
+  relinkSump(projectId: string, importedId: string, catalogId: string, label: string): void {
+    const owner = this.store.ownerOfSump(catalogId);
+    if (owner && owner.id !== projectId)
+      throw new StoreError(`That Sump is already in the project ${owner.name}.`);
+    if (owner) {
+      // Already in this very project: the imported entry only goes.
+      this.store.commitSump(projectId, importedId, () => null);
+    } else {
+      this.store.commitSump(projectId, importedId, (s) => {
+        const { remote: _remote, ...rest } = s;
+        return { ...rest, id: catalogId, label, state: "active" };
+      });
+    }
+    this.setSelectedSump(projectId, catalogId);
   }
 
   /** The active tab's project's selected Sump. */

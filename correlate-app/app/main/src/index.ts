@@ -52,8 +52,9 @@ export { besideTheApp, OwnLog, parseOwnLogSettings } from "./ownlog/ownlog.js";
 export { fetchSumpLog, registerShipIpc } from "./ownlog/ship.js";
 export { registerPickerIpc } from "./picker.js";
 export { registerPreferencesIpc } from "./preferences.js";
-export { registerProvisionIpc } from "./provision/ipc.js";
+export { readKeyFile, registerProvisionIpc } from "./provision/ipc.js";
 export { uninstallSump } from "./provision/manage.js";
+export { reconnectRemote } from "./provision/reconnect.js";
 export { runCommand } from "./provision/runner.js";
 export { connectSsh } from "./provision/ssh.js";
 export {
