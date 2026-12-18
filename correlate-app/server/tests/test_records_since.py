@@ -136,3 +136,26 @@ async def test_TEST_000326_session_rights_and_malformed_requests(sump) -> None:
     ):
         got = await client.get("/records/since", params=bad, headers=headers["carol"])
         assert got.status_code in (400, 422), bad
+
+
+async def test_TEST_000346_the_counts_come_with_the_page(sump) -> None:
+    """TEST-000346-sJpO9KMY (FR-000346): `added` (every entry the stream
+    ever had), `length` (those held) and `last_id` (the newest) answered
+    with the page; after a trim, `added - length` were trimmed; none of
+    them for an unknown source."""
+    client, redis, headers = sump
+    ids = await _add(redis, SOURCE, "log", 5)
+    params = {"source": SOURCE, "kind": "log", "limit": 2}
+    got = (await client.get("/records/since", params=params, headers=headers["carol"])).json()
+    assert (got["added"], got["length"], got["last_id"]) == (5, 5, ids[-1])
+    await redis.xtrim(stream_key(SOURCE, "log"), maxlen=2, approximate=False)
+    got = (await client.get("/records/since", params=params, headers=headers["carol"])).json()
+    assert (got["first_id"], got["added"], got["length"], got["last_id"]) == (
+        ids[3],
+        5,
+        2,
+        ids[-1],
+    )
+    params = {"source": "self/none", "kind": "log"}
+    got = (await client.get("/records/since", params=params, headers=headers["carol"])).json()
+    assert got == {"records": [], "first_id": None}

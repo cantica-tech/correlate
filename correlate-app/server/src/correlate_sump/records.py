@@ -203,7 +203,12 @@ async def records_since(
     oldest when None), oldest first, at most `limit`, each `{id, record}`;
     and `first_id`, the oldest entry still held (None for an empty stream),
     so a parent can tell its watermark was trimmed past (FR-000326,
-    br-FED-000007). Raises `QueryError` for a kind, id or limit it refuses."""
+    br-FED-000007). With them, read in the same Redis transaction as the
+    page, `added` (every entry the stream ever had), `length` (those it
+    holds) and `last_id` (its newest), so a parent can tell how far a trim
+    went (FR-000346-sJpO9KMY); left out for an empty or unknown source, or
+    a Redis that does not count added entries (before 7.0). Raises
+    `QueryError` for a kind, id or limit it refuses."""
     if kind not in KINDS:
         raise QueryError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
     if after is not None and not ENTRY_ID.match(after):
@@ -211,14 +216,28 @@ async def records_since(
     if not 1 <= limit <= MAX_LIMIT:
         raise QueryError(f"limit must be between 1 and {MAX_LIMIT}, got {limit}")
     key = stream_key(source, kind)
-    entries = await redis_client.xrange(
-        key, min=f"({after}" if after else "-", max="+", count=limit
-    )
+    async with redis_client.pipeline(transaction=True) as pipe:
+        pipe.xrange(key, min=f"({after}" if after else "-", max="+", count=limit)
+        pipe.xinfo_stream(key)
+        # XINFO STREAM fails on a key that is not there: an unknown source.
+        entries, info = await pipe.execute(raise_on_error=False)
     found: list[dict[str, Any]] = []
     for entry_id, fields in entries or []:
         data = fields.get(b"json", fields.get("json")) if fields else None
         if data is None:
             continue
         found.append({"id": _decode(entry_id), "record": json.loads(_decode(data))})
-    first = await redis_client.xrange(key, min="-", max="+", count=1)
-    return {"records": found, "first_id": _decode(first[0][0]) if first else None}
+    info = info if isinstance(info, dict) else {}
+    first, last = info.get("first-entry"), info.get("last-entry")
+    answer: dict[str, Any] = {
+        "records": found,
+        "first_id": _decode(first[0]) if first else None,
+    }
+    added = info.get("entries-added")
+    if first and last and isinstance(added, int):
+        answer |= {
+            "added": added,
+            "length": int(info.get("length") or 0),
+            "last_id": _decode(last[0]),
+        }
+    return answer

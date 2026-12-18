@@ -716,3 +716,97 @@ async def test_TEST_000334_the_parent_logs_out_of_a_real_child(world: World) -> 
         answer = await http.get("/streams", headers={"Authorization": f"Bearer {token}"})
     assert answer.status_code == 401
     await client.logout()
+
+
+# TEST-000346-sJpO9KMY: a trim of exactly what was pulled is no gap.
+
+
+async def test_TEST_000346_a_trim_of_exactly_the_watermark_entry_is_no_gap(world: World) -> None:
+    """TEST-000346-sJpO9KMY (br-FED-000007): 3 pulled; 2 more come and the
+    child keeps only those 2, the watermark entry trimmed and nothing after
+    it: no gap, each record once; the position kept in the file."""
+    for i in range(3):
+        await world.add("web", "log", CUT_MS + i * 1000, text=str(i))
+    rep = world.replicator()
+    await rep.cycle()
+    assert world.file()["positions"] == {"self/web:log": 3}
+    for i in range(3, 5):
+        await world.add("web", "log", CUT_MS + i * 1000, text=str(i))
+    await world.child.xtrim(stream_key("self/web", "log"), maxlen=2, approximate=False)
+    await rep.cycle()
+    assert world.file()["gaps"] == []
+    assert [r["text"] for _, r in await world.stored("web")] == ["0", "1", "2", "3", "4"]
+    assert world.file()["positions"] == {"self/web:log": 5}
+    # One more trimmed than was pulled: a gap, as before.
+    for i in range(5, 8):
+        await world.add("web", "log", CUT_MS + i * 1000, text=str(i))
+    await world.child.xtrim(stream_key("self/web", "log"), maxlen=2, approximate=False)
+    await rep.cycle()
+    assert world.file()["gaps"] == [
+        {"source": "self/web", "kind": "log", "from": CUT_MS + 4000, "to": CUT_MS + 6000}
+    ]
+
+
+async def test_TEST_000346_the_position_follows_page_by_page(world: World, monkeypatch) -> None:
+    """TEST-000346-sJpO9KMY: pages of 2 over 7 entries: the position from
+    the oldest held, then on from the watermark, then the newest's; a trim
+    of all 7 then is no gap."""
+    monkeypatch.setattr("sump_plugin_ssh.replication.PAGE", 2)
+    for i in range(7):
+        await world.add("web", "log", CUT_MS + i * 1000, text=str(i))
+    rep = world.replicator()
+    await rep.cycle()
+    assert len(await world.stored("web")) == 7
+    assert world.file()["positions"] == {"self/web:log": 7}
+    await world.add("web", "log", CUT_MS + 7000, text="7")
+    await world.child.xtrim(stream_key("self/web", "log"), maxlen=1, approximate=False)
+    await rep.cycle()
+    assert world.file()["gaps"] == []
+    assert len(await world.stored("web")) == 8
+
+
+async def test_TEST_000346_without_the_counts_a_trimmed_watermark_entry_is_a_gap(
+    world: World, monkeypatch
+) -> None:
+    """TEST-000346-sJpO9KMY: a child that does not send `added` (before
+    this change): the watermark entry trimmed is a gap, as before."""
+    import correlate_sump.app as core
+
+    real = core.records_since
+
+    async def older(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        got = await real(*args, **kwargs)
+        return {"records": got["records"], "first_id": got["first_id"]}
+
+    monkeypatch.setattr(core, "records_since", older)
+    for i in range(3):
+        await world.add("web", "log", CUT_MS + i * 1000, text=str(i))
+    rep = world.replicator()
+    await rep.cycle()
+    for i in range(3, 5):
+        await world.add("web", "log", CUT_MS + i * 1000, text=str(i))
+    await world.child.xtrim(stream_key("self/web", "log"), maxlen=2, approximate=False)
+    await rep.cycle()
+    assert len(world.file()["gaps"]) == 1
+    assert len(await world.stored("web")) == 5
+
+
+async def test_TEST_000346_a_watermark_moved_by_recovery_has_no_position(world: World) -> None:
+    """TEST-000346-sJpO9KMY: stopped between ingest and the watermark write,
+    the watermark moved to what was stored has no known position: a trim of
+    it would be a gap, as before; the next page that reaches the newest
+    entry gives it one again."""
+    ids = [await world.add("web", "log", CUT_MS + i, text=str(i)) for i in range(3)]
+    states = world.states()
+    rep = world.replicator(states)
+    await rep.cycle()
+    state = states.get(CHILD)
+    state.watermarks["self/web:log"] = ids[0]
+    state.positions["self/web:log"] = 1
+    states.save(CHILD)
+    await world.replicator().cycle()
+    assert world.file()["watermarks"]["self/web:log"] == ids[-1]
+    assert "self/web:log" not in world.file()["positions"]
+    await world.add("web", "log", CUT_MS + 10, text="3")
+    await world.replicator().cycle()
+    assert world.file()["positions"] == {"self/web:log": 4}

@@ -354,7 +354,10 @@ secondaries are moved over by a one-time backfill from the cut, after which
 - **Gaps.** If the child trimmed past a watermark, the parent records a gap
   (source, from, to) and reports it in `GET /children`. The app shows "web1:
   records lost between 03:10 and 04:55" on the sub-Sump node. Nothing is
-  invented to fill it.
+  invented to fill it. A trim of the watermark entry itself, and nothing
+  after it, is no gap (`FR-000346-sJpO9KMY`): the parent keeps each
+  watermark entry's position among every entry the child's stream ever had,
+  and records a gap only when more entries were trimmed than that.
 - **Parent retention.** The parent's copy is bounded by the parent's own
   `SUMP_RECORD_MAXLEN`, like any of its streams.
 
@@ -558,8 +561,10 @@ now `{id, host, state}`.
 - `GET /federation/info`, any user: `{version, now, parent}`, `parent`
   from `parent.json` or null.
 - `GET /records/since?source=&kind=&after=<entry id>&limit=`, any user who
-  may see the source: `{records: [{id, record}], first_id}`; `first_id`
-  lets the parent detect a trim.
+  may see the source: `{records: [{id, record}], first_id, added, length,
+  last_id}`; `first_id` lets the parent detect a trim, and `added` (every
+  entry the stream ever had), `length` (those held) and `last_id` (its
+  newest), read in one transaction with the page, tell how far it went.
 
 `POST /children` on a Sump with `parent.json` answers 409 "a sub-Sump cannot
 create a sub-Sump".

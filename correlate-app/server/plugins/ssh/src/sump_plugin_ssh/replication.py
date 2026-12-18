@@ -33,7 +33,19 @@ the core's `TaskSupervisor`, br-PLUGIN-000006, br-PLUGIN-000007) steps one
    oldest entry is after the watermark trimmed what was not yet pulled: a
    gap `{source, kind, from, to}` is recorded (from the last stored
    record's time to the first available one's) and replication continues
-   from what is there; nothing fills it.
+   from what is there; nothing fills it. A trim of the watermark entry
+   itself, and nothing after it, is no gap (FR-000346-sJpO9KMY): the child
+   answers with each page how many entries its stream ever had (`added`)
+   and holds (`length`), so `added - length` were trimmed, and the parent
+   keeps with each watermark that entry's position among every entry the
+   stream ever had (`positions`); a gap is recorded only when more were
+   trimmed than that position, or when the position or the counts are not
+   known. The position follows from the page: its last entry is the
+   stream's newest (`last_id`, the position `added`), or its first is the
+   oldest held (`first_id`, the position `added - length + 1`), or it goes
+   on from a watermark entry still held, one per entry (the child holds
+   every entry it ever added after its oldest, as ingest writes a record
+   in each).
 4. **Fairness** (design 5.5): every source gets one page; then, while some
    are behind (their page was full), the one with the oldest watermark gets
    another page, and after each such catch-up page one source that was not
@@ -177,6 +189,9 @@ class ChildState:
     watermarks: dict[str, str] = field(default_factory=dict)
     #: The event time (ms) of the last record stored, per source and kind.
     replicated_until: dict[str, int] = field(default_factory=dict)
+    #: Each watermark entry's position among every entry the child's stream
+    #: ever had (1 for its first), when known (FR-000346-sJpO9KMY).
+    positions: dict[str, int] = field(default_factory=dict)
     #: Ranges the child trimmed before they were pulled: `{source, kind, from, to}`.
     gaps: list[dict[str, Any]] = field(default_factory=list)
     #: Records dropped as invalid, never stored.
@@ -192,6 +207,7 @@ class ChildState:
         return {
             "watermarks": self.watermarks,
             "replicated_until": self.replicated_until,
+            "positions": self.positions,
             "gaps": self.gaps,
             "dropped": self.dropped,
             "clock_offset_ms": self.clock_offset_ms,
@@ -206,6 +222,7 @@ class ChildState:
             replicated_until={
                 str(k): int(v) for k, v in dict(data.get("replicated_until") or {}).items()
             },
+            positions={str(k): int(v) for k, v in dict(data.get("positions") or {}).items()},
             gaps=[dict(g) for g in data.get("gaps") or []],
             dropped=int(data.get("dropped") or 0),
             clock_offset_ms=data.get("clock_offset_ms"),
@@ -496,12 +513,37 @@ class Replicator:
                         stored_id,
                     )
                     self.state.watermarks[mark] = stored_id
+                    # Its position is not known: a trim of it is a gap, as before.
+                    self.state.positions.pop(mark, None)
                     data = fields.get(b"json", fields.get("json"))
                     ts = _ts_ms(json.loads(_text(data))) if data is not None else None
                     if ts is not None:
                         self.state.replicated_until[mark] = ts
                     self._save()
         self._recovered.add(mark)
+
+    @staticmethod
+    def _position(
+        entries: list[dict[str, Any]],
+        first_id: Any,
+        last_id: Any,
+        added: Any,
+        length: Any,
+        counted: bool,
+        held: bool,
+        position: int | None,
+    ) -> int | None:
+        """The page's last entry's position among every entry the child's
+        stream ever had (FR-000346-sJpO9KMY), or None when it cannot be told:
+        `added` if it is the newest; from the oldest held if the page starts
+        there; else on from the watermark's, its entry still `held`."""
+        if counted and str(entries[-1]["id"]) == last_id:
+            return int(added)
+        if counted and str(entries[0]["id"]) == first_id:
+            return int(added) - int(length) + len(entries)
+        if held and position is not None:
+            return position + len(entries)
+        return None
 
     async def _pull(self, client: ClientLike, name: str, kind: str) -> bool:
         """One page of one source and kind; whether it was full (more may
@@ -528,13 +570,31 @@ class Replicator:
             and (after is None or entry_order(str(e["id"])) > entry_order(after))
         ]
         first_id = body.get("first_id")
+        added, length, last_id = body.get("added"), body.get("length"), body.get("last_id")
+        counted = (
+            type(added) is int
+            and type(length) is int
+            and 0 <= length <= added
+            and isinstance(last_id, str)
+            and isinstance(first_id, str)
+        )
+        position = self.state.positions.get(mark)
         changed = False
-        if (
+        trimmed_past = (
             after is not None
             and isinstance(first_id, str)
-            and ENTRY_ID.match(first_id)
+            and ENTRY_ID.match(first_id) is not None
             and entry_order(first_id) > entry_order(after)
+        )
+        # Only what was pulled trimmed, the watermark entry at most: no gap (FR-000346).
+        if (
+            trimmed_past
+            and counted
+            and position is not None
+            and int(added) - int(length) <= position
         ):
+            trimmed_past = False
+        if trimmed_past and after is not None:
             changed = True
             first_ts = _ts_ms(entries[0].get("record")) if entries else None
             gap = {
@@ -575,6 +635,18 @@ class Replicator:
                 self.state.dropped += 1
         if entries:
             changed = True
+            held = after is not None and not (
+                isinstance(first_id, str)
+                and ENTRY_ID.match(first_id)
+                and entry_order(first_id) > entry_order(after)
+            )
+            new_position = self._position(
+                entries, first_id, last_id, added, length, counted, held, position
+            )
+            if new_position is None:
+                self.state.positions.pop(mark, None)
+            else:
+                self.state.positions[mark] = new_position
             self.state.watermarks[mark] = str(entries[-1]["id"])
             if last_ts is not None:
                 self.state.replicated_until[mark] = last_ts
