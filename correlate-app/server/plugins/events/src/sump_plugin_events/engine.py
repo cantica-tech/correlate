@@ -9,6 +9,9 @@ what a window shows (cttc bug 15):
   page after page with no per-tick cap (bug 23); the position starts at the
   stream's tail when the event is made (bug 24), and for a container the
   stream gains later, at the event's creation.
+- A log line matched more than `LATE_MS` after its own time (`ts`), as a
+  sub-Sump's lines are after an outage once its parent catches up
+  (hierarchical Sumps design 5.6, FR-000331), flags the firing `late_ms`.
 - An event fires on an edge: once per change from not met to met. Every
   condition is evaluated on every tick, so log positions keep moving whatever
   the latch's state.
@@ -50,6 +53,8 @@ logger = logging.getLogger(__name__)
 
 #: A series counts only if its latest sample is at most this old.
 STALE_MS = 15_000
+#: A firing whose matched line is older than this when matched says how late.
+LATE_MS = 30_000
 #: The firings, newest last, at most `FIRINGS_MAXLEN` of them.
 FIRINGS = "sump:events:firings"
 FIRINGS_MAXLEN = 10_000
@@ -367,6 +372,8 @@ class Engine:
         self.hidden = hidden
         #: Where a firing's action makes its artifact (Item 47); none, no action.
         self.artifacts = artifacts
+        #: How late the matched lines of the event being evaluated are, in ms.
+        self._late_ms = 0
 
     async def sources(self, event: Event, kind: str) -> list[str]:
         """The watched sources of `kind` that have a stream: `<stream>/<container>`,
@@ -402,6 +409,7 @@ class Engine:
         if event.schedule.kind != "none":
             return await self._evaluate_schedule(event, now)
         # Every condition, never short-circuited: log positions always move.
+        self._late_ms = 0
         details = [await self._check(event, i, c, now) for i, c in enumerate(event.conditions)]
         hits = [d for d in details if d is not None]
         met = bool(hits) if event.match == "any" else len(hits) == len(event.conditions)
@@ -420,6 +428,8 @@ class Engine:
                     "detail": event.trigger_detail,
                     "count": str(event.trigger_count),
                 }
+                if self._late_ms > LATE_MS:
+                    firing["late_ms"] = str(self._late_ms)
             event.armed = False
             event.status = "triggered"
         else:
@@ -531,6 +541,9 @@ class Engine:
                     if hit is None and regex.search(line):
                         first = line.splitlines()[0][:200] if line else ""
                         hit = f"{source.split('/', 1)[1]}: {first}"
+                        at = _ts_ms(record) if record else None
+                        if at is not None:
+                            self._late_ms = max(self._late_ms, int(self.now()) - at)
                 if not page or len(page) < LOG_PAGE:
                     break
             positions[source] = position

@@ -136,11 +136,13 @@ class IngestAdapter:
         self._metrics = metrics
         self._tracer = get_tracer()
 
-    async def ingest(self, raw: bytes) -> bool:
+    async def ingest(self, raw: bytes, *, extra: Mapping[str, str] | None = None) -> bool:
         """Store one raw record; return whether it was stored.
 
         A record that fails validation is logged, counted and dropped; this
-        never raises for a bad record.
+        never raises for a bad record. `extra` adds stream fields beside the
+        record's `json` (a replicated record's child entry id, FR-000327);
+        the record itself is stored unchanged.
         """
         with self._tracer.start_as_current_span("sump.ingest") as span:
             span.set_attribute("sump.ingest.raw_bytes", len(raw))
@@ -157,7 +159,8 @@ class IngestAdapter:
             # approximate trimming removes whole internal nodes (about 100
             # entries) and so never trims a small stream, while exact trimming
             # removes at most one old record per new one.
-            await self.redis.xadd(key, {"json": raw}, maxlen=self.maxlen, approximate=False)
+            fields: dict[str, Any] = {"json": raw, **(extra or {})}
+            await self.redis.xadd(key, fields, maxlen=self.maxlen, approximate=False)
             span.set_attribute("sump.ingest.stream", key)
             span.set_attribute("sump.ingest.kind", record["kind"])
             if self._metrics is not None:

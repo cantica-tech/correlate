@@ -23,6 +23,7 @@ import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState }
 import { Button, ContextMenu, Dialog, type MenuEntry } from "../../components/index.js";
 import { deleteEvent, type SumpEvent } from "../../events/api.js";
 import { Icon, type IconName } from "../../icons/Icon.js";
+import { clock } from "../../logs/api.js";
 import { pauseStream } from "../../streams/api.js";
 import type {
   PanelNamedView,
@@ -171,8 +172,93 @@ export function childMark(s: PanelSumpView): { mark?: string; state?: string; mu
   if (s.live === "uninstalling") return { mark: "⏳", state: "uninstalling" };
   if (s.live === "unreachable")
     return { mark: "⚠", state: `unreachable: ${s.reason ?? s.problem ?? ""}`, muted: true };
+  if (s.live === "active" && s.needsUpdate)
+    return {
+      mark: "⚠",
+      state: s.reason?.startsWith("needs updating") ? s.reason : "needs updating",
+      muted: true,
+    };
   if (s.live === "active") return {};
   return { state: s.reason ? `unknown: ${s.reason}` : "unknown", muted: true };
+}
+
+/** A time as the tree says it: local `HH:MM`. */
+const hhmm = (ms: number): string => clock(ms).slice(0, 5);
+
+/** A clock offset over which it is shown on the sub-Sump node itself (design section 5.4). */
+export const CLOCK_SHOWN_MS = 2_000;
+
+/** How many gaps a sub-Sump's tooltip lists before "and N more". */
+const GAPS_LISTED = 3;
+
+/** An offset's size: `140 ms` below a second, `3.2 s` from one. */
+function offsetSize(ms: number): string {
+  const abs = Math.abs(ms);
+  return abs < 1_000 ? `${Math.round(abs)} ms` : `${(abs / 1_000).toFixed(1)} s`;
+}
+
+/**
+ * What a sub-Sump's tooltip says besides its state (design sections 2, 5.4
+ * and 5.5): its version, clock offset, last contact, the records lost (at
+ * most three ranges, then how many more) and refused. Nothing for what its
+ * parent does not report.
+ */
+export function childFacts(s: PanelSumpView): string[] {
+  const facts: string[] = [];
+  if (s.version) facts.push(`version ${s.version}`);
+  const r = s.replication;
+  if (!r) return facts;
+  if (r.clockOffsetMs !== null)
+    facts.push(
+      r.clockOffsetMs === 0
+        ? "clock in step"
+        : `clock ${offsetSize(r.clockOffsetMs)} ${r.clockOffsetMs > 0 ? "ahead" : "behind"}`,
+    );
+  if (r.lastContactAt !== null) facts.push(`last contact ${hhmm(r.lastContactAt)}`);
+  for (const g of r.gaps.slice(0, GAPS_LISTED))
+    facts.push(
+      `records lost between ${hhmm(g.from)} and ${hhmm(g.to)}${g.source ? ` (${g.source})` : ""}`,
+    );
+  if (r.gaps.length > GAPS_LISTED) facts.push(`and ${r.gaps.length - GAPS_LISTED} more`);
+  if (r.dropped > 0)
+    facts.push(`${r.dropped} record${r.dropped === 1 ? "" : "s"} refused by its parent`);
+  return facts;
+}
+
+/**
+ * What a sub-Sump node says visibly after its label: "needs updating", a
+ * clock offset over 2 s ("clock +3.2 s"), "records lost"; none when all is
+ * well (design sections 5.4, 5.5 and 6).
+ */
+export function childDetail(s: PanelSumpView): string | undefined {
+  const parts: string[] = [];
+  if (s.live === "active" && s.needsUpdate) parts.push("needs updating");
+  const offset = s.replication?.clockOffsetMs ?? null;
+  if (offset !== null && Math.abs(offset) > CLOCK_SHOWN_MS)
+    parts.push(`clock ${offset > 0 ? "+" : "-"}${offsetSize(offset)}`);
+  if ((s.replication?.gaps.length ?? 0) > 0) parts.push("records lost");
+  return parts.length > 0 ? parts.join(", ") : undefined;
+}
+
+/** A sub-Sump node's mark, state and tooltip facts, and what it says visibly. */
+function childItem(s: PanelSumpView): Partial<TreeItem> {
+  const { mark, state, muted } = childMark(s);
+  const said = [state, ...childFacts(s)].filter((x): x is string => Boolean(x));
+  const detail = childDetail(s);
+  return {
+    ...(mark ? { mark } : {}),
+    ...(said.length > 0 ? { state: said.join("; ") } : {}),
+    ...(muted ? { muted } : {}),
+    ...(detail ? { detail } : {}),
+  };
+}
+
+/** A stream's "via <host> (sub-Sump)", and since when it has no data while its sub-Sump is unreachable (design 6). */
+function viaText(n: PanelNamedView): string | undefined {
+  if (!n.via) return undefined;
+  if (!n.viaSilent) return n.via;
+  const until = n.viaSilent.dataUntil;
+  return `${n.via}: ${until === null ? "not answering" : `no data since ${hhmm(until)}`}`;
 }
 
 /** A Sump's data streams or events as rows. */
@@ -186,7 +272,7 @@ function namedItems(
     id: row(n.id),
     icon,
     label: n.name,
-    ...(n.via ? { detail: n.via } : {}),
+    ...(n.via ? { detail: viaText(n) } : {}),
     mark: n.disabled ? "⊘" : undefined,
     state: n.disabled ? `disabled: ${n.disabled}` : stale ? "last known" : undefined,
     dim: Boolean(n.disabled) || stale,
@@ -240,7 +326,7 @@ function subSumpsGroup(panel: PanelView, parent: PanelSumpView): TreeItem[] {
         id: `cs:${panel.id}:${c.id}`,
         icon: "sump" as const,
         label: c.label,
-        ...childMark(c),
+        ...childItem(c),
       })),
     },
   ];

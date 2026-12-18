@@ -4,7 +4,9 @@ Registers the `local` and `ssh` transports (`ssh` with the Sump's own key),
 its data streams' kind (`kind.py`; the streams, their store and routes are
 the core's, br-PLUGIN-000010-sJpO9KMY), `GET /plugins/ssh/public-key` and
 its sub-Sumps' routes (`routes.py`, FR-000319 to FR-000322), runs
-collection as its background task (resuming every saved followed set), and
+collection as its background task (resuming every saved followed set) and
+the replication of its sub-Sumps' records as another (`replication.py`,
+FR-000327 to FR-000331), and
 at start detects whether the Sump's host runs Docker: through the host's
 Docker socket, mounted into the Sump's container by the app's provisioning
 (decided in FEAT-000025-sJpO9KMY). If it does, a "self" data source is registered, the
@@ -38,6 +40,7 @@ from sump_plugin_ssh.children import (
     SUB_SUMP_REFUSAL,
     UNINSTALLING,
     UNREACHABLE,
+    VERSION_MISMATCH,
     child_id,
     child_view,
     stored_record,
@@ -54,6 +57,14 @@ from sump_plugin_ssh.promote import (
     parent_id,
     provision_secondary,
     uninstall_child,
+)
+from sump_plugin_ssh.replication import (
+    ChildState,
+    ChildStates,
+    Replication,
+    Replicator,
+    read_child_info,
+    versions_match,
 )
 from sump_plugin_ssh.routes import add_promote_routes
 from sump_plugin_ssh.secondary import Forward, SecondaryClient, ssh_channel_opener
@@ -116,6 +127,10 @@ class SumpPluginSSH:
         self._probed: dict[str, tuple[float, tuple[str, str | None, str | None]]] = {}
         #: Children's versions, as last read.
         self._versions: dict[str, str] = {}
+        #: Children's replication state (`SUMP_DATA_DIR/children/`), made on first use.
+        self._child_states: ChildStates | None = None
+        #: Children's replicators, by stream, while replication runs.
+        self._replicators: dict[str, Replicator] = {}
 
     def _data_dir(self):
         env = self._env if self._env is not None else dict(os.environ)
@@ -178,6 +193,52 @@ class SumpPluginSSH:
         """This Sump's id as a parent: 12 hex characters of its key's
         fingerprint, naming its children's place on a host (FR-000319)."""
         return parent_id(self.identity().public_key())
+
+    def child_states(self) -> ChildStates:
+        """Every child's replication state, kept in `SUMP_DATA_DIR/children/`."""
+        if self._child_states is None:
+            self._child_states = ChildStates(self._data_dir() / "children")
+        return self._child_states
+
+    def child_state(self, stream_id: str) -> ChildState:
+        """The replication state of the stream's child (FR-000327)."""
+        return self.child_states().get(child_id(stream_id))
+
+    def replicators(self, adapter: Any) -> list[Replicator]:
+        """A replicator for every stored child not being made or removed
+        (FR-000327), made on first use; those of forgotten children dropped."""
+        stored = self.store().secondaries()
+        for sid in [s for s in self._replicators if s not in stored]:
+            self._replicators.pop(sid).retired = True
+        found = []
+        for sid, secondary in sorted(stored.items()):
+            if sid in self._busy or self.store().get(sid) is None:
+                continue
+            if sid not in self._replicators:
+                record = stored_record(sid, secondary)
+
+                def client(sid: str = sid) -> Any:
+                    return self.secondary_client(sid)
+
+                async def contact(client: Any, state: ChildState, sid: str = sid) -> str | None:
+                    version = await read_child_info(client, state)
+                    if version is not None:
+                        self._versions[sid] = version
+                    return version
+
+                self._replicators[sid] = Replicator(
+                    sid,
+                    str(record["id"]),
+                    int(record["cut"] or 0),
+                    client,
+                    adapter.redis,
+                    adapter.ingest,
+                    self.child_states(),
+                    sump_version,
+                    contact=contact,
+                )
+            found.append(self._replicators[sid])
+        return found
 
     def _child_stream(self, child: str) -> str | None:
         """The stream of the child with ID `child`, stored or in flight."""
@@ -281,8 +342,18 @@ class SumpPluginSSH:
         if stored is None:
             return None
         state, error, version = await self._probe(stream_id)
+        version_ok = versions_match(version, sump_version)
+        if state == ACTIVE and version_ok is False:
+            state = VERSION_MISMATCH
+            error = f"version {version} is not this Sump's {sump_version}; not replicated"
         return child_view(
-            stream_id, stored_record(stream_id, stored), state=state, error=error, version=version
+            stream_id,
+            stored_record(stream_id, stored),
+            state=state,
+            error=error,
+            version=version,
+            version_ok=version_ok,
+            replication=self.child_state(stream_id).to_json(),
         )
 
     async def children(self, user: str | None) -> list[dict[str, Any]]:
@@ -319,7 +390,7 @@ class SumpPluginSSH:
                     state = ACTIVE if checked.get("reachable") else UNREACHABLE
                     error = None if state == ACTIVE else checked.get("error")
                     if state == ACTIVE:
-                        version = await self._child_version(client)
+                        version = await self._child_version(stream_id, client)
                         if version is not None:
                             self._versions[stream_id] = version
             except TimeoutError:
@@ -328,19 +399,13 @@ class SumpPluginSSH:
         self._probed[stream_id] = (time.monotonic(), found)
         return found
 
-    @staticmethod
-    async def _child_version(client: Any) -> str | None:
-        """The child's version: its `GET /federation/info`, else its `/health`'s."""
-        for path in ("/federation/info", "/health"):
-            try:
-                response = await client.request("GET", path)
-                if response.status_code == 200:
-                    version = response.json().get("version")
-                    if version:
-                        return str(version)
-            except Exception:  # noqa: BLE001 -- a version is shown when known
-                continue
-        return None
+    async def _child_version(self, stream_id: str, client: Any) -> str | None:
+        """The child's version: its `GET /federation/info`'s, its clock offset
+        and contact time measured on the way (FR-000329), else its `/health`'s."""
+        try:
+            return await read_child_info(client, self.child_state(stream_id))
+        except Exception:  # noqa: BLE001 -- a version is shown when known
+            return None
 
     def secondary_brief(self, stream_id: str) -> dict[str, Any] | None:
         """A promoted stream's secondary for `GET /streams` (br-FED-000004): the
@@ -388,6 +453,11 @@ class SumpPluginSSH:
             await held[0].close()
         for key in [k for k in self._fetched if k[0].startswith(f"{stream_id}/")]:
             self._fetched.pop(key, None)
+        # Its watermarks mean nothing now; what was replicated stays.
+        retired = self._replicators.pop(stream_id, None)
+        if retired is not None:
+            retired.retired = True
+        self.child_states().remove(child_id(stream_id))
         if self.collection is not None and not self.store().paused(stream_id):
             self.collection.apply(stream_id, self.store().followed(stream_id))
 
@@ -524,6 +594,15 @@ class SumpPluginSSH:
 
         manager.add_background_task("collection", collect)
 
+        async def replicate() -> None:
+            adapter = manager.ingest_adapter
+            if adapter is None:
+                logger.warning("replication: no record store; nothing will be replicated")
+                await asyncio.Event().wait()
+            await Replication(lambda: self.replicators(adapter)).run()
+
+        manager.add_background_task("replication", replicate)
+
     @hookimpl
     def register_stream_kind(self, manager: Any) -> None:
         """Its streams' kind, in the core's registry (br-PLUGIN-000010-sJpO9KMY)."""
@@ -541,11 +620,15 @@ class SumpPluginSSH:
     def federated_source(self, source: str) -> Federated | None:
         """A promoted stream's source, joined at its promotion time
         (br-FED-000002, REQ-000052-sJpO9KMY): on its secondary the host is
-        "self", so `<stream>/<name>` is asked there as `self/<name>`."""
+        "self", so `<stream>/<name>` is asked there as `self/<name>`. None
+        once its child has caught up (FR-000331): its records are then in
+        this Sump's store, replicated, and queries read only that."""
         stream_id, sep, name = source.partition("/")
         if not sep or not name:
             return None
         secondary = self.store().secondary(stream_id)
+        if secondary is not None and self.child_state(stream_id).caught_up:
+            return None
         client = self.secondary_client(stream_id) if secondary else None
         if secondary is None or client is None:
             return None

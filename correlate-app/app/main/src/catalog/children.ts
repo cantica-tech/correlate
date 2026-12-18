@@ -11,6 +11,7 @@
  *     provisioning     provisioning    spinner
  *     active           active          normal
  *     unreachable      unreachable     ⚠ grey, the parent's reason
+ *     version-mismatch active          ⚠ grey, "needs updating"
  *     uninstalling     (unchanged)     spinner (busy, as the store's mark)
  *     no answer        unchanged       grey, "unknown"
  *
@@ -19,6 +20,13 @@
  * does not know yet (created from another window or machine) is recorded as
  * a sub-Sump of that parent, and joins the parent's project when it is in
  * none (`adopt`).
+ *
+ * Replication (phase 2; design sections 5.4, 5.5 and 6): the parent also
+ * reports, per child, its clock offset, its last contact, how far each
+ * source was copied, the ranges the child trimmed before they were copied
+ * (gaps), whether its version matches, and how many records it refused.
+ * They are carried as they are (`replicationOf`); a parent too old to report
+ * them leaves them unknown.
  */
 import type { Catalog, SumpEntry } from "./catalog.js";
 import type { Lifecycle } from "./lifecycle.js";
@@ -45,6 +53,45 @@ export interface Child {
   /** Why it is unreachable, as the parent says. */
   error: string | null;
   version: string | null;
+  /** The child's clock minus the parent's, in ms; null while not measured. */
+  clock_offset_ms?: number | null;
+  /** When the parent last reached it (ms). */
+  last_contact_at?: number | null;
+  /** Per `<source>:<kind>`, the time (ms) of the last record the parent copied. */
+  replicated_until?: Record<string, number>;
+  /** Ranges (ms) the child trimmed before the parent copied them; never filled. */
+  gaps?: ChildGap[];
+  /** Whether its version is the parent's; false: the parent stopped copying (`version-mismatch`). */
+  version_ok?: boolean;
+  /** Records the parent's checks refused. */
+  dropped?: number;
+}
+
+/** A range of a source's records the child trimmed before its parent copied them (design 5.5). */
+export interface ChildGap {
+  source: string;
+  kind: string;
+  /** From (ms). */
+  from: number;
+  /** To (ms). */
+  to: number;
+}
+
+/**
+ * How a sub-Sump's data reaches its parent (design sections 5.4 and 5.5);
+ * each part null (or empty) when the parent does not report it.
+ */
+export interface ChildReplication {
+  /** The child's clock minus the parent's, in ms. */
+  clockOffsetMs: number | null;
+  /** When the parent last reached it (ms). */
+  lastContactAt: number | null;
+  /** The time (ms) of the last record copied, the latest of its sources'. */
+  replicatedUntil: number | null;
+  /** Records lost: trimmed by the child before they were copied. */
+  gaps: ChildGap[];
+  /** Records the parent's checks refused. */
+  dropped: number;
 }
 
 /** How a sub-Sump is shown: its parent's report mapped, or "unknown" while the parent is silent. */
@@ -63,6 +110,10 @@ export interface ShownChild {
   stream?: string;
   /** Its version, as the parent reports it. */
   version?: string | null;
+  /** Its version is not the parent's: the parent stopped copying its records (design section 6). */
+  needsUpdate?: boolean;
+  /** How its data reaches its parent, when the parent reports it. */
+  replication?: ChildReplication;
 }
 
 /** What the reports work with. */
@@ -165,16 +216,33 @@ export class ChildReports {
   /** Map the parent's state onto the lifecycle (unchanged transitions); what is shown. */
   private apply(id: string, child: Child, parent: string): ShownChild {
     const { lifecycle } = this.deps;
-    const extra = { stream: child.stream, version: child.version ?? null };
+    const replication = replicationOf(child);
+    const extra = {
+      stream: child.stream,
+      version: child.version ?? null,
+      ...(replication ? { replication } : {}),
+    };
     const current = lifecycle.get(id)?.state;
     if (current === "retired") return { state: "unknown", reason: "retired", ...extra };
     if (child.state === "provisioning") {
       if (current === undefined) lifecycle.provision(id, `${parent} reports it provisioning`);
       return { state: "provisioning", reason: `${parent} is provisioning it`, ...extra };
     }
-    if (child.state === "active") {
-      if (current === "provisioning") lifecycle.move(id, "active", `${parent} reports it active`);
-      else lifecycle.reachable(id, `${parent} reports it active`);
+    // A child of another version answers (the parent read its version): it
+    // is reachable, but the parent stopped copying its records (design 6).
+    const mismatch = child.state === "version-mismatch";
+    if (child.state === "active" || mismatch) {
+      const said = mismatch ? `${parent} reports its version does not match` : undefined;
+      if (current === "provisioning")
+        lifecycle.move(id, "active", said ?? `${parent} reports it active`);
+      else lifecycle.reachable(id, said ?? `${parent} reports it active`);
+      if (mismatch || child.version_ok === false)
+        return {
+          state: "active",
+          reason: `needs updating: ${child.version ? `it runs ${child.version}, ` : ""}not ${parent}'s version, so ${parent} does not copy its records`,
+          needsUpdate: true,
+          ...extra,
+        };
       return { state: "active", reason: `${parent} reports it active`, ...extra };
     }
     if (BUSY.has(child.state)) {
@@ -193,6 +261,50 @@ export class ChildReports {
   private parentName(parentId: string): string {
     return this.deps.catalog.get(parentId)?.name ?? parentId;
   }
+}
+
+/** A finite number, or null. */
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * A child's replication as its parent reports it, read defensively: a field
+ * missing or malformed is unknown (null, or no gap); none at all (a parent
+ * from before replication) gives `undefined`.
+ */
+export function replicationOf(child: Child): ChildReplication | undefined {
+  const raw = child as unknown as Record<string, unknown>;
+  const keys = ["clock_offset_ms", "last_contact_at", "replicated_until", "gaps", "dropped"];
+  if (!keys.some((k) => raw[k] !== undefined && raw[k] !== null)) return undefined;
+  const until = raw.replicated_until;
+  const times =
+    until && typeof until === "object" && !Array.isArray(until)
+      ? Object.values(until).filter((t): t is number => num(t) !== null)
+      : [];
+  const gaps = Array.isArray(raw.gaps)
+    ? (raw.gaps as unknown[]).flatMap((g) => {
+        const gap = (g ?? {}) as Record<string, unknown>;
+        const from = num(gap.from);
+        const to = num(gap.to);
+        if (from === null || to === null) return [];
+        return [
+          {
+            source: typeof gap.source === "string" ? gap.source : "",
+            kind: typeof gap.kind === "string" ? gap.kind : "",
+            from,
+            to,
+          },
+        ];
+      })
+    : [];
+  return {
+    clockOffsetMs: num(raw.clock_offset_ms),
+    lastContactAt: num(raw.last_contact_at),
+    replicatedUntil: times.length > 0 ? Math.max(...times) : null,
+    gaps,
+    dropped: Math.max(0, num(raw.dropped) ?? 0),
+  };
 }
 
 /** The parent's `GET /children` answer's children, or `null` when it is not one. */

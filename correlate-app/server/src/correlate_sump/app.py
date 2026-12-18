@@ -1,6 +1,8 @@
 """The Sump's FastAPI app (REQ-000004-sJpO9KMY Requirement 4).
 
 Serves `GET /health`, `GET /records` (br-RECORD-000003-sJpO9KMY),
+`GET /records/since` (FR-000326: entries after an entry id, for a parent's
+replication),
 `GET /plugins` (br-PLUGIN-000003-sJpO9KMY) and `GET /federation/info`
 (FR-000320: its version, clock and parent marker), runs the ingest adapter
 Fluent Bit forwards records to (br-RECORD-000001-sJpO9KMY), and loads `sump.plugins`
@@ -50,7 +52,13 @@ from correlate_sump.ingest import (
 from correlate_sump.logs import find_row, log_density, log_page, nearest_row
 from correlate_sump.otel import SumpMetrics
 from correlate_sump.plugins import PluginManager
-from correlate_sump.records import DEFAULT_LIMIT, QueryError, query_records
+from correlate_sump.records import (
+    DEFAULT_LIMIT,
+    MAX_LIMIT,
+    QueryError,
+    query_records,
+    records_since,
+)
 from correlate_sump.runtime import PluginRuntime, health_interval_from_env
 from correlate_sump.segment import segment
 from correlate_sump.selflog import install as keep_recent_lines
@@ -64,7 +72,7 @@ from correlate_sump.sessions import (
 )
 from correlate_sump.span import data_range
 from correlate_sump.sshsig import LOGIN_NAMESPACE, SignatureError, verify
-from correlate_sump.stream_routes import add_stream_routes
+from correlate_sump.stream_routes import add_stream_routes, request_user
 from correlate_sump.streams import StreamRegistry
 from correlate_sump.users import (
     CorruptKeyStore,
@@ -448,6 +456,25 @@ def create_app(
                 metric_cursor=metric_cursor,
                 limit=limit,
             )
+        except QueryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/records/since")
+    async def records_after(
+        request: Request,
+        source: str,
+        kind: str,
+        after: str | None = None,
+        limit: int = MAX_LIMIT,
+    ) -> dict[str, Any]:
+        """`source`'s `kind` entries after the entry id `after`, oldest first,
+        with their ids, and the oldest id still held (FR-000326,
+        br-FED-000007): what a parent replicates. 404 for a source hidden
+        from the caller (br-STREAM-000007), 422 for a bad kind, id or limit."""
+        if _hidden(source, request_user(request)):
+            raise HTTPException(status_code=404, detail=f"no source {source}")
+        try:
+            return await records_since(redis_client, source, kind, after, limit)
         except QueryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

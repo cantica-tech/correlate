@@ -19,6 +19,7 @@
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import type { ChildReplication } from "../catalog/children.js";
 import { kindOf } from "../opened.js";
 import { freeEntry } from "./metrics.js";
 import {
@@ -64,6 +65,11 @@ export interface PanelNamed {
   disabled?: string;
   /** A data stream a sub-Sump collects: "via <host> (sub-Sump)" (FR-000324-sJpO9KMY). */
   via?: string;
+  /**
+   * The sub-Sump collecting it is unreachable (design section 6): the time
+   * of the last record its parent copied, null when not known.
+   */
+  viaSilent?: { dataUntil: number | null };
 }
 
 /** A Sump in a panel. */
@@ -91,6 +97,12 @@ export interface PanelSump {
   parent?: string;
   /** A sub-Sump's state as shown, from its parent's report, and why. */
   reason?: string;
+  /** A sub-Sump's version, as its parent reports it. */
+  version?: string | null;
+  /** A sub-Sump of another version than its parent's: "needs updating" (design section 6). */
+  needsUpdate?: boolean;
+  /** How a sub-Sump's data reaches its parent, when the parent reports it (design 5.4, 5.5). */
+  replication?: ChildReplication;
 }
 
 /** A loaded project. */
@@ -139,14 +151,28 @@ export interface WorkspaceView {
   activeTab: string | null;
 }
 
+/**
+ * A Sump's state as shown and why; for a sub-Sump, what its parent reports
+ * besides (FR-000324-sJpO9KMY; design sections 5.4 to 6).
+ */
+export interface SumpShownState {
+  state: string;
+  reason: string;
+  /** The parent's data stream a sub-Sump collects. */
+  stream?: string;
+  version?: string | null;
+  needsUpdate?: boolean;
+  replication?: ChildReplication;
+}
+
 /** What the workspace asks of the rest of the app. */
 export interface WorkspaceDeps {
   /** The label of a Sump a recording runs on, if one of `sumps` has one. */
   recordingOn?: (sumps: readonly string[]) => string | null;
   /** The Sump a recording runs on (or waits to be saved from), if any. */
   recordingSump?: () => string | null;
-  /** A Sump's lifecycle state and its reason (br-SUMP-000011). */
-  sumpState?: (id: string) => { state: string; reason: string } | undefined;
+  /** A Sump's lifecycle state and its reason (br-SUMP-000011); a sub-Sump's, its parent's report. */
+  sumpState?: (id: string) => SumpShownState | undefined;
   /** The main window's Sump, if it has one (REQ-000086-sJpO9KMY). */
   windowSump?: () => string | null;
   /** A Sump's name, as the catalog has it. */
@@ -599,13 +625,25 @@ export class Workspace {
       id: p.id,
       name: p.name,
       dirty: this.store.isDirty(p.id),
-      sumps: p.sumps.map((s) => this.sumpView(s, isSelected && s.id === p.selectedSump)),
+      sumps: p.sumps.map((s) => this.sumpView(s, isSelected && s.id === p.selectedSump, p.sumps)),
       metrics,
     };
   }
 
-  private sumpView(s: StoreSump, selected: boolean): PanelSump {
+  /** A Sump's view; `siblings`, its project's Sumps, give its sub-Sumps' states to its streams. */
+  private sumpView(
+    s: StoreSump,
+    selected: boolean,
+    siblings: readonly StoreSump[] = [],
+  ): PanelSump {
     if (s.parent !== undefined) return this.childView(s);
+    // Its sub-Sumps' reports, by the stream each collects.
+    const collectors = new Map<string, SumpShownState>();
+    for (const c of siblings) {
+      if (c.parent !== s.id) continue;
+      const shown = this.deps.sumpState?.(c.id);
+      if (shown?.stream) collectors.set(shown.stream, shown);
+    }
     const live = this.deps.sumpState?.(s.id);
     const answered = this.answered.get(s.id);
     const problem =
@@ -632,7 +670,15 @@ export class Workspace {
       stale: answered === undefined || problem !== null,
       streams: rows(s.streams, answered?.streams, "data stream").map((n) => {
         const host = answered?.via?.[n.id];
-        return host ? { ...n, via: `via ${host} (sub-Sump)` } : n;
+        if (!host) return n;
+        const collector = collectors.get(n.id);
+        return {
+          ...n,
+          via: `via ${host} (sub-Sump)`,
+          ...(collector?.state === "unreachable"
+            ? { viaSilent: { dataUntil: collector.replication?.replicatedUntil ?? null } }
+            : {}),
+        };
       }),
       events: rows(s.events, answered?.events, "event"),
       ...(s.remote ? { remote: { ...s.remote } } : {}),
@@ -659,6 +705,9 @@ export class Workspace {
       events: [],
       parent: s.parent,
       ...(live?.reason ? { reason: live.reason } : {}),
+      ...(live?.version !== undefined ? { version: live.version } : {}),
+      ...(live?.needsUpdate ? { needsUpdate: true } : {}),
+      ...(live?.replication ? { replication: live.replication } : {}),
     };
   }
 

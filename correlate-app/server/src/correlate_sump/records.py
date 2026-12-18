@@ -12,6 +12,10 @@ carries its record's event time and entry ID, so paging resumes correctly
 even after that entry has been trimmed from its stream
 (br-RECORD-000004-sJpO9KMY).
 
+`records_since` serves `GET /records/since` (FR-000326, br-FED-000007): a
+source's entries after a Redis entry id, with their ids, for a parent's
+replication; it reads by entry id, not event time.
+
 Every query reads its whole stream (`XRANGE - +`) and filters by `ts`, since
 event time and stream order can differ. That is correlator's known
 trade-off, acceptable while streams are capped and small.
@@ -20,6 +24,7 @@ trade-off, acceptable while streams are capped and small.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -38,6 +43,9 @@ DEFAULT_WINDOW = timedelta(hours=1)
 
 #: `kind` values a query accepts: one record kind, or both.
 QUERY_KINDS = (*KINDS, "both")
+
+#: A Redis stream entry id as `GET /records/since` accepts it: `ms` or `ms-seq`.
+ENTRY_ID = re.compile(r"^[0-9]{1,20}(-[0-9]{1,20})?$")
 
 
 class QueryError(ValueError):
@@ -186,3 +194,31 @@ async def query_records(
         "next_log_cursor": cursors["log"],
         "next_metric_cursor": cursors["metric"],
     }
+
+
+async def records_since(
+    redis_client: Any, source: str, kind: str, after: str | None, limit: int = MAX_LIMIT
+) -> dict[str, Any]:
+    """`source`'s `kind` entries strictly after the entry id `after` (from the
+    oldest when None), oldest first, at most `limit`, each `{id, record}`;
+    and `first_id`, the oldest entry still held (None for an empty stream),
+    so a parent can tell its watermark was trimmed past (FR-000326,
+    br-FED-000007). Raises `QueryError` for a kind, id or limit it refuses."""
+    if kind not in KINDS:
+        raise QueryError(f"kind must be one of {', '.join(KINDS)}, got {kind!r}")
+    if after is not None and not ENTRY_ID.match(after):
+        raise QueryError(f"after must be a stream entry id, got {after!r}")
+    if not 1 <= limit <= MAX_LIMIT:
+        raise QueryError(f"limit must be between 1 and {MAX_LIMIT}, got {limit}")
+    key = stream_key(source, kind)
+    entries = await redis_client.xrange(
+        key, min=f"({after}" if after else "-", max="+", count=limit
+    )
+    found: list[dict[str, Any]] = []
+    for entry_id, fields in entries or []:
+        data = fields.get(b"json", fields.get("json")) if fields else None
+        if data is None:
+            continue
+        found.append({"id": _decode(entry_id), "record": json.loads(_decode(data))})
+    first = await redis_client.xrange(key, min="-", max="+", count=1)
+    return {"records": found, "first_id": _decode(first[0][0]) if first else None}

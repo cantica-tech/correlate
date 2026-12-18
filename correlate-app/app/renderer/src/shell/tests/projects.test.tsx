@@ -43,6 +43,8 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     children: [] as PanelSumpView[],
     /** s1's stream is collected by a sub-Sump: "via …". */
     via: undefined as string | undefined,
+    /** The sub-Sump collecting s1's stream is unreachable: its last record's time (design 6). */
+    viaSilent: undefined as { dataUntil: number | null } | undefined,
   };
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
@@ -78,6 +80,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
               name: "api",
               ...(opts.disabled ? { disabled: "deploy@host no longer has this data stream" } : {}),
               ...(opts.via ? { via: opts.via } : {}),
+              ...(opts.viaSilent ? { viaSilent: opts.viaSilent } : {}),
             },
           ],
           events: [{ id: "evt-1", name: "slow" }],
@@ -1215,5 +1218,172 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the tree, and Delete Sub-Sump… (F
       (e) => e.textContent === "Create Sub-Sump on This Host…",
     );
     expect(entry?.disabled || entry?.getAttribute("aria-disabled") === "true").toBe(true);
+  });
+});
+
+describe("Phase 2 of hierarchical Sumps: a sub-Sump's replication in the tree (design 5.4, 5.5, 6)", () => {
+  const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
+  const itemOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"]`);
+  const detailOf = (id: string) => rowOf(id)?.querySelector(".pn-detail")?.textContent;
+  /** Local time today, as the tree says it in HH:MM. */
+  const at = (h: number, m: number) => new Date(2026, 11, 18, h, m).getTime();
+  const sub = (
+    id: string,
+    extra: Partial<PanelSumpView> = {},
+    replication: Partial<NonNullable<PanelSumpView["replication"]>> | null = {},
+  ): PanelSumpView => ({
+    id,
+    label: `${id} (sub-Sump)`,
+    state: "active",
+    selected: false,
+    live: "active",
+    problem: null,
+    recording: false,
+    stale: false,
+    streams: [],
+    events: [],
+    parent: "s1",
+    version: "0.9.0",
+    ...(replication === null
+      ? {}
+      : {
+          replication: {
+            clockOffsetMs: 0,
+            lastContactAt: at(14, 5),
+            replicatedUntil: at(14, 4),
+            gaps: [],
+            dropped: 0,
+            ...replication,
+          },
+        }),
+    ...extra,
+  });
+
+  it("TEST-000328-sJpO9KMY: a sub-Sump with gaps says records lost on its node, the ranges in its tooltip", async () => {
+    const gap = (h: number, source: string) => ({
+      source,
+      kind: "log",
+      from: at(h, 10),
+      to: at(h, 55),
+    });
+    store.opts.children = [
+      sub("web1", {}, { gaps: [gap(3, "nginx"), gap(5, "api")] }),
+      sub("web2", {}, { gaps: [1, 2, 3, 4, 5].map((h) => gap(h, "api")) }),
+      sub("web3"),
+    ];
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(detailOf(`cs:${id}:web1`)).toBe("records lost");
+    const title = rowOf(`cs:${id}:web1`)?.title ?? "";
+    expect(title).toContain("records lost between 03:10 and 03:55 (nginx)");
+    expect(title).toContain("records lost between 05:10 and 05:55 (api)");
+    // Said as text too, not only shown.
+    expect(itemOf(`cs:${id}:web1`)?.getAttribute("aria-label")).toContain(
+      "records lost between 03:10 and 03:55 (nginx)",
+    );
+    // At most three ranges, then how many more.
+    const many = rowOf(`cs:${id}:web2`)?.title ?? "";
+    expect(many.match(/records lost between/g)).toHaveLength(3);
+    expect(many).toContain("records lost between 03:10 and 03:55 (api); and 2 more");
+    expect(many).not.toContain("04:10 and 04:55");
+    // No gap: nothing on the node.
+    expect(detailOf(`cs:${id}:web3`)).toBeUndefined();
+    expect(rowOf(`cs:${id}:web3`)?.title).not.toContain("records lost");
+  });
+
+  it("TEST-000329-sJpO9KMY: a clock offset over 2 s is shown on the node; under it, only in the tooltip", async () => {
+    store.opts.children = [
+      sub("web1", {}, { clockOffsetMs: 3_200 }),
+      sub("web2", {}, { clockOffsetMs: -140 }),
+      sub("web3", {}, { clockOffsetMs: -2_500 }),
+      sub("web4", {}, { clockOffsetMs: 2_000 }),
+    ];
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(detailOf(`cs:${id}:web1`)).toBe("clock +3.2 s");
+    expect(rowOf(`cs:${id}:web1`)?.title).toContain("clock 3.2 s ahead");
+    expect(detailOf(`cs:${id}:web2`)).toBeUndefined();
+    expect(rowOf(`cs:${id}:web2`)?.title).toBe(
+      "web2 (sub-Sump): version 0.9.0; clock 140 ms behind; last contact 14:05",
+    );
+    expect(detailOf(`cs:${id}:web3`)).toBe("clock -2.5 s");
+    expect(rowOf(`cs:${id}:web3`)?.title).toContain("clock 2.5 s behind");
+    // 2 s exactly is not over 2 s.
+    expect(detailOf(`cs:${id}:web4`)).toBeUndefined();
+    expect(rowOf(`cs:${id}:web4`)?.title).toContain("clock 2.0 s ahead");
+  });
+
+  it("TEST-000330-sJpO9KMY: a sub-Sump of another version shows needs updating, ⚠ grey", async () => {
+    store.opts.children = [
+      sub("web1", {
+        needsUpdate: true,
+        version: "0.8.0",
+        reason:
+          "needs updating: it runs 0.8.0, not deploy@host's version, so deploy@host does not copy its records",
+      }),
+      // An older parent's report: version_ok false carried as needsUpdate, no reason of its own.
+      sub("web2", { needsUpdate: true }, null),
+      // Unknown while its parent is silent: the last report does not say it needs updating.
+      sub("web3", { needsUpdate: true, live: "unknown", reason: "deploy@host does not answer" }),
+    ];
+    const id = store.seed("Payments", true);
+    await mount();
+    const mark = (c: string) => rowOf(`cs:${id}:${c}`)?.querySelector(".pn-mark")?.textContent;
+    expect(mark("web1")).toBe("⚠");
+    expect(rowOf(`cs:${id}:web1`)?.dataset.muted).toBe("true");
+    expect(detailOf(`cs:${id}:web1`)).toBe("needs updating");
+    expect(itemOf(`cs:${id}:web1`)?.getAttribute("aria-label")).toContain(
+      ", needs updating: it runs 0.8.0, not deploy@host's version",
+    );
+    expect(mark("web2")).toBe("⚠");
+    expect(rowOf(`cs:${id}:web2`)?.title).toBe(
+      "web2 (sub-Sump) needs updating: needs updating; version 0.9.0",
+    );
+    expect(mark("web3")).toBeUndefined();
+    expect(detailOf(`cs:${id}:web3`)).toBeUndefined();
+  });
+
+  it("a sub-Sump reported by an older parent, without replication, is drawn as in phase 1", async () => {
+    store.opts.children = [
+      sub("web1", { version: null }, null),
+      { ...sub("web2", {}, null), version: undefined },
+      sub("web3", { live: "unreachable", reason: "web3 does not answer" }, null),
+    ];
+    store.opts.via = "via web3 (sub-Sump)";
+    store.opts.viaSilent = { dataUntil: null };
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(itemOf(`cs:${id}:web1`)?.getAttribute("aria-label")).toBe("web1 (sub-Sump)");
+    expect(rowOf(`cs:${id}:web1`)?.title).toBe("web1 (sub-Sump)");
+    expect(detailOf(`cs:${id}:web1`)).toBeUndefined();
+    expect(rowOf(`cs:${id}:web2`)?.title).toBe("web2 (sub-Sump)");
+    expect(rowOf(`cs:${id}:web3`)?.title).toBe(
+      "web3 (sub-Sump): unreachable: web3 does not answer; version 0.9.0",
+    );
+    // No time known: the stream says only that it is not answering.
+    expect(detailOf(`st:${id}:s1:str-api`)).toBe("via web3 (sub-Sump): not answering");
+  });
+
+  it("the stream a sub-Sump collects says since when it has no data while the sub-Sump is unreachable", async () => {
+    store.opts.children = [
+      sub("web1", { live: "unreachable", reason: "web1 does not answer deploy@host since 14:02" }),
+    ];
+    store.opts.via = "via web1 (sub-Sump)";
+    store.opts.viaSilent = { dataUntil: at(14, 1) };
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(detailOf(`st:${id}:s1:str-api`)).toBe("via web1 (sub-Sump): no data since 14:01");
+    expect(itemOf(`st:${id}:s1:str-api`)?.getAttribute("aria-label")).toBe(
+      "api via web1 (sub-Sump): no data since 14:01",
+    );
+  });
+
+  it("the tooltip says refused records, last contact and version", async () => {
+    store.opts.children = [sub("web1", {}, { dropped: 4, clockOffsetMs: null })];
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(rowOf(`cs:${id}:web1`)?.title).toBe(
+      "web1 (sub-Sump): version 0.9.0; last contact 14:05; 4 records refused by its parent",
+    );
   });
 });

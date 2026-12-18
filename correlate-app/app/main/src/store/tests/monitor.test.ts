@@ -10,7 +10,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type ListsAnswer, Monitor } from "../monitor.js";
 import { ProjectStore } from "../store.js";
-import { Workspace } from "../workspace.js";
+import { type SumpShownState, Workspace } from "../workspace.js";
 
 let dir: string;
 beforeEach(() => {
@@ -77,7 +77,7 @@ describe("REQ-000072-sJpO9KMY: the monitor's passes", () => {
 });
 
 describe("TEST-000324-sJpO9KMY: sub-Sumps in the panels, monitored through their parent", () => {
-  function withChild(shown?: { state: string; reason: string }) {
+  function withChild(shown?: SumpShownState) {
     const store = new ProjectStore({ dir });
     store.open();
     const ws = new Workspace(store, { sumpState: (id) => (id === "web1" ? shown : undefined) });
@@ -135,5 +135,58 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the panels, monitored through their
     expect(sumps(ws).find((s) => s.id === "gw")?.streams).toEqual([
       { id: "ssh:ops@web1:22", name: "ops@web1", via: "via web1 (sub-Sump)" },
     ]);
+  });
+
+  it("the parent's stream says since when it has no data while its sub-Sump is unreachable (design 6)", async () => {
+    const shown = {
+      state: "unreachable",
+      reason: "web1 does not answer gw",
+      stream: "ssh:ops@web1:22",
+      replication: {
+        clockOffsetMs: null,
+        lastContactAt: null,
+        replicatedUntil: 1_234,
+        gaps: [],
+        dropped: 0,
+      },
+    };
+    const { ws } = withChild(shown);
+    ws.adoptChild("gw", "ch-1", "web1", "web1 (sub-Sump)");
+    const monitor = new Monitor(ws, {
+      ask: async () => ({
+        ok: true,
+        value: {
+          streams: [
+            { id: "ssh:ops@web1:22", name: "ops@web1" },
+            { id: "self", name: "self" },
+          ],
+          events: [],
+          via: { "ssh:ops@web1:22": "web1" },
+        },
+      }),
+      canAsk: () => true,
+      changed: () => {},
+    });
+    await monitor.pass();
+    expect(sumps(ws).find((s) => s.id === "gw")?.streams).toEqual([
+      {
+        id: "ssh:ops@web1:22",
+        name: "ops@web1",
+        via: "via web1 (sub-Sump)",
+        viaSilent: { dataUntil: 1_234 },
+      },
+      { id: "self", name: "self" },
+    ]);
+    expect(sumps(ws).find((s) => s.id === "web1")).toMatchObject({
+      live: "unreachable",
+      replication: { replicatedUntil: 1_234 },
+    });
+    // Reachable again: only who collects it.
+    shown.state = "active";
+    expect(sumps(ws).find((s) => s.id === "gw")?.streams[0]).toEqual({
+      id: "ssh:ops@web1:22",
+      name: "ops@web1",
+      via: "via web1 (sub-Sump)",
+    });
   });
 });

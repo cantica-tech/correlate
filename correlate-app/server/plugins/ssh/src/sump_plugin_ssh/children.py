@@ -2,6 +2,11 @@
 the `Child` record of `GET /children`, made from what `streams.json` keeps
 of a promoted stream's secondary and the state the parent finds it in.
 
+Phase 2 adds what replication knows (FR-000327 to FR-000330): the child's
+clock offset, last contact, how far each source is replicated, its gaps,
+the records dropped, and whether its version may be replicated; a child of
+another major or minor version is `version-mismatch` (br-FED-000010).
+
 A secondary stored before per-parent places (no `folder`, `project`, ...)
 reads with the place every secondary had then: `~/.correlate-sump-secondary`,
 project `correlate-sump-secondary`, log input on 5150, cut at its promotion.
@@ -19,6 +24,8 @@ PROVISIONING = "provisioning"
 ACTIVE = "active"
 UNREACHABLE = "unreachable"
 UNINSTALLING = "uninstalling"
+#: Answers, but of another major or minor version: not replicated (FR-000330).
+VERSION_MISMATCH = "version-mismatch"
 
 #: What a sub-Sump answers when asked to make one (br-FED-000006, FR-000320).
 SUB_SUMP_REFUSAL = "a sub-Sump cannot create a sub-Sump"
@@ -53,8 +60,16 @@ def child_view(
     state: str,
     error: str | None = None,
     version: str | None = None,
+    version_ok: bool | None = None,
+    replication: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The `Child` JSON of `GET /children` (FR-000321, design section 9.1)."""
+    """The `Child` JSON of `GET /children` (FR-000321, design section 9.1),
+    with replication's fields (FR-000327 to FR-000330): `clock_offset_ms`
+    and `last_contact_at` (epoch ms) null until the child answered,
+    `replicated_until` (`self/<name>:<kind>` to the last stored record's
+    time, ms), `gaps` (`{source, kind, from, to}`, ms), `dropped` (a count)
+    and `version_ok` (null while the version is unknown)."""
+    known = replication or {}
     return {
         "id": record.get("id") or child_id(stream_id),
         "stream": stream_id,
@@ -72,4 +87,10 @@ def child_view(
         "state": state,
         "error": error,
         "version": version,
+        "version_ok": version_ok,
+        "clock_offset_ms": known.get("clock_offset_ms"),
+        "last_contact_at": known.get("last_contact_at"),
+        "replicated_until": dict(known.get("replicated_until") or {}),
+        "gaps": list(known.get("gaps") or []),
+        "dropped": int(known.get("dropped") or 0),
     }

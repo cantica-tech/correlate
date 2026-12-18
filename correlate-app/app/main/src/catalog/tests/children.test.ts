@@ -201,3 +201,107 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps' states from their parent's GET /child
     expect(childHostState({ ok: false, error: { kind: "network" } })).toBe("unknown");
   });
 });
+
+describe("Phase 2 of hierarchical Sumps: replication as the parent reports it (design 5.4, 5.5, 6)", () => {
+  it("TEST-000330-sJpO9KMY: maps version-mismatch onto active (the child answers), shown as needing updating", async () => {
+    const { parent, lifecycle, reports, sink } = setup();
+    let listed: Child[] = [
+      { ...child("ch-m", "web1", "version-mismatch"), version: "0.8.0", version_ok: false },
+      { ...child("ch-o", "web2", "active"), version_ok: false },
+      { ...child("ch-p", "web3", "provisioning") },
+    ];
+    const gw = await parentSump(() => listed);
+    const probe = new HealthProbe(lifecycle, () => gw.sump, { timeoutMs: 1_000, children: sink });
+    await probe.probeOnce();
+    const id = (c: string) => catalog.childOf(parent.id, c)?.id as string;
+    expect(lifecycle.get(id("ch-m"))?.state).toBe("active");
+    expect(reports.shown(id("ch-m"))).toMatchObject({
+      state: "active",
+      needsUpdate: true,
+      version: "0.8.0",
+    });
+    expect(reports.shown(id("ch-m"))?.reason).toMatch(/^needs updating: it runs 0\.8\.0, not /);
+    // version_ok false on an active child: needs updating too.
+    expect(reports.shown(id("ch-o"))).toMatchObject({ state: "active", needsUpdate: true });
+    // From provisioning, a mismatch is a move to active, as the lifecycle allows.
+    listed = [{ ...child("ch-p", "web3", "version-mismatch") }];
+    await probe.probeOnce();
+    expect(lifecycle.get(id("ch-p"))?.state).toBe("active");
+    // From unreachable: reachable again, as the child answers the parent.
+    lifecycle.unreachable(id("ch-m"), "test");
+    listed = [{ ...child("ch-m", "web1", "version-mismatch") }];
+    await probe.probeOnce();
+    expect(lifecycle.get(id("ch-m"))?.state).toBe("active");
+    // Updated: no longer needing it.
+    listed = [{ ...child("ch-m", "web1", "active"), version_ok: true }];
+    await probe.probeOnce();
+    expect(reports.shown(id("ch-m"))?.needsUpdate).toBeUndefined();
+  });
+
+  it("carries the clock offset, last contact, latest record copied, gaps and refused records", () => {
+    const { parent, reports } = setup();
+    reports.report(parent.id, [
+      {
+        ...child("ch-a", "web1", "unreachable", "web1 does not answer"),
+        clock_offset_ms: -3_200,
+        last_contact_at: 1_000,
+        replicated_until: { "nginx:log": 900, "api:log": 950, "host:metric": 700 },
+        gaps: [
+          { source: "api", kind: "log", from: 100, to: 200 },
+          // Malformed: left out.
+          { source: "x", kind: "log", from: "soon" } as unknown as NonNullable<Child["gaps"]>[0],
+        ],
+        version_ok: true,
+        dropped: 3,
+      },
+    ]);
+    const id = catalog.childOf(parent.id, "ch-a")?.id as string;
+    expect(reports.shown(id)).toMatchObject({
+      state: "unreachable",
+      replication: {
+        clockOffsetMs: -3_200,
+        lastContactAt: 1_000,
+        replicatedUntil: 950,
+        gaps: [{ source: "api", kind: "log", from: 100, to: 200 }],
+        dropped: 3,
+      },
+    });
+    expect(reports.shown(id)?.needsUpdate).toBeUndefined();
+    // Silent parent: unknown, the last report's replication kept.
+    reports.report(parent.id, null);
+    expect(reports.shown(id)).toMatchObject({
+      state: "unknown",
+      replication: { replicatedUntil: 950 },
+    });
+  });
+
+  it("reads an older parent's report, without the new fields, as before: replication unknown", () => {
+    const { parent, reports } = setup();
+    reports.report(parent.id, [
+      child("ch-a", "web1", "active"),
+      // Present but malformed: unknown, never a crash.
+      {
+        ...child("ch-b", "web2", "active"),
+        clock_offset_ms: "fast",
+        replicated_until: [1, 2],
+        gaps: "none",
+        dropped: -4,
+      } as unknown as Child,
+    ]);
+    const a = catalog.childOf(parent.id, "ch-a")?.id as string;
+    const b = catalog.childOf(parent.id, "ch-b")?.id as string;
+    expect(reports.shown(a)).toEqual({
+      state: "active",
+      reason: expect.any(String),
+      stream: "ssh:ops@web1:22",
+      version: "0.9.0",
+    });
+    expect(reports.shown(b)?.replication).toEqual({
+      clockOffsetMs: null,
+      lastContactAt: null,
+      replicatedUntil: null,
+      gaps: [],
+      dropped: 0,
+    });
+  });
+});

@@ -78,6 +78,45 @@ export interface ChildInfo {
   state: string;
   error: string | null;
   version: string | null;
+  /** The child's clock minus the parent's, in ms (phase 2; absent from an older parent). */
+  clock_offset_ms?: number | null;
+  /** When the parent last reached it (ms). */
+  last_contact_at?: number | null;
+  /** Per `<source>:<kind>`, the time (ms) of the last record copied. */
+  replicated_until?: Record<string, number>;
+  /** Ranges (ms) the child trimmed before the parent copied them. */
+  gaps?: ChildGapView[];
+  /** Whether its version is the parent's. */
+  version_ok?: boolean;
+  /** Records the parent's checks refused. */
+  dropped?: number;
+}
+
+/** A range of a source's records a sub-Sump trimmed before its parent copied them (design 5.5). */
+export interface ChildGapView {
+  source: string;
+  kind: string;
+  /** From (ms). */
+  from: number;
+  /** To (ms). */
+  to: number;
+}
+
+/**
+ * How a sub-Sump's data reaches its parent (design sections 5.4 and 5.5),
+ * each part null (or empty) when the parent does not report it.
+ */
+export interface ChildReplicationView {
+  /** The child's clock minus the parent's, in ms. */
+  clockOffsetMs: number | null;
+  /** When the parent last reached it (ms). */
+  lastContactAt: number | null;
+  /** The time (ms) of the last record copied, the latest of its sources'. */
+  replicatedUntil: number | null;
+  /** Records lost: trimmed by the child before they were copied. */
+  gaps: ChildGapView[];
+  /** Records the parent's checks refused. */
+  dropped: number;
 }
 
 /** What Create Sub-Sump answers: the sub-Sump, and whether it joined the catalog. */
@@ -263,6 +302,12 @@ export interface PanelSumpView {
   parent?: string;
   /** Why a sub-Sump is in its state, as its parent says. */
   reason?: string;
+  /** A sub-Sump's version, as its parent reports it. */
+  version?: string | null;
+  /** A sub-Sump of another version than its parent's: "needs updating" (design section 6). */
+  needsUpdate?: boolean;
+  /** How a sub-Sump's data reaches its parent; absent when the parent does not report it. */
+  replication?: ChildReplicationView;
 }
 
 /** A Sump's data stream or event (Phase 3, REQ-000069-sJpO9KMY). */
@@ -273,6 +318,8 @@ export interface PanelNamedView {
   disabled?: string;
   /** A stream a sub-Sump collects: "via <host> (sub-Sump)" (FR-000324-sJpO9KMY). */
   via?: string;
+  /** Its sub-Sump is unreachable: the time (ms) of the last record copied, null if not known (design 6). */
+  viaSilent?: { dataUntil: number | null };
 }
 
 /** What the project panels ask of the window that shows the live view (Phase 3). */

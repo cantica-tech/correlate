@@ -10,6 +10,12 @@
   (the stream collected here again) and failure (the child kept, and
   whether its container remains).
 
+- TEST-000329-sJpO9KMY (FR-000329): the child's clock offset, measured
+  against the middle of the round trip, and its last contact, in the Child.
+- TEST-000330-sJpO9KMY (FR-000330, br-FED-000010): a child of another major
+  or minor version is `version-mismatch`, `version_ok` false; a patch
+  difference is fine.
+
 The host is a fake shell; the child's client a fake, as in `test_routes.py`.
 """
 
@@ -97,6 +103,10 @@ class FakeClient:
     info_status: int = 200
     version: str = "0.1.2"
     delay: float = 0.0
+    #: The child's clock ahead of this Sump's, in ms (FR-000329).
+    offset_ms: int = 0
+    #: How long `/federation/info` takes to answer, in s.
+    info_delay: float = 0.0
 
     async def check(self) -> dict[str, Any]:
         await asyncio.sleep(self.delay)
@@ -108,7 +118,11 @@ class FakeClient:
         if path == "/federation/info":
             if self.info_status != 200:
                 return httpx.Response(self.info_status, json={"detail": "Not Found"})
-            return httpx.Response(200, json={"version": self.version, "now": 0, "parent": {}})
+            # The child's clock read in the middle of the round trip.
+            await asyncio.sleep(self.info_delay / 2)
+            now = int(time.time() * 1000) + self.offset_ms
+            await asyncio.sleep(self.info_delay / 2)
+            return httpx.Response(200, json={"version": self.version, "now": now, "parent": {}})
         return httpx.Response(200, json={"status": "ok", "version": self.version})
 
 
@@ -299,7 +313,15 @@ async def test_TEST_000321_creates_a_child_and_answers_it(env: Env) -> None:
         "state": "active",
         "error": None,
         "version": "0.1.2",
+        "version_ok": True,
+        "clock_offset_ms": child["clock_offset_ms"],
+        "last_contact_at": child["last_contact_at"],
+        "replicated_until": {},
+        "gaps": [],
+        "dropped": 0,
     }
+    assert abs(child["clock_offset_ms"]) < 1000
+    assert before <= child["last_contact_at"] <= int(time.time() * 1000)
     assert before <= child["created_at"] <= child["cut"] <= int(time.time() * 1000)
     assert env.provisioned[0]["folder"] == child["folder"]
     assert env.provisioned[0]["project"] == child["project"]
@@ -456,6 +478,12 @@ async def test_TEST_000321_a_secondary_from_before_reads_with_its_old_place(env:
         "state": "active",
         "error": None,
         "version": "0.1.2",
+        "version_ok": True,
+        "clock_offset_ms": child["clock_offset_ms"],
+        "last_contact_at": child["last_contact_at"],
+        "replicated_until": {},
+        "gaps": [],
+        "dropped": 0,
     }
     via = {s["id"]: s for s in (await env.client.get("/streams")).json()["streams"]}[sid]
     assert (via["secondary"]["id"], via["secondary"]["host"]) == (CHILD, "lab")
@@ -587,3 +615,75 @@ async def test_TEST_000322_rights_and_modes(env: Env) -> None:
     assert other.status_code == 400
     assert env.host.scripts == []
     assert env.plugin.store().secondary(sid) is not None
+
+
+# TEST-000329-sJpO9KMY: the clock offset.
+
+
+async def test_TEST_000329_the_offset_is_the_child_s_clock_at_the_round_trip_s_middle(
+    env: Env,
+) -> None:
+    """TEST-000329-sJpO9KMY: a child 5 s ahead, answering in 0.4 s: the
+    offset is 5 s, not 5 s less half the round trip; `last_contact_at` is
+    when it answered; both null for a child not yet reached."""
+    await _add_stream(env)
+    await _create(env)
+    fake = env.clients[SID]
+    fake.offset_ms, fake.info_delay = 5000, 0.4
+    env.plugin._probed.clear()
+    before = int(time.time() * 1000)
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert abs(child["clock_offset_ms"] - 5000) < 60, child["clock_offset_ms"]
+    assert before + 300 <= child["last_contact_at"] <= int(time.time() * 1000)
+    fake.offset_ms, fake.info_delay = -1500, 0.0
+    env.plugin._probed.clear()
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert abs(child["clock_offset_ms"] + 1500) < 60
+
+
+async def test_TEST_000329_a_child_never_reached_has_no_offset(env: Env) -> None:
+    """TEST-000329-sJpO9KMY: unreachable from the start: no offset, no contact."""
+    await _add_stream(env)
+    await _create(env)
+    env.plugin.child_states().remove(CHILD)  # as before its first answer
+    env.clients[SID].reachable = False
+    env.plugin._probed.clear()
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert child["state"] == "unreachable"
+    assert (child["clock_offset_ms"], child["last_contact_at"]) == (None, None)
+
+
+# TEST-000330-sJpO9KMY: the child's version.
+
+
+@pytest.mark.parametrize(
+    ("version", "state", "ok"),
+    [
+        ("0.1.2", "active", True),
+        ("0.1.9", "active", True),
+        ("0.1.0", "active", True),
+        ("0.2.0", "version-mismatch", False),
+        ("1.1.2", "version-mismatch", False),
+    ],
+)
+async def test_TEST_000330_another_major_or_minor_version_is_a_mismatch(
+    env: Env, version: str, state: str, ok: bool
+) -> None:
+    """TEST-000330-sJpO9KMY: this Sump is 0.1.2; a patch apart is fine,
+    a minor or major apart is `version-mismatch` with `version_ok` false
+    and says why; the same again, active again."""
+    await _add_stream(env)
+    await _create(env)
+    fake = env.clients[SID]
+    fake.version = version
+    env.plugin._probed.clear()
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert (child["state"], child["version"], child["version_ok"]) == (state, version, ok)
+    if not ok:
+        assert "0.1.2" in child["error"] and version in child["error"]
+        listed = (await env.client.get("/children")).json()["children"][0]
+        assert listed["state"] == "version-mismatch"
+    fake.version = __version__
+    env.plugin._probed.clear()
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert (child["state"], child["version_ok"], child["error"]) == ("active", True, None)
