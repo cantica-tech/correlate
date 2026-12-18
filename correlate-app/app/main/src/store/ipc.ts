@@ -57,6 +57,7 @@ import type { Monitor } from "./monitor.js";
 import type { Tracks } from "./schema.js";
 import {
   type ChildChoice,
+  type DetachedSump,
   deleteProject,
   deleteSump,
   detachChild,
@@ -136,6 +137,8 @@ export interface StoreAnswer {
   cancelled?: boolean;
   /** `store:importProject`: the project made. */
   imported?: string;
+  /** `store:detachChild`: the sub-Sump detached, for the Reconnect… dialog that opens next (FR-000339-sJpO9KMY). */
+  reconnect?: DetachedSump;
 }
 
 /** What showing files answers. */
@@ -419,7 +422,7 @@ export function registerStoreIpc(
       const parent = workspace.store.ownerOfSump(id)?.sumps.find((s) => s.id === id)?.parent;
       const r = await detachChild(workspace, id, deps.uninstall);
       if (r.ok && parent) await deps.monitor?.pass([parent]);
-      return { ok: r.ok, message: r.message };
+      return { ok: r.ok, message: r.message, ...(r.reconnect ? { reconnect: r.reconnect } : {}) };
     }),
   );
   ipcMain.handle(

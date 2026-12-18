@@ -846,8 +846,8 @@ export function ProjectsArea({
   /**
    * Delete Log Sump…: its recording saved, then uninstalled, then out of the
    * project. A parent's sub-Sumps first, each uninstalled or kept running on
-   * its own, as chosen (FR-000340-sJpO9KMY); an unreachable parent only
-   * leaves, its sub-Sumps staying as orphaned (FR-000341-sJpO9KMY).
+   * its own, as chosen (FR-000340-sJpO9KMY); a Sump that does not answer only
+   * leaves, a parent's sub-Sumps staying as orphaned (FR-000341-sJpO9KMY).
    */
   const askDeleteSump = (panel: PanelView, sump: PanelSumpView) => {
     if (!writable) return say(why);
@@ -855,13 +855,18 @@ export function ProjectsArea({
     const imported = sump.state === "needs-reconnect";
     const children = childrenOf(panel, sump);
     const back = `s:${panel.id}:${sump.id}`;
-    if (!imported && children.length > 0 && sump.live === "unreachable") {
+    // Any Sump that does not answer is only taken out (FR-000341-sJpO9KMY).
+    if (!imported && sump.live === "unreachable") {
       const names = children.map((c) => c.label).join(", ");
       return confirm({
         title: `Remove ${sump.label} from ${panel.name}?`,
         steps: [
-          `${sump.label} does not answer, so nothing can be uninstalled through it: it only leaves ${panel.name}.`,
-          `Its sub-Sumps stay in ${panel.name} as orphaned sub-Sumps: ${names}. Each keeps running on its host; Reconnect… adds it back as an ordinary Sump, and Remove from Project takes it out.`,
+          `${sump.label} does not answer, so it only leaves ${panel.name}: nothing is uninstalled on its host.`,
+          ...(children.length > 0
+            ? [
+                `Its sub-Sumps stay in ${panel.name} as orphaned sub-Sumps: ${names}. Each keeps running on its host; Reconnect… adds it back as an ordinary Sump, and Remove from Project takes it out.`,
+              ]
+            : []),
         ],
         button: `Remove ${sump.label}`,
         run: async () => {
@@ -948,7 +953,9 @@ export function ProjectsArea({
   /**
    * Keep Running on Its Own… (FR-000339-sJpO9KMY): a confirmation naming the
    * sub-Sump, its host and what follows; then its parent detaches it, and it
-   * leaves the project, or stays with the parent's reason.
+   * leaves the project, or stays with the parent's reason. Once detached,
+   * the Reconnect… dialog opens on where it runs, to add it back as an
+   * ordinary Sump; cancelled, it is no longer in the app.
    */
   const askDetachChild = (panel: PanelView, child: PanelSumpView) => {
     if (!writable) return say(why);
@@ -960,7 +967,7 @@ export function ProjectsArea({
         `${child.label} keeps running on ${host}, owned by you.`,
         `It is no longer fed into ${parent}: ${parent} collects the stream itself again.`,
         `${child.label} leaves ${panel.name}.`,
-        "Reconnect… can add it back as an ordinary Sump.",
+        `Then the Reconnect… dialog opens, to add it back to ${panel.name} as an ordinary Sump; if you cancel it, ${child.label} is no longer in the app.`,
       ],
       button: `Keep ${child.label} running`,
       kind: "primary",
@@ -971,6 +978,23 @@ export function ProjectsArea({
         setView(answer.view);
         if (answer.message) say(answer.message);
         focusRow(answer.ok ? `s:${panel.id}:${child.parent ?? ""}` : `cs:${panel.id}:${child.id}`);
+        // Reconnect… next, on where it runs, as an ordinary Sump (FR-000339-sJpO9KMY).
+        const back = answer.ok ? answer.reconnect : undefined;
+        if (back)
+          setReconnecting({
+            id: back.id,
+            label: back.label,
+            state: "orphaned",
+            selected: false,
+            live: null,
+            problem: null,
+            recording: false,
+            stale: false,
+            streams: [],
+            events: [],
+            remote: back.remote,
+            detached: true,
+          });
       },
       back: `cs:${panel.id}:${child.id}`,
     });

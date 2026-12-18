@@ -313,6 +313,8 @@ export interface PanelSumpView {
   busy?: string;
   /** The host a sub-Sump runs on (FR-000339-sJpO9KMY). */
   host?: string;
+  /** A sub-Sump just detached, in no project, offered to Reconnect… (FR-000339-sJpO9KMY). */
+  detached?: boolean;
 }
 
 /** What becomes of a sub-Sump when its parent is deleted (FR-000340-sJpO9KMY). */
@@ -395,6 +397,12 @@ export interface StoreAnswer {
   cancelled?: boolean;
   /** `store.importProject`: the project made. */
   imported?: string;
+  /** `store.detachChild`: the sub-Sump detached, for the Reconnect… dialog that opens next (FR-000339-sJpO9KMY). */
+  reconnect?: {
+    id: string;
+    label: string;
+    remote: { target: string; sshPort: number; sumpPort: number };
+  };
 }
 
 /** What the window showing the sidebar is asked to do (the File menu's project items). */

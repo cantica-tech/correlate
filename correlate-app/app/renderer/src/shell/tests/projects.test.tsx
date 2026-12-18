@@ -186,7 +186,16 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     updateChild: vi.fn(async () =>
       answer({ message: "Updated web1 (sub-Sump) to deploy@host's version; its data was kept." }),
     ),
-    detachChild: vi.fn(async () => answer({ message: "web1 (sub-Sump) keeps running on its own" })),
+    detachChild: vi.fn(async () =>
+      answer({
+        message: "web1 (sub-Sump) keeps running on its own",
+        reconnect: {
+          id: "web1",
+          label: "web1 (sub-Sump)",
+          remote: { target: "ops@web1", sshPort: 2222, sumpPort: 8775 },
+        },
+      }),
+    ),
     removeNamed: vi.fn(async () => answer()),
     revalidate: vi.fn(async () => answer()),
     addPaths: vi.fn(),
@@ -1510,7 +1519,10 @@ describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, 
     expect(text).toContain("web1 (sub-Sump) keeps running on web1, owned by you.");
     expect(text).toContain("It is no longer fed into deploy@host");
     expect(text).toContain("web1 (sub-Sump) leaves Payments.");
-    expect(text).toContain("Reconnect… can add it back as an ordinary Sump.");
+    // Since the user's decision on FR-000339, the Reconnect… dialog opens next.
+    expect(text).toContain(
+      "Then the Reconnect… dialog opens, to add it back to Payments as an ordinary Sump; if you cancel it, web1 (sub-Sump) is no longer in the app.",
+    );
     // Cancel first and focused; nothing asked.
     const buttons = [...(dialog()?.querySelectorAll("button") ?? [])].slice(-2);
     expect(buttons.map((b) => b.textContent)).toEqual(["Cancel", "Keep web1 (sub-Sump) running"]);
@@ -1636,5 +1648,95 @@ describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, 
     await act(async () => again[1]?.click());
     await flush();
     expect(store.deleteSump).toHaveBeenCalledWith("web1");
+  });
+});
+
+describe("Phase 3 of hierarchical Sumps, the user's decisions: Reconnect… after a detach, any unreachable Sump taken out", () => {
+  const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
+  const menuOf = async (id: string) => {
+    await act(async () =>
+      rowOf(id)?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
+      ),
+    );
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+  const confirmDialog = () => document.querySelector<HTMLDialogElement>("#dlg-confirm-delete");
+  const reconnectDialog = () => document.querySelector<HTMLDialogElement>("#dlg-reconnect-sump");
+  const press = async (dialog: HTMLDialogElement | null, text: string) =>
+    act(async () =>
+      [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === text)?.click(),
+    );
+  const child: PanelSumpView = {
+    id: "web1",
+    label: "web1 (sub-Sump)",
+    state: "active",
+    selected: false,
+    live: "active",
+    problem: null,
+    recording: false,
+    stale: false,
+    streams: [],
+    events: [],
+    parent: "s1",
+    host: "web1",
+  };
+
+  it("TEST-000339-sJpO9KMY: once detached, the Reconnect… dialog opens on where it runs, and reconnects it into the project", async () => {
+    store.opts.children = [child];
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`cs:${id}:web1`)).find(
+      (e) => e.textContent === "Keep Running on Its Own…",
+    );
+    await act(async () => entry?.click());
+    await press(confirmDialog(), "Keep web1 (sub-Sump) running");
+    await flush();
+    expect(store.detachChild).toHaveBeenCalledWith("web1");
+    const dialog = reconnectDialog();
+    expect(dialog?.open).toBe(true);
+    expect(dialog?.textContent).toContain("Reconnect web1 (sub-Sump)");
+    expect(dialog?.textContent).toContain("It now runs on its own, owned by you");
+    const inputs = [...(dialog?.querySelectorAll<HTMLInputElement>("input") ?? [])];
+    expect(inputs.slice(0, 2).map((i) => i.value)).toEqual(["ops@web1", "2222"]);
+    await press(dialog, "Reconnect");
+    await flush();
+    expect(store.reconnectSump).toHaveBeenCalledWith("web1", {
+      target: "ops@web1",
+      sshPort: 2222,
+    });
+    expect(reconnectDialog()?.open).toBe(false);
+  });
+
+  it("TEST-000339-sJpO9KMY: cancelling the Reconnect… dialog reconnects nothing", async () => {
+    store.opts.children = [child];
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`cs:${id}:web1`)).find(
+      (e) => e.textContent === "Keep Running on Its Own…",
+    );
+    await act(async () => entry?.click());
+    await press(confirmDialog(), "Keep web1 (sub-Sump) running");
+    await flush();
+    await press(reconnectDialog(), "Cancel");
+    expect(reconnectDialog()?.open).toBe(false);
+    expect(store.reconnectSump).not.toHaveBeenCalled();
+  });
+
+  it("TEST-000341-sJpO9KMY: Delete Log Sump… on any Sump that does not answer only takes it out", async () => {
+    store.opts.parentLive = "unreachable";
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…");
+    await act(async () => entry?.click());
+    const dialog = confirmDialog();
+    expect(dialog?.textContent).toContain("Remove deploy@host from Payments?");
+    expect(dialog?.textContent).toContain(
+      "deploy@host does not answer, so it only leaves Payments: nothing is uninstalled on its host.",
+    );
+    expect(dialog?.textContent).not.toContain("orphaned");
+    await press(dialog, "Remove deploy@host");
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledWith("s1", { takeOut: true });
   });
 });

@@ -294,6 +294,12 @@ export class Workspace {
   private readonly problems = new Map<string, string>();
   /** Sub-Sumps being updated or detached through their parent, this run (FR-000338, FR-000339). */
   private readonly busy = new Map<string, string>();
+  /**
+   * Sub-Sumps just detached, this run, by their old ID: their project and
+   * where they run, so Reconnect… can add them back as ordinary Sumps
+   * (FR-000339-sJpO9KMY); gone at the next start.
+   */
+  private readonly justDetached = new Map<string, { project: string; sump: StoreSump }>();
 
   constructor(
     readonly store: ProjectStore,
@@ -780,12 +786,19 @@ export class Workspace {
   /**
    * A sub-Sump detached (FR-000339-sJpO9KMY): it leaves its project at once,
    * and the stream it collected on its parent no longer shows "via" (the
-   * parent collects it itself again). False when no project holds it.
+   * parent collects it itself again). With `remote`, where it runs, it can
+   * be reconnected into the same project, on this run, as an ordinary Sump
+   * (`importedSump`, `relinkSump`). False when no project holds it.
    */
-  detached(id: string): boolean {
+  detached(id: string, remote?: StoreSump["remote"]): boolean {
     const owner = this.store.ownerOfSump(id);
     const stored = owner?.sumps.find((s) => s.id === id);
     if (!owner || !stored) return false;
+    if (remote)
+      this.justDetached.set(id, {
+        project: owner.id,
+        sump: { id, label: stored.label, state: "orphaned", streams: [], events: [], remote },
+      });
     const stream = this.deps.sumpState?.(id)?.stream;
     const lists = stored.parent ? this.answered.get(stored.parent) : undefined;
     if (stream && lists?.via?.[stream]) {
@@ -1343,7 +1356,10 @@ export class Workspace {
       if (sump?.parent !== undefined) continue;
       if (sump?.state === "needs-reconnect" || sump?.state === "orphaned") return { project, sump };
     }
-    return null;
+    // A sub-Sump just detached, in no project any more (FR-000339-sJpO9KMY).
+    const detached = this.justDetached.get(id);
+    const project = detached ? this.store.get(detached.project) : undefined;
+    return detached && project ? { project, sump: { ...detached.sump } } : null;
   }
 
   /**
@@ -1355,6 +1371,19 @@ export class Workspace {
     const owner = this.store.ownerOfSump(catalogId);
     if (owner && owner.id !== projectId)
       throw new StoreError(`That Sump is already in the project ${owner.name}.`);
+    // A sub-Sump just detached is in no project: it joins this one as an
+    // ordinary Sump (FR-000339-sJpO9KMY).
+    const detached = this.justDetached.get(importedId);
+    this.justDetached.delete(importedId);
+    if (detached && !this.store.get(projectId)?.sumps.some((s) => s.id === importedId)) {
+      if (!owner)
+        this.store.commitSumps(projectId, (sumps) => [
+          ...sumps,
+          { id: catalogId, label, state: "active", streams: [], events: [] },
+        ]);
+      this.setSelectedSump(projectId, catalogId);
+      return;
+    }
     // Its sub-Sumps follow it to the catalog's ID (FR-000323-sJpO9KMY).
     this.store.commitSumps(projectId, (sumps) =>
       sumps.flatMap((s) => {

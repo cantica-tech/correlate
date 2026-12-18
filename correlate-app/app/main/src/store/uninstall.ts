@@ -97,6 +97,16 @@ export interface SumpDeletion {
   steps?: Step[];
 }
 
+/**
+ * A sub-Sump just detached, for the Reconnect… dialog that opens next
+ * (FR-000339-sJpO9KMY): its old ID, its label and where it runs.
+ */
+export interface DetachedSump {
+  id: string;
+  label: string;
+  remote: SumpRemote;
+}
+
 /** How a Sump's deletion goes (FR-000340, FR-000341-sJpO9KMY). */
 export interface DeleteOptions {
   /** Per sub-Sump (its ID in the store): what becomes of it; "uninstall" when not said. */
@@ -365,26 +375,30 @@ export async function updateChild(
 /**
  * Keep Running on Its Own… (FR-000339-sJpO9KMY): marked busy, detached
  * through its parent, then out of the project (and, by `deps.detach`, the
- * catalog); a failure keeps it, with the parent's reason.
+ * catalog); a failure keeps it, with the parent's reason. On success,
+ * `reconnect` says where it runs, for the Reconnect… dialog that opens next.
  */
 export async function detachChild(
   workspace: Workspace,
   id: string,
   deps: UninstallDeps,
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; reconnect?: DetachedSump }> {
   const { project, child, parent } = subSump(workspace, id);
   const detach = deps.detach;
   if (!detach) throw new StoreError("Detaching a sub-Sump is not available here.");
+  // Where it runs, read while its parent still lists it, for Reconnect….
+  const remote = deps.address?.(id);
   workspace.markBusy(id, "being detached");
   deps.changed();
   const done = await attempt(() => detach(id));
   workspace.clearBusy(id);
-  if (done.ok) workspace.detached(id);
+  if (done.ok) workspace.detached(id, remote);
   deps.changed();
   return done.ok
     ? {
         ok: true,
         message: `${child.label} keeps running on its own, no longer fed into ${parent.label}; it left ${project}. Reconnect… adds it back as an ordinary Sump.`,
+        ...(remote ? { reconnect: { id, label: child.label, remote } } : {}),
       }
     : {
         ok: false,

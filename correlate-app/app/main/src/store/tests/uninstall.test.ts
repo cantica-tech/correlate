@@ -491,3 +491,54 @@ describe("TEST-000341-sJpO9KMY: a lost parent's sub-Sumps are listed as orphaned
     expect(store.get(p.id)?.selectedSump).toBe("cat-web1");
   });
 });
+
+describe("TEST-000339-sJpO9KMY: after Keep Running on Its Own…, Reconnect… adds it back as an ordinary Sump", () => {
+  it("TEST-000339-sJpO9KMY: a detach answers where it runs; reconnected, it joins the same project as an ordinary active Sump", async () => {
+    const { ws, deps, store, p } = family(["web1"]);
+    const r = await detachChild(ws, "web1", deps);
+    expect(r.reconnect).toEqual({
+      id: "web1",
+      label: "web1 (sub-Sump)",
+      remote: { target: "ops@web1", sshPort: 22, sumpPort: 8775 },
+    });
+    expect(store.get(p.id)?.sumps.map((s) => s.id)).toEqual(["gw"]);
+    // Offered to Reconnect… on this run, in no project.
+    expect(ws.importedSump("web1")).toMatchObject({
+      project: { id: p.id },
+      sump: { id: "web1", remote: { target: "ops@web1" } },
+    });
+    ws.relinkSump(p.id, "web1", "cat-web1", "ops@web1");
+    expect(store.get(p.id)?.sumps).toEqual([
+      expect.objectContaining({ id: "gw", state: "active" }),
+      { id: "cat-web1", label: "ops@web1", state: "active", streams: [], events: [] },
+    ]);
+    expect(onDisk()).toMatch(/- id: cat-web1$/m);
+    // Offered once only.
+    expect(ws.importedSump("web1")).toBeNull();
+  });
+
+  it("TEST-000339-sJpO9KMY: not reconnected, it is gone from the app; a failed detach offers nothing", async () => {
+    const ok = family(["web1"]);
+    await detachChild(ok.ws, "web1", ok.deps);
+    expect(ok.store.get(ok.p.id)?.sumps.map((s) => s.id)).toEqual(["gw"]);
+    rmSync(dir, { recursive: true, force: true });
+    const bad = family(["web1"], { detach: { web1: "refused" } });
+    const r = await detachChild(bad.ws, "web1", bad.deps);
+    expect(r.reconnect).toBeUndefined();
+    expect(bad.ws.importedSump("web1")).toBeNull();
+  });
+});
+
+describe("TEST-000341-sJpO9KMY: any Sump that does not answer is only taken out", () => {
+  it("TEST-000341-sJpO9KMY: an unreachable ordinary Sump leaves its project, nothing uninstalled; refused while it answers", async () => {
+    const down = family([], { reachable: false });
+    const r = await deleteSump(down.ws, "gw", down.deps, { takeOut: true });
+    expect(r).toEqual({ ok: true, message: "u@gw left Payments; nothing was uninstalled." });
+    expect(down.log).toEqual(["stop gw"]);
+    expect(down.ids()).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+    const up = family([], { reachable: true });
+    expect((await deleteSump(up.ws, "gw", up.deps, { takeOut: true })).ok).toBe(false);
+    expect(up.ids()).toEqual(["gw"]);
+  });
+});

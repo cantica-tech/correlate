@@ -6,7 +6,8 @@
  * A Sump this machine already knows at that address is linked without SSH.
  * A failure names its step and changes nothing.
  *
- * An orphaned sub-Sump (FR-000341-sJpO9KMY) is reconnected the same way, as
+ * A sub-Sump just detached (FR-000339-sJpO9KMY), offered here at once, and
+ * an orphaned sub-Sump (FR-000341-sJpO9KMY) are reconnected the same way, as
  * an ordinary Sump: its user@host and SSH port are those its lost parent
  * reached it with; the user owns it.
  */
@@ -96,11 +97,13 @@ export function ReconnectDialog({ bridge, sump, onClose, say }: ReconnectDialogP
     >
       <form onSubmit={(event) => void reconnect(event)}>
         <p className="dlg-intro muted">
-          {sump?.state === "orphaned"
-            ? "Its parent left the project, so this sub-Sump is reached directly, as an ordinary Sump you own: this machine is let in over SSH, as when a Sump is installed, then it is no longer listed as orphaned."
-            : remote
-              ? "This machine is let in over SSH, as when a Sump is installed: its key is added to the Sump's users, the owner stays. A Sump this machine already knows there is linked at once."
-              : "This Sump was local on the machine it came from: it is linked to this machine's own local Sump, if there is one in no project."}
+          {sump?.detached
+            ? "It now runs on its own, owned by you: reconnect it to add it back to the project as an ordinary Sump; this machine is let in over SSH, as when a Sump is installed. Cancel, and it is no longer in the app."
+            : sump?.state === "orphaned"
+              ? "Its parent left the project, so this sub-Sump is reached directly, as an ordinary Sump you own: this machine is let in over SSH, as when a Sump is installed, then it is no longer listed as orphaned."
+              : remote
+                ? "This machine is let in over SSH, as when a Sump is installed: its key is added to the Sump's users, the owner stays. A Sump this machine already knows there is linked at once."
+                : "This Sump was local on the machine it came from: it is linked to this machine's own local Sump, if there is one in no project."}
         </p>
         {remote ? (
           <>
