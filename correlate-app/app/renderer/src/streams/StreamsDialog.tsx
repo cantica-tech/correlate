@@ -172,14 +172,15 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
 
   const submit = async () => {
     if (!targets || chosen === NEW_STREAM || chosen === NEW_LOGSUMP) return;
-    // Editing the recording's stream, or switching to another, abandons it
-    // (REQ-000039-sJpO9KMY).
-    const current = (await bridge.stream?.active()) ?? null;
+    // Only editing the recording's own stream, on its own Sump, abandons it;
+    // applying another stream is a switch, which never touches the recording
+    // (br-REC-000001-sJpO9KMY as narrowed 2026-12-15; FR-000350-sJpO9KMY).
     const label = streams.find((s) => s.id === chosen)?.label ?? chosen;
     const go = await confirmAbandon(
-      chosen === current ? `Editing data stream ${label}` : `Switching to data stream ${label}`,
+      `Editing data stream ${label}`,
       (recording) =>
-        recording.target?.stream === chosen || (current !== null && chosen !== current),
+        recording.target?.stream === chosen &&
+        (sumpId === null || recording.target.sump === sumpId),
     );
     if (!go) return;
     setBusy(true);
