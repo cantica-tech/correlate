@@ -24,13 +24,13 @@ Rule IDs omit their `-sJpO9KMY` suffix; Roadmap gives the item numbers in
 | Bug | Title | Severity | Rule | Roadmap | Status |
 |---|---|---|---|---|---|
 | 11 | Corrupt token file silently regenerates tokens | Critical | `br-CONN-000004` | 11 | passing |
-| 15 | UI metric events are evaluated against displayed, not live, data | High | `br-EVENT-000004` | 45 | placeholder |
-| 22 | Metric condition checks only the first series with data | High | `br-EVENT-000004` | 45 | placeholder |
-| 23 | Log condition skips lines beyond 200 per tick | High | `br-EVENT-000004` | 45 | placeholder |
-| 24 | New log condition starts at row 0 | Medium | `br-EVENT-000004` | 45 | placeholder |
-| 25 | Event tick overwrites concurrent event edits | High | `br-EVENT-000007` | 46 | placeholder |
-| 27 | Event artifact name allows path traversal | Critical | `br-EVENT-000005` | 47 | placeholder |
-| 32 | Pending session is polled forever | High | `br-EVENT-000006` | 47 | placeholder |
+| 15 | UI metric events are evaluated against displayed, not live, data | High | `br-EVENT-000004` | 45 | passing |
+| 22 | Metric condition checks only the first series with data | High | `br-EVENT-000004` | 45 | passing |
+| 23 | Log condition skips lines beyond 200 per tick | High | `br-EVENT-000004` | 45 | passing |
+| 24 | New log condition starts at row 0 | Medium | `br-EVENT-000004` | 45 | passing |
+| 25 | Event tick overwrites concurrent event edits | High | `br-EVENT-000007` | 46 | passing |
+| 27 | Event artifact name allows path traversal | Critical | `br-EVENT-000005` | 47 | passing |
+| 32 | Pending session is polled forever | High | `br-EVENT-000006` | 47 | passing |
 | 28 | Relaunch replays every historical Set request | High | `br-STREAM-000003` | 27 | passing |
 | 31 | Container selection file ignores the ssh port | Medium | `br-STREAM-000005` | 27 | passing |
 | 30 | Removing an inactive but connected Docker host leaves it collecting | Medium | `br-STREAM-000004` | 28 | passing |
