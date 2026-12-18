@@ -186,7 +186,7 @@ jobs:
           fetch-depth: 0
       - name: Every new commit cites an artifact or rule ID, or is a chore
         env:
-          CATALYST_VERSION: 0.136.0
+          CATALYST_VERSION: 0.138.1
           EVENT: ${{ github.event_name }}
           SHA: ${{ github.sha }}
           BEFORE: ${{ github.event.before }}
