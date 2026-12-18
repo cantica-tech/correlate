@@ -54,15 +54,27 @@ interface Fake {
   /** Each request to a Sump: its path, and the window's Sump then. */
   asked: { sump: string | null; path: string }[];
   said: string[];
+  /** With files: each request the shown file answered, captures asked, paths added. */
+  fileAsked: string[];
+  captured: unknown[];
+  added: string[][];
 }
+
+/** The capture the fake main process writes, and its range. */
+const CAPTURED = "/projects/A/capture-2026-12-16-09-55-00.recording";
+const CAPTURED_FROM = Date.parse("2026-12-16T09:55:00Z");
+const CAPTURED_TO = Date.parse("2026-12-16T09:57:00Z");
 
 /**
  * A bridge on a window with tabs A (active) and B. A namespace's method the
  * test does not give answers nothing (or, for `on…`, subscribes to nothing).
  */
-function fakeBridge(): Fake {
+function fakeBridge(options: { withFiles?: boolean } = {}): Fake {
   const asked: Fake["asked"] = [];
   const said: string[] = [];
+  const fileAsked: string[] = [];
+  const captured: unknown[] = [];
+  const added: string[][] = [];
   let windowSump: string | null = null;
   let view: WorkspaceView = {
     mode: "writable",
@@ -140,9 +152,63 @@ function fakeBridge(): Fake {
         return { ok: true, view };
       },
       tracks: async () => ({ file: null, kept: false, tracks: {} }),
+      // A capture joins the project, which shows it (br-EXPORT-000003-sJpO9KMY).
+      addPaths: async (paths: string[]) => {
+        added.push(paths);
+        return {
+          ok: true,
+          refused: [],
+          warnings: [],
+          open: {
+            files: [
+              { path: CAPTURED, label: "capture.recording", from: CAPTURED_FROM, to: CAPTURED_TO },
+            ],
+            active: CAPTURED,
+          },
+        };
+      },
     }),
   } as unknown as ShellBridge;
-  return { bridge, asked, said };
+  if (options.withFiles) {
+    Object.assign(bridge, {
+      // The shown file's answers, the main process reading it: 42 % everywhere.
+      analysis: {
+        list: async () => ({ files: [], active: null }),
+        close: async () => ({ ok: true }),
+        request: async (message: { path: string }) => {
+          fileAsked.push(message.path);
+          if (message.path === "/streams")
+            return {
+              ok: true,
+              value: {
+                streams: [
+                  {
+                    id: "file",
+                    kind: "file",
+                    label: "capture.recording",
+                    followed: { containers: ["web"], services: [] },
+                  },
+                ],
+              },
+            };
+          if (message.path === "/records/buckets") return { ok: true, value: { values: [42, 42] } };
+          if (message.path === "/records/range")
+            return { ok: true, value: { from: CAPTURED_FROM, to: CAPTURED_TO } };
+          if (message.path === "/records/logs") return { ok: true, value: { rows: [], total: 0 } };
+          if (message.path === "/records/logs/at") return { ok: true, value: { index: null } };
+          return { ok: false, error: { kind: "network", message: "not in this test" } };
+        },
+      },
+      exports: {
+        capture: async (request: unknown) => {
+          captured.push(request);
+          return { ok: true, file: CAPTURED, empty: false };
+        },
+        saveSnapshot: async () => ({ ok: false, cancelled: true }),
+      },
+    });
+  }
+  return { bridge, asked, said, fileAsked, captured, added };
 }
 
 let host: HTMLDivElement;
@@ -227,5 +293,55 @@ describe("TEST-000298-sJpO9KMY: a tab switch turns capture mode off", () => {
     await settle();
     await activate("B");
     expect(fake.said).not.toContain("Capture mode is off: another tab is shown.");
+  });
+});
+
+describe("TEST-000353-sJpO9KMY: a capture is shown, and the shown file's snapshot asks no Sump", () => {
+  it("a Shift drag captures the live view's range, which joins the project and is shown; a snapshot then reads the file alone", async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    };
+    const fake = fakeBridge({ withFiles: true });
+    await act(async () => root.render(<Shell bridge={fake.bridge} />));
+    await settle();
+    expect(host.querySelector("#btn-back-to-live")).toBeNull();
+    const strip = () => host.querySelector<HTMLCanvasElement>("#charts canvas.strip");
+    const press = (type: string, x: number, shiftKey = false) =>
+      act(async () => {
+        strip()?.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, shiftKey }));
+      });
+    await press("mousedown", 240, true);
+    await press("mouseup", 440, true);
+    await settle();
+    expect(fake.captured).toHaveLength(1);
+    expect(fake.captured[0]).toMatchObject({ view: "live", stream: "self", containers: ["web"] });
+    expect(fake.added).toEqual([[CAPTURED]]);
+    expect(fake.said).toContain(`metrics saved: ${CAPTURED}`);
+    // The capture is shown in the analysis view.
+    await settle();
+    expect(host.querySelector("#btn-back-to-live")).not.toBeNull();
+
+    // Its snapshot: read from the file, nothing asked of the Sump.
+    fake.asked.length = 0;
+    fake.fileAsked.length = 0;
+    await press("contextmenu", 540);
+    const take = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
+      b.textContent?.includes("Take snapshot"),
+    );
+    expect(take).toBeDefined();
+    await act(async () => {
+      take?.click();
+    });
+    await settle();
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>("#snap-view-json")?.click();
+    });
+    const snap = JSON.parse(document.querySelector("#snapshot-json")?.textContent || "null");
+    expect(snap?.slices[0].services.find((s: { name: string }) => s.name === "web")?.cpu).toBe(42);
+    expect(fake.fileAsked).toContain("/records/buckets");
+    expect(fake.asked).toEqual([]);
   });
 });

@@ -8,7 +8,7 @@ import path from "node:path";
  * test. See README.md in this folder for the whole corpus.
  */
 import { describe, expect, it } from "vitest";
-import { OpenFiles, openFiles } from "../../../main/src/analysis/ipc.js";
+import { fileRequest, OpenFiles, openFiles } from "../../../main/src/analysis/ipc.js";
 import { zip } from "../../../main/src/analysis/tests/zipWriter.js";
 import {
   bounded,
@@ -18,6 +18,8 @@ import {
   moved,
   recentred,
 } from "../../../renderer/src/charts/viewState.js";
+import { takeSnapshot } from "../../../renderer/src/exports/snapshot.js";
+import type { SumpRequester } from "../../../renderer/src/shell/bridge.js";
 
 /** A path as the OS resolves it (a drive and backslashes on Windows). */
 const resolved = (p: string) => path.resolve(p);
@@ -33,10 +35,95 @@ function archiveOver(from: number, to: number): Buffer {
   });
 }
 
+/** A cttc archive of `web`'s stats and the host's over a minute from `from`. */
+function statsOver(from: number): Buffer {
+  return zip({
+    "manifest.json": JSON.stringify({
+      version: 3,
+      segments: [
+        {
+          from,
+          to: from + 60_000,
+          sources: [
+            { type: "stats", name: "stats@local", file: "seg0/stats/0.json", is_host: false },
+            {
+              type: "stats",
+              name: "host@local",
+              file: "seg0/stats/1.json",
+              is_host: true,
+              docker_host_id: "local",
+            },
+          ],
+        },
+      ],
+    }),
+    "seg0/stats/0.json": JSON.stringify({
+      series: { web: [[from + 5_000, 12.5, 40, 1000, 2000]] },
+    }),
+    "seg0/stats/1.json": JSON.stringify({
+      series: { "host@local": [[from + 5_000, 26.4, 67.9, 1.1e10, 256981]] },
+    }),
+  });
+}
+
 describe("br-ANLYS-000001-sJpO9KMY", () => {
-  // BUG-000014-uKKrzikI, High: becomes a real test with roadmap Item 43
-  // (RM-000044-sJpO9KMY).
-  it.todo("cttc BUG-000014: Snapshots mix live and loaded-file telemetry");
+  // BUG-000014-uKKrzikI, High: built with roadmap Item 43 (RM-000044-sJpO9KMY);
+  // TEST-000353-sJpO9KMY.
+  it("cttc BUG-000014: Snapshots mix live and loaded-file telemetry", async () => {
+    // cttc's snapshot read the host's rows from wherever they were held, so a
+    // loaded file's snapshot showed the live host, and a live one the file's.
+    // A snapshot asks only its view's bridge: the shown file in the analysis
+    // view, the Sump in the live view.
+    const from = Date.UTC(2026, 7, 6, 12, 0);
+    const files = new OpenFiles();
+    const opened = await openFiles({ sender: { id: 1 } }, files, {
+      ask: async () => [resolved("/x/rec.cttc-record")],
+      size: async () => 100,
+      read: async () => statsOver(from),
+    });
+    expect(opened.ok).toBe(true);
+    const asked = { live: 0, file: 0 };
+    const fileView: SumpRequester = async (message) => {
+      asked.file++;
+      return fileRequest(files, 1, message) as Awaited<ReturnType<SumpRequester>>;
+    };
+    // The live Sump: the host at 99 %, the container at 5 %, at any time.
+    const liveView: SumpRequester = async (message) => {
+      asked.live++;
+      const host = String(message.query?.source).endsWith("/__host__");
+      return { ok: true, value: { values: Array(15).fill(host ? 99 : 5) } };
+    };
+    const at = from + 10_000;
+    const options = {
+      includeLogs: false,
+      panoramaOn: false,
+      panoramaUnit: "entries" as const,
+      panoramaValue: 0,
+    };
+    const scope = (request: SumpRequester, stream: string) => ({
+      request,
+      stream,
+      containers: ["web"],
+      host: { label: "local" },
+      view: { t0: from, t1: from + 60_000 },
+    });
+    const cpus = (snap: Awaited<ReturnType<typeof takeSnapshot>>) =>
+      snap.slices[0]?.services.map((s) => [s.name, s.host, s.cpu]);
+
+    const ofFile = await takeSnapshot(scope(fileView, "file"), at, options);
+    expect(cpus(ofFile)).toEqual([
+      ["local", true, 26.4],
+      ["web", false, 12.5],
+    ]);
+    expect(asked).toEqual({ live: 0, file: 6 });
+
+    const ofLive = await takeSnapshot(scope(liveView, "self"), at, options);
+    expect(cpus(ofLive)).toEqual([
+      ["local", true, 99],
+      ["web", false, 5],
+    ]);
+    expect(asked).toEqual({ live: 6, file: 6 });
+  });
 });
 
 describe("br-ANLYS-000002-sJpO9KMY", () => {

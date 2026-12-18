@@ -14,9 +14,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Viewport } from "../../correlate/atoms.js";
 import { drawChartStrip } from "../../correlate/chartDraw.js";
-import type { ShellBridge } from "../../shell/bridge.js";
+import type { CaptureRequest, ShellBridge } from "../../shell/bridge.js";
 import type { Stream } from "../../streams/api.js";
-import { ChartBlock, type ChartsShown, xAt } from "../ChartBlock.js";
+import { ChartBlock, type ChartBlockProps, type ChartsShown, xAt } from "../ChartBlock.js";
 import { HOST_NAME } from "../host.js";
 import { drawCursorMark, drawNowMark } from "../marks.js";
 import { FOLLOW_LAG_MS, type ViewState } from "../viewState.js";
@@ -31,6 +31,14 @@ vi.mock("../../correlate/chartDraw.js", async (importOriginal) => {
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// jsdom has no modal dialogs: opening one sets `open`.
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+  this.setAttribute("open", "");
+};
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+  this.removeAttribute("open");
+};
 
 /** Every element's width and height in jsdom, which has no layout. */
 const WIDTH = 1040;
@@ -69,6 +77,8 @@ let root: Root;
 const restore: (() => void)[] = [];
 /** Requests the block made, as the Sump would see them. */
 let asked: { path: string; query?: Record<string, string | number | boolean> }[];
+/** Snapshots the block asked to save, as the main process would see them. */
+let saved: { name: string; content: string; kind: "txt" | "json" }[];
 
 /** Replace `obj[key]` for this test. */
 function stub(obj: object, key: string, descriptor: PropertyDescriptor) {
@@ -82,6 +92,7 @@ function stub(obj: object, key: string, descriptor: PropertyDescriptor) {
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   asked = [];
+  saved = [];
   contexts.clear();
   vi.mocked(drawChartStrip).mockClear();
   vi.mocked(drawCursorMark).mockClear();
@@ -134,11 +145,20 @@ function bridgeOf(stream: Stream): ShellBridge {
       },
     },
     stream: { active: async () => stream.id, setActive: async () => ({ ok: true }) },
+    exports: {
+      saveSnapshot: async (snapshot: { name: string; content: string; kind: "txt" | "json" }) => {
+        saved.push(snapshot);
+        return { ok: true, file: `/chosen/${snapshot.name}` };
+      },
+    },
+    status: { add: async () => undefined },
   } as unknown as ShellBridge;
 }
 
 /** Render the block; `shown()` is what it last gave its panels. */
-async function renderBlock(props: { initialView?: ViewState | null; stream?: Stream } = {}) {
+async function renderBlock(
+  props: { initialView?: ViewState | null; stream?: Stream; extra?: Partial<ChartBlockProps> } = {},
+) {
   let last: ChartsShown | null = null;
   await act(async () =>
     root.render(
@@ -149,6 +169,7 @@ async function renderBlock(props: { initialView?: ViewState | null; stream?: Str
           last = s;
           return null;
         }}
+        {...props.extra}
       />,
     ),
   );
@@ -349,5 +370,141 @@ describe("TEST-000317-sJpO9KMY: the charts' scrolling area is reachable by keybo
       area?.focus();
       expect(document.activeElement, id).toBe(area);
     }
+  });
+});
+
+describe("TEST-000353-sJpO9KMY: the time menu, capture mode and the snapshot dialog", () => {
+  /** A mouse event at `x` px on `el`, with Shift held when `shift`. */
+  const press = (el: Element, type: string, x: number, shift = false) =>
+    act(async () => {
+      el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, shiftKey: shift }));
+    });
+  /** Let the block's reads and renders settle. */
+  const settle = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  /** The time menu's entries' labels, or [] when it is closed. */
+  const menuItems = () =>
+    [...document.querySelectorAll<HTMLButtonElement>("#ctxmenu [role=menuitem]")].map((b) =>
+      (b.textContent ?? "").trim(),
+    );
+  const item = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>("#ctxmenu [role=menuitem]")].find((b) =>
+      b.textContent?.includes(label),
+    ) as HTMLButtonElement;
+  const click = (el: Element | null) =>
+    act(async () => {
+      (el as HTMLElement).click();
+    });
+
+  it("a right-click on a strip takes a snapshot at its time, shown as a table or JSON and saved as either", async () => {
+    await renderBlock({ initialView: PAUSED });
+    const strip = canvasesOf("charts")[0] as HTMLCanvasElement;
+    await press(strip, "contextmenu", 540);
+    expect(menuItems()).toEqual(["✂ Capture metrics", "📸 Take snapshot at this time"]);
+    await click(item("Take snapshot"));
+    await settle();
+    expect(menuItems()).toEqual([]);
+    const dialog = document.querySelector<HTMLDialogElement>("#dlg-snapshot");
+    expect(dialog?.hasAttribute("open")).toBe(true);
+    // At the right-clicked time: the middle of the paused view.
+    const middle = (PAUSED.view.t0 + PAUSED.view.t1) / 2;
+    expect(document.querySelector("#snapshot-meta")?.textContent).toContain(
+      new Date(middle).toISOString().replace("T", " ").replace("Z", " UTC"),
+    );
+    // The table first: the host, then the container, their values the Sump's.
+    const json = document.querySelector<HTMLElement>("#snapshot-json");
+    const table = document.querySelector<HTMLElement>("#snapshot-props");
+    expect(table?.hidden).toBe(false);
+    expect(json?.hidden).toBe(true);
+    expect(table?.textContent).toContain("localhost");
+    expect(table?.textContent).toContain("web");
+    // JSON: the snapshot itself, saved as JSON.
+    await click(document.querySelector("#snap-view-json"));
+    expect(table?.hidden).toBe(true);
+    expect(json?.hidden).toBe(false);
+    const shown = JSON.parse(json?.textContent ?? "null");
+    expect(shown.t).toBe(middle);
+    expect(
+      shown.slices[0].services.map((s: { name: string; host: boolean; cpu: number }) => [
+        s.name,
+        s.host,
+        s.cpu,
+      ]),
+    ).toEqual([
+      ["localhost", true, 70],
+      ["web", false, 10],
+    ]);
+    expect(document.querySelector<HTMLButtonElement>("#dlg-snapshot-save-txt")?.hidden).toBe(true);
+    await click(document.querySelector("#dlg-snapshot-save"));
+    await settle();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.kind).toBe("json");
+    expect(saved[0]?.name).toMatch(/^snapshot-.*\.json$/);
+    expect(JSON.parse(saved[0]?.content ?? "null")).toEqual(shown);
+    // Raw again: Save as TXT saves the table's text.
+    await click(document.querySelector("#snap-view-raw"));
+    expect(table?.hidden).toBe(false);
+    await click(document.querySelector("#dlg-snapshot-save-txt"));
+    await settle();
+    expect(saved[1]?.kind).toBe("txt");
+    expect(saved[1]?.content).toContain("* localhost");
+  });
+
+  it("capture mode, armed from the menu, ends on Esc capturing nothing, and an armed drag or a Shift drag captures the shown containers and the host", async () => {
+    const captured: CaptureRequest[] = [];
+    const modes: boolean[] = [];
+    const { shown } = await renderBlock({
+      initialView: PAUSED,
+      extra: {
+        onCapture: (r: CaptureRequest) => {
+          captured.push(r);
+        },
+        onCaptureMode: (armed: boolean) => {
+          modes.push(armed);
+        },
+      },
+    });
+    const fresh = canvasesOf("charts")[1] as HTMLCanvasElement;
+    const arm = async () => {
+      await press(fresh, "contextmenu", 300);
+      await click(item("Capture metrics"));
+    };
+    await arm();
+    expect(modes[modes.length - 1]).toBe(true);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(modes[modes.length - 1]).toBe(false);
+    // Disarmed: a drag zooms, capturing nothing.
+    await press(fresh, "mousedown", 240);
+    await press(fresh, "mouseup", 440);
+    expect(captured).toEqual([]);
+    // Armed: a drag captures its range of the view shown, then disarms.
+    const view = shown()?.shownView as Viewport;
+    const span = view.t1 - view.t0;
+    await arm();
+    expect(modes[modes.length - 1]).toBe(true);
+    await press(fresh, "mousedown", 240);
+    await press(fresh, "mouseup", 440);
+    expect(modes[modes.length - 1]).toBe(false);
+    expect(captured).toEqual([
+      {
+        view: "live",
+        stream: "self",
+        containers: ["web"],
+        host: true,
+        from: view.t0 + span * 0.2,
+        to: view.t0 + span * 0.4,
+      },
+    ]);
+    // Capturing never zooms: the view is unchanged.
+    expect(shown()?.shownView).toEqual(view);
+    // A Shift drag captures without the menu.
+    await press(fresh, "mousedown", 440, true);
+    await press(fresh, "mouseup", 640, true);
+    expect(captured).toHaveLength(2);
+    expect(captured[1]).toMatchObject({ containers: ["web"], host: true });
   });
 });

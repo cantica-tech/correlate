@@ -135,6 +135,12 @@ async function say(name: string, lines: string[]): Promise<void> {
 }
 
 afterAll(async () => {
+  // The Sump's own containers, found before they go: its "self" stream reads
+  // the host in a helper container named after the Sump's, which outlives it.
+  const sumps = await docker(["ps", "-aq", "--filter", `label=${PROJECT_LABEL}=${PROJECT}`]).then(
+    (r) => r.stdout.split("\n").filter((l) => l.trim()),
+    () => [] as string[],
+  );
   // Each step on its own: one failing never keeps the others from running.
   const steps: (() => Promise<unknown>)[] = [
     () => docker(["rm", "-f", WATCHED, DROPPED, ROWS]),
@@ -145,6 +151,8 @@ afterAll(async () => {
       const ids = left.stdout.split("\n").filter((l) => l.trim());
       if (ids.length > 0) await docker(["rm", "-f", "-v", ...ids]);
     },
+    async () =>
+      sumps.length > 0 && docker(["rm", "-f", ...sumps.map((id) => `correlate-sump-host-${id}`)]),
     // Only this test's tag: the image it names stays.
     () => docker(["image", "rm", IMAGE]),
   ];
