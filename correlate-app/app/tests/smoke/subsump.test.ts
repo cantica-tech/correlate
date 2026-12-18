@@ -1,5 +1,5 @@
 /**
- * A real sub-Sump on a real Docker host (hierarchical-sumps design, phase 1;
+ * A real sub-Sump on a real Docker host (hierarchical-sumps design, phases 1 and 2;
  * section 10 "Real hosts"; acceptance scenarios 1, 3, 8 and 12), run with
  * `SUMP_SMOKE=1` (`task app:smoke`, needs Docker).
  *
@@ -15,15 +15,18 @@
  *
  * Then, on the host and through the APIs: the child runs in its parent's own
  * compose project with every port on 127.0.0.1 only (scenarios 1 and 12); it
- * knows its parent and refuses to make a child of its own (scenario 8); and
- * deleting it removes its containers, volume and folder while the parent, an
+ * knows its parent and refuses to make a child of its own (scenario 8); the
+ * parent copies the records sent to the child's log input into its own store,
+ * once each even when its Sump process is killed and starts again, and none
+ * from before the child existed (phase 2; br-FED-000002, br-FED-000007,
+ * br-FED-000010); and deleting it removes its containers, volume and folder while the parent, an
  * ordinary Sump on the same Docker host, keeps running (scenario 3).
  *
  * Everything this test made is removed at the end, whatever failed, and only
  * that: things named by this test, and the child's project, named after this
  * parent's own key.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -165,6 +168,72 @@ async function until<T>(
   }
 }
 
+/**
+ * Run in the child's container (its image's Python): stdin, one JSON record
+ * per line, to its log input (Fluent Bit's TCP 5140 inside the container).
+ */
+const SEND = [
+  "import socket, sys",
+  "s = socket.create_connection(('127.0.0.1', 5140), timeout=10)",
+  "s.sendall(sys.stdin.buffer.read())",
+  "s.close()",
+].join("\n");
+
+/**
+ * Run in the parent's container: SIGKILL its Sump process (`python -m
+ * correlate_sump`), as a crash would; supervisord starts it again and Redis,
+ * a process of its own, keeps its records.
+ */
+const KILL_SUMP = [
+  "import os, signal",
+  "for pid in filter(str.isdigit, os.listdir('/proc')):",
+  "    try:",
+  "        argv = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\\0')",
+  "    except OSError:",
+  "        continue",
+  "    if argv[1:3] == [b'-m', b'correlate_sump']:",
+  "        os.kill(int(pid), signal.SIGKILL)",
+  "        print(pid)",
+].join("\n");
+
+/**
+ * Run in the parent's container: the entries of Redis stream `argv[1]` whose
+ * record contains `argv[2]`, as JSON `[{id, child_entry, json}]`.
+ */
+const READ_STORE = [
+  "import json, sys, redis",
+  "r = redis.Redis()",
+  "out = [",
+  "    {'id': i.decode(), 'child_entry': (f.get(b'child_entry') or b'').decode(), 'json': f[b'json'].decode()}",
+  "    for i, f in r.xrange(sys.argv[1])",
+  "    if sys.argv[2].encode() in f[b'json']",
+  "]",
+  "print(json.dumps(out))",
+].join("\n");
+
+/** One log record of the child's host, as its log input takes it: a JSON line. */
+function markerRecord(message: string, at: Date): string {
+  return `${JSON.stringify({ kind: "log", source: "self/__host__", ts: at.toISOString(), message })}\n`;
+}
+
+/** The records of the parent's stream `key` containing `marker`, read in its own Redis. */
+async function parentStore(container: string, key: string, marker: string) {
+  const out = await must("read the parent's store", [
+    "exec",
+    container,
+    "python",
+    "-c",
+    READ_STORE,
+    key,
+    marker,
+  ]);
+  const entries = JSON.parse(out) as { id: string; child_entry: string; json: string }[];
+  return entries.map((e) => {
+    const record = JSON.parse(e.json) as { message: string; ts: string; source: string };
+    return { ...record, id: e.id, child_entry: e.child_entry };
+  });
+}
+
 /** The `Child` fields this test reads (design section 9.1). */
 interface Child {
   id: string;
@@ -178,10 +247,15 @@ interface Child {
   parent_user: string;
   state: string;
   error: string | null;
+  version_ok: boolean | null;
+  clock_offset_ms: number | null;
+  last_contact_at: number | null;
+  replicated_until: Record<string, number>;
+  gaps: { source: string; kind: string; from: number; to: number }[];
 }
 
 describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host", () => {
-  it("TEST-000325-sJpO9KMY: a real parent creates a real child over SSH, loopback only, one level deep, and deletes it", {
+  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY: a real parent creates a real child over SSH, loopback only, one level deep, replicates its records once each, and deletes it", {
     timeout: 900_000,
   }, async () => {
     const vault = new Vault(path.join(dir, "vault"), undefined, {
@@ -371,7 +445,91 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
       expect(refused, String(refused)).toBeInstanceOf(SumpHttpError);
       expect((refused as SumpHttpError).status).toBe(409);
 
-      // 6. Delete (scenario 3): the child's containers, volume and folder
+      // 6. Replication (TEST-000332; br-FED-000002, br-FED-000007,
+      // br-FED-000010): records sent to the child's log input on the host's
+      // loopback reach the parent's own store, once each, and one from
+      // before the child existed does not.
+      const childContainer = running[0] ?? "";
+      const source = `${stream.id}/__host__`;
+      const marker = `subsump-smoke-${randomUUID()}`;
+      const sent: string[] = [];
+      const send = async (count: number) => {
+        const lines = Array.from({ length: count }, () => {
+          const message = `${marker} ${sent.length + 1}`;
+          sent.push(message);
+          return markerRecord(message, new Date());
+        });
+        await must(
+          "send records to the child's log input",
+          ["exec", "-i", childContainer, "python", "-c", SEND],
+          lines.join(""),
+        );
+      };
+      // Before the cut (the child's creation): the parent's own history, never copied.
+      const before = `${marker} before the cut`;
+      await must(
+        "send a record from before the cut",
+        ["exec", "-i", childContainer, "python", "-c", SEND],
+        markerRecord(before, new Date(Date.now() - 3_600_000)),
+      );
+      await send(3);
+      const stored = (expected: number) =>
+        until(`the parent stores ${expected} records`, 120_000, async () => {
+          const found = await parentStore(parentContainer, `sump:records:${source}:log`, marker);
+          if (found.length < expected) throw new Error(`found ${found.length}`);
+          return found;
+        });
+      const first = await stored(3);
+      expect(first.map((r) => r.message)).toEqual(sent);
+      const { children: replicating } = await call<{ children: Child[] }>(
+        parent,
+        "GET",
+        "/children",
+      );
+      const facts = replicating.find((c) => c.id === child.id);
+      expect(facts, JSON.stringify(replicating)).toMatchObject({
+        state: "active",
+        version_ok: true,
+        gaps: [],
+      });
+      expect(
+        Math.abs(facts?.clock_offset_ms ?? Number.NaN),
+        "clock offset, same host",
+      ).toBeLessThan(5_000);
+      expect(facts?.last_contact_at ?? 0).toBeGreaterThan(Date.now() - 120_000);
+      const lastSent = Date.parse(first.at(-1)?.ts ?? "");
+      expect(facts?.replicated_until["self/__host__:log"] ?? 0).toBeGreaterThanOrEqual(lastSent);
+
+      // The parent's Sump process killed (a crash, its Redis kept: supervisord
+      // starts it again), two more records sent: five stored, none twice.
+      const killed = await must("kill the parent's Sump process", [
+        "exec",
+        parentContainer,
+        "python",
+        "-c",
+        KILL_SUMP,
+      ]);
+      expect(killed.trim(), "the Sump process killed").toMatch(/^\d+$/);
+      await until("the parent answers again", 120_000, () => call(parent, "GET", "/health"));
+      await send(2);
+      const all = await stored(5);
+      await new Promise((resolve) => setTimeout(resolve, 6_000)); // a few more steps: nothing more comes
+      const settled = await parentStore(parentContainer, `sump:records:${source}:log`, marker);
+      expect(settled.map((r) => r.message)).toEqual(sent);
+      expect(new Set(settled.map((r) => r.child_entry)).size, "child entry ids").toBe(5);
+      expect(all.every((r) => /^\d+-\d+$/.test(r.child_entry))).toBe(true);
+      // And through the parent's query API, now reading its own store.
+      const queried = await call<{ records: { message?: string }[] }>(parent, "GET", "/records", {
+        query: {
+          source,
+          kind: "log",
+          q: marker,
+          from: new Date(Date.now() - 7_200_000).toISOString(),
+        },
+      });
+      expect(queried.records.map((r) => r.message)).toEqual(sent);
+
+      // 7. Delete (scenario 3): the child's containers, volume and folder
       // gone, the parent no longer lists it, and the parent, an ordinary Sump
       // on the same Docker host, still running with its data.
       await call(parent, "DELETE", `/children/${child.id}`, {
