@@ -19,7 +19,9 @@
  * parent copies the records sent to the child's log input into its own store,
  * once each even when its Sump process is killed and starts again, and none
  * from before the child existed (phase 2; br-FED-000002, br-FED-000007,
- * br-FED-000010); logged in with the parent's key, the parent may read and
+ * br-FED-000010); the child's stream trimmed while the parent is paused, a
+ * trim of what it copied is no gap and one past it is a gap, the trimmed
+ * records never copied (br-FED-000007); logged in with the parent's key, the parent may read and
  * pause "self" but nothing else, sets what the child follows through the
  * parent, updates it with its data kept, and detaches it, the child running on
  * without its parent's user (phase 3; br-FED-000009 to br-FED-000011); and,
@@ -216,6 +218,15 @@ const READ_STORE = [
 ].join("\n");
 
 /**
+ * Run in the child's container: trim its Redis stream `argv[1]` to its
+ * newest `argv[2]` entries, exactly, as a child holding few records does.
+ */
+const TRIM = [
+  "import sys, redis",
+  "print(redis.Redis().xtrim(sys.argv[1], maxlen=int(sys.argv[2]), approximate=False))",
+].join("\n");
+
+/**
  * Run in the parent's container: its SSH key (`SUMP_DATA_DIR/ssh/id_ed25519`,
  * OpenSSH format) as PKCS#8 PEM, which Node reads. This test's own throwaway
  * parent only: to log in to its child as the parent's user.
@@ -247,7 +258,7 @@ function markerRecord(message: string, at: Date): string {
   return `${JSON.stringify({ kind: "log", source: "self/__host__", ts: at.toISOString(), message })}\n`;
 }
 
-/** The records of the parent's stream `key` containing `marker`, read in its own Redis. */
+/** The records of stream `key` containing `marker`, read in `container`'s own Redis (the parent's, or the child's). */
 async function parentStore(container: string, key: string, marker: string) {
   const out = await must("read the parent's store", [
     "exec",
@@ -286,7 +297,7 @@ interface Child {
 }
 
 describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host", () => {
-  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY, TEST-000343-sJpO9KMY: a real parent creates a real child over SSH, loopback only, one level deep, replicates its records once each, is reached narrowly, updated and detached, and deletes it", {
+  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY, TEST-000343-sJpO9KMY, TEST-000347-sJpO9KMY: a real parent creates a real child over SSH, loopback only, one level deep, replicates its records once each, says a gap only for what a trim took before it copied it, is reached narrowly, updated and detached, and deletes it", {
     timeout: 900_000,
   }, async () => {
     const vault = new Vault(path.join(dir, "vault"), undefined, {
@@ -560,6 +571,77 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
       });
       expect(queried.records.map((r) => r.message)).toEqual(sent);
 
+      // 6b. Trims (TEST-000347; br-FED-000007): the child's own Redis trims
+      // its stream while the parent cannot pull (its container paused). Only
+      // this test writes the child's `self/__host__` log stream.
+      const childKey = "sump:records:self/__host__:log";
+      const storeKey = `sump:records:${source}:log`;
+      const whilePaused = async (work: () => Promise<void>) => {
+        await must("pause the parent", ["pause", parentContainer]);
+        try {
+          await work();
+        } finally {
+          await must("unpause the parent", ["unpause", parentContainer]);
+        }
+      };
+      // The records just sent are in the child's Redis (its log input is
+      // asynchronous) before the trim.
+      const inChild = () =>
+        until("the child stores the records sent", 60_000, async () => {
+          const found = await parentStore(childContainer, childKey, sent.at(-1) ?? "");
+          return found.length > 0 ? found : undefined;
+        });
+      const trim = (keep: number) =>
+        must("trim the child's stream", [
+          "exec",
+          childContainer,
+          "python",
+          "-c",
+          TRIM,
+          childKey,
+          String(keep),
+        ]);
+      const gapsNow = async () => {
+        const { children: now } = await call<{ children: Child[] }>(parent, "GET", "/children");
+        return now.find((c) => c.id === child.id)?.gaps;
+      };
+      // Every entry the parent copied trimmed, the watermark's included, and
+      // nothing after it: no gap; the two sent meanwhile copied once each.
+      await whilePaused(async () => {
+        await send(2);
+        await inChild();
+        expect(Number((await trim(2)).trim()), "entries trimmed").toBeGreaterThanOrEqual(6);
+      });
+      await until("the parent answers after its pause", 120_000, () =>
+        call(parent, "GET", "/health"),
+      );
+      await stored(7);
+      await new Promise((resolve) => setTimeout(resolve, 6_000)); // a few more steps
+      const copied = await parentStore(parentContainer, storeKey, marker);
+      expect(copied.map((r) => r.message)).toEqual(sent);
+      expect(await gapsNow(), "no gap for a trim of what was copied").toEqual([]);
+      // Past what it copied: three sent, the child keeps only the last; the
+      // two before it are lost, said as one gap from the last record stored
+      // to the one left, and never copied.
+      const lastStored = Date.parse(copied.at(-1)?.ts ?? "");
+      await whilePaused(async () => {
+        await send(3);
+        await inChild();
+        await trim(1);
+      });
+      const lost = sent.slice(-3, -1);
+      const left = sent.at(-1) ?? "";
+      const afterTrim = await until("the parent copies the record left", 120_000, async () => {
+        const found = await parentStore(parentContainer, storeKey, marker);
+        return found.some((r) => r.message === left) ? found : undefined;
+      });
+      expect(afterTrim.map((r) => r.message)).toEqual([...sent.slice(0, -3), left]);
+      expect(afterTrim.some((r) => lost.includes(r.message))).toBe(false);
+      const leftTs = Date.parse(afterTrim.at(-1)?.ts ?? "");
+      expect(await gapsNow(), "one gap for a trim past what was copied").toEqual([
+        { source: "self/__host__", kind: "log", from: lastStored, to: leftTs },
+      ]);
+
       // 7. Lifecycle (TEST-000343; br-FED-000009, br-FED-000010,
       // br-FED-000011). The parent's narrow rights on its child, logged in
       // with the parent's own key (this test's throwaway parent's, read in its
@@ -649,10 +731,11 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
           },
         },
       );
+      // Its trims (6b) left it the last record only: that one is kept.
       expect(
         childRecords.records.map((r) => r.message),
         "the child's own records, kept",
-      ).toEqual(expect.arrayContaining(sent));
+      ).toEqual([left]);
 
       // Detach (FR-000334, scenario 9 "keep it"): the child keeps running,
       // owned by the user, without its parent's user or marker; the parent
