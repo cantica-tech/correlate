@@ -657,6 +657,16 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(props.onNode).toHaveBeenCalledWith("capture-metrics", { sump: "s1" });
   });
 
+  it("has New Log Sump… on the Log Sumps group, opening the New Sump dialog", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    const entries = await menuOf(`p:${id}/sumps`);
+    expect(entries.map((e) => [e.textContent, e.disabled])).toEqual([["New Log Sump…", false]]);
+    await act(async () => entries[0]?.click());
+    await flush();
+    expect(props.onNewSump).toHaveBeenCalled();
+  });
+
   it("deletes a Sump after a confirmation listing the uninstall, Cancel first", async () => {
     const id = store.seed("Payments", true);
     await mount();

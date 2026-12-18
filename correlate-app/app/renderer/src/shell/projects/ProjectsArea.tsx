@@ -1518,6 +1518,23 @@ export function ProjectsArea({
     const project = rootOf(row);
     if (project)
       return { label: `Project ${names.get(project) ?? ""}`, entries: menuEntries(project) };
+    const group = /^p:([^/]+)\/sumps$/.exec(row)?.[1];
+    if (group) {
+      const name = names.get(group) ?? "";
+      return {
+        label: `Log Sumps of ${name}`,
+        entries: [
+          {
+            label: "New Log Sump…",
+            disabled: !writable,
+            title: writable ? `Install a Sump on a host over SSH; it joins ${name}` : why,
+            onSelect: () => {
+              void openProjectTab(group).then(onNewSump);
+            },
+          },
+        ],
+      };
+    }
     const n = nodeOf(row);
     if (n) {
       const { parts, panel, sump, item } = n;
