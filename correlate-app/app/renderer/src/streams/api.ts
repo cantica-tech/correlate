@@ -158,9 +158,26 @@ export function streamTargets(request: SumpRequester, id: string) {
   return call<Targets>(request, "GET", `${streamPath(id)}/targets`);
 }
 
-/** Make a stream's followed set exactly `followed` (br-STREAM-000002-sJpO9KMY). */
-export function setFollowed(request: SumpRequester, id: string, followed: FollowedSet) {
-  return call<FollowedSet>(request, "PUT", `${streamPath(id)}/followed`, followed);
+/**
+ * Make a stream's followed set exactly `followed` (br-STREAM-000002-sJpO9KMY).
+ * A stream collected by a sub-Sump (its `secondary` names the child's ID) is
+ * changed through the parent's `PUT /children/{id}/followed`, which sets the
+ * child's own set (FR-000336-sJpO9KMY, br-FED-000011, br-STREAM-000008): the
+ * parent refuses the stream route for it.
+ */
+export function setFollowed(
+  request: SumpRequester,
+  stream: string | Pick<Stream, "id" | "secondary">,
+  followed: FollowedSet,
+) {
+  const child = typeof stream === "string" ? undefined : stream.secondary?.id;
+  const id = typeof stream === "string" ? stream : stream.id;
+  return call<FollowedSet>(
+    request,
+    "PUT",
+    child ? `/children/${encodeURIComponent(child)}/followed` : `${streamPath(id)}/followed`,
+    followed,
+  );
 }
 
 /** Stop a stream's collection and forget it (br-STREAM-000004-sJpO9KMY); its records stay. */

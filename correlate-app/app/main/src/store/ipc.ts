@@ -24,6 +24,12 @@
  *   `store:removeMissing` (a file gone from disk out of its project),
  *   `store:deleteSump` (uninstalled, then out of its project); and
  *   `store:remove` uninstalls the project's Sumps first (br-PROJ-000005).
+ * - Hierarchical Sumps, phase 3 (FR-000338 to FR-000341-sJpO9KMY):
+ *   `store:updateChild` (Update… a sub-Sump through its parent),
+ *   `store:detachChild` (Keep Running on Its Own…); `store:deleteSump` and
+ *   `store:remove` take what becomes of each sub-Sump (`children`, sub-Sump
+ *   ID → `uninstall` or `detach`), and `store:deleteSump` `takeOut` for an
+ *   unreachable parent, whose sub-Sumps stay orphaned.
  * - Phase 4, the metric file explorer (REQ-000073-sJpO9KMY): `store:newFolder`,
  *   `store:renameEntry`, `store:moveEntries` (a name taken there answers
  *   `conflicts` and moves nothing, unless `keepBoth`), `store:duplicate`,
@@ -49,7 +55,15 @@ import type { FileOps } from "./files.js";
 import { type MigrationReport, reportLines } from "./migrate.js";
 import type { Monitor } from "./monitor.js";
 import type { Tracks } from "./schema.js";
-import { deleteProject, deleteSump, type Step, type UninstallDeps } from "./uninstall.js";
+import {
+  type ChildChoice,
+  deleteProject,
+  deleteSump,
+  detachChild,
+  type Step,
+  type UninstallDeps,
+  updateChild,
+} from "./uninstall.js";
 import type { Conflict, Workspace, WorkspaceView } from "./workspace.js";
 
 export const STORE_CHANNELS = {
@@ -73,6 +87,8 @@ export const STORE_CHANNELS = {
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
+  updateChild: "store:updateChild",
+  detachChild: "store:detachChild",
   newFolder: "store:newFolder",
   renameEntry: "store:renameEntry",
   moveEntries: "store:moveEntries",
@@ -189,6 +205,23 @@ const text = (value: unknown, what: string): string => {
 };
 const field = (message: unknown, key: string): unknown =>
   message && typeof message === "object" ? (message as Record<string, unknown>)[key] : undefined;
+
+/**
+ * What becomes of each sub-Sump of a parent being deleted (FR-000340-sJpO9KMY):
+ * sub-Sump ID → `uninstall` or `detach`; anything else is refused.
+ */
+export function childChoices(value: unknown): Record<string, ChildChoice> {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "object" || Array.isArray(value))
+    throw new Error("What becomes of the sub-Sumps is not understood.");
+  const out: Record<string, ChildChoice> = {};
+  for (const [id, choice] of Object.entries(value as Record<string, unknown>)) {
+    if (choice !== "uninstall" && choice !== "detach")
+      throw new Error("A sub-Sump is either uninstalled or kept running on its own.");
+    out[text(id, "A sub-Sump")] = choice;
+  }
+  return out;
+}
 
 /** Answer the channels. */
 export function registerStoreIpc(
@@ -343,7 +376,9 @@ export function registerStoreIpc(
         deps.moved?.(from, orphan);
         return { orphan };
       }
-      const r = await deleteProject(workspace, id, deps.uninstall);
+      const r = await deleteProject(workspace, id, deps.uninstall, {
+        children: childChoices(field(m, "children")),
+      });
       if (r.ok && r.orphan) deps.moved?.(from, r.orphan);
       if (r.ok) return { orphan: r.orphan };
       const failed = r.steps.find((s) => !s.ok);
@@ -358,7 +393,32 @@ export function registerStoreIpc(
     STORE_CHANNELS.deleteSump,
     changeLater(async (m) => {
       if (!deps.uninstall) throw new Error("uninstalling is not available here");
-      const r = await deleteSump(workspace, text(field(m, "sump"), "A Sump"), deps.uninstall);
+      const r = await deleteSump(workspace, text(field(m, "sump"), "A Sump"), deps.uninstall, {
+        children: childChoices(field(m, "children")),
+        takeOut: field(m, "takeOut") === true,
+      });
+      return { ok: r.ok, message: r.message, ...(r.steps ? { steps: r.steps } : {}) };
+    }),
+  );
+  // Update… a sub-Sump through its parent (FR-000338-sJpO9KMY).
+  ipcMain.handle(
+    STORE_CHANNELS.updateChild,
+    changeLater(async (m) => {
+      if (!deps.uninstall) throw new Error("Updating a sub-Sump is not available here.");
+      const r = await updateChild(workspace, text(field(m, "sump"), "A sub-Sump"), deps.uninstall);
+      return { ok: r.ok, message: r.message };
+    }),
+  );
+  // Keep Running on Its Own… (FR-000339-sJpO9KMY): then its parent's lists
+  // read again, so its stream shows the parent collecting it.
+  ipcMain.handle(
+    STORE_CHANNELS.detachChild,
+    changeLater(async (m) => {
+      if (!deps.uninstall) throw new Error("Detaching a sub-Sump is not available here.");
+      const id = text(field(m, "sump"), "A sub-Sump");
+      const parent = workspace.store.ownerOfSump(id)?.sumps.find((s) => s.id === id)?.parent;
+      const r = await detachChild(workspace, id, deps.uninstall);
+      if (r.ok && parent) await deps.monitor?.pass([parent]);
       return { ok: r.ok, message: r.message };
     }),
   );
@@ -452,8 +512,9 @@ export function registerStoreIpc(
       }),
     ),
   );
-  // An imported Sump reconnected (REQ-000087-sJpO9KMY): linked to a Sump this
-  // machine knows, or reached over SSH and let in; then its lists read again.
+  // An imported Sump reconnected (REQ-000087-sJpO9KMY), or an orphaned
+  // sub-Sump (FR-000341-sJpO9KMY): linked to a Sump this machine knows, or
+  // reached over SSH and let in; then its lists read again.
   ipcMain.handle(
     STORE_CHANNELS.reconnectSump,
     changeLater(async (m) => {
@@ -464,6 +525,9 @@ export function registerStoreIpc(
       if (!r) throw new Error("Reconnecting is not available here.");
       const { project, sump } = found;
       let catalogId: string | null;
+      // An orphaned sub-Sump is reached as an ordinary remote Sump (FR-000341-sJpO9KMY).
+      if (sump.state === "orphaned" && !sump.remote)
+        throw new Error(`Where ${sump.label} runs is not known here, so it cannot be reconnected.`);
       if (!sump.remote) {
         catalogId = r.local();
         if (!catalogId)
@@ -512,6 +576,14 @@ export function registerStoreIpc(
       }
       const label = r.label(catalogId) ?? sump.label;
       workspace.relinkSump(project.id, sump.id, catalogId, label);
+      // An orphan reconnected is an ordinary Sump now: its old child entry
+      // is retired, unless something still holds it (FR-000341-sJpO9KMY).
+      if (
+        sump.state === "orphaned" &&
+        sump.id !== catalogId &&
+        !workspace.store.ownerOfSump(sump.id)
+      )
+        deps.uninstall?.retireChild?.(sump.id);
       await deps.monitor?.pass([catalogId]);
       return { message: `${label} is reconnected in ${project.name}.` };
     }),

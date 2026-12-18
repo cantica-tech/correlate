@@ -2,6 +2,11 @@
 the `Child` record of `GET /children`, made from what `streams.json` keeps
 of a promoted stream's secondary and the state the parent finds it in.
 
+Phase 3 adds the lifecycle steps' states (FR-000333, FR-000334, FR-000337):
+`upgrading`, `detaching` and `uninstalling` while one runs, or is recorded
+and waits for the parent's start to finish it; a step that failed says why
+in `error`.
+
 Phase 2 adds what replication knows (FR-000327 to FR-000330): the child's
 clock offset, last contact, how far each source is replicated, its gaps,
 the records dropped, and whether its version may be replicated; a child of
@@ -24,6 +29,13 @@ PROVISIONING = "provisioning"
 ACTIVE = "active"
 UNREACHABLE = "unreachable"
 UNINSTALLING = "uninstalling"
+#: Being brought to the parent's version (FR-000333), or left on its own (FR-000334).
+UPGRADING = "upgrading"
+DETACHING = "detaching"
+#: The lifecycle steps (FR-000337): one at a time per child, each recorded
+#: in its stored entry (`step`) while it runs, and run again at the
+#: parent's next start when the parent stopped in the middle.
+STEPS = (UPGRADING, DETACHING, UNINSTALLING)
 #: Answers, but of another major or minor version: not replicated (FR-000330).
 VERSION_MISMATCH = "version-mismatch"
 

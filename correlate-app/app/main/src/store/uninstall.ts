@@ -10,26 +10,60 @@
  * Deleting a project does this for each of its Sumps, then keeps its metrics
  * in the orphaned area; if any step fails, the project stays.
  *
+ * A parent's sub-Sumps first (FR-000340-sJpO9KMY, br-FED-000009,
+ * br-PROJ-000005 as narrowed; design section 4.4): each, in turn, uninstalled
+ * through the parent ("Uninstall it too", the default) or detached ("Keep it
+ * running on its own", FR-000339-sJpO9KMY); the parent is uninstalled only
+ * once every one succeeded. At the first failure nothing more runs: the
+ * parent and the failed sub-Sump stay, and the steps done and failed are
+ * answered. An unreachable parent can only be taken out of its project; its
+ * sub-Sumps then stay as orphaned (FR-000341-sJpO9KMY). Update… and Keep
+ * Running on Its Own… on one sub-Sump are here too (FR-000338, FR-000339).
+ *
  * At start, a Sump still marked was cut off by a stop: retired in the catalog
  * or gone from its host, its removal is finished; still on its host, it is put
  * back; its host not answering, it stays marked and is checked next start.
  */
+import type { StoreSump, SumpRemote } from "./schema.js";
 import { StoreError } from "./store.js";
 import type { Workspace } from "./workspace.js";
 
 /** A step's outcome. */
 export type Outcome = { ok: true } | { ok: false; message: string };
 
+/** What becomes of a sub-Sump when its parent is deleted (FR-000340-sJpO9KMY). */
+export type ChildChoice = "uninstall" | "detach";
+
 /** What deleting needs from the rest of the app. */
 export interface UninstallDeps {
   /** Stop and save the recording on `sump`, if one runs there (into its project). */
   stopRecording(sump: string): Promise<Outcome>;
-  /** Uninstall the Sump from its host (confirmed: the user already was asked). */
+  /** Uninstall the Sump from its host (confirmed: the user already was asked); a sub-Sump through its parent. */
   uninstall(sump: string): Promise<Outcome>;
   /** Tell the windows the store changed. */
   changed(): void;
   /** The catalog's name for a Sump in no project (the status bar's Uninstall Sump…). */
   nameOf?(sump: string): string | undefined;
+  /**
+   * Detach a sub-Sump through its parent (FR-000339-sJpO9KMY): it keeps
+   * running on its own, the parent forgets it, the catalog retires it.
+   */
+  detach?(sump: string): Promise<Outcome>;
+  /**
+   * Update a sub-Sump to its parent's version through the parent
+   * (FR-000338-sJpO9KMY); `version`, the version it runs now, when told.
+   */
+  upgrade?(sump: string): Promise<Outcome & { version?: string | null }>;
+  /** Whether a Sump answers now: an unreachable parent can only be taken out (FR-000341-sJpO9KMY). */
+  reachable?(sump: string): boolean;
+  /** Where a sub-Sump is reached directly, kept with it when it is orphaned, for Reconnect…. */
+  address?(sump: string): SumpRemote | undefined;
+  /**
+   * Retire an orphaned sub-Sump's catalog entry (kind child) once nothing
+   * refers to it any more: removed from its project, or reconnected as an
+   * ordinary Sump under a new ID (FR-000341-sJpO9KMY).
+   */
+  retireChild?(sump: string): void;
 }
 
 /** What recovery at start needs. */
@@ -55,61 +89,202 @@ export interface ProjectDeletion {
   orphan?: string;
 }
 
+/** The outcome of deleting a Sump. */
+export interface SumpDeletion {
+  ok: boolean;
+  message: string;
+  /** A parent's: each sub-Sump's step, then its own, as far as they went (FR-000340-sJpO9KMY). */
+  steps?: Step[];
+}
+
+/** How a Sump's deletion goes (FR-000340, FR-000341-sJpO9KMY). */
+export interface DeleteOptions {
+  /** Per sub-Sump (its ID in the store): what becomes of it; "uninstall" when not said. */
+  children?: Readonly<Record<string, ChildChoice>>;
+  /** Only take the Sump out of its project: it does not answer (FR-000341-sJpO9KMY). */
+  takeOut?: boolean;
+}
+
 const why = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Delete one Sump: stopped, marked, uninstalled, then removed from its project. */
+/** Run a dependency's step; a throw is a failure with its message. */
+async function attempt(step: () => Promise<Outcome>): Promise<Outcome> {
+  try {
+    return await step();
+  } catch (error) {
+    return { ok: false, message: why(error) };
+  }
+}
+
+/**
+ * Delete one Sump: stopped, marked, uninstalled, then removed from its
+ * project. A parent's sub-Sumps are handled first, each as `options.children`
+ * says (FR-000340-sJpO9KMY); `options.takeOut` only takes an unreachable
+ * Sump out, its sub-Sumps left orphaned (FR-000341-sJpO9KMY). An orphaned
+ * sub-Sump, like an imported Sump never connected here, only leaves.
+ */
 export async function deleteSump(
   workspace: Workspace,
   sump: string,
   deps: UninstallDeps,
-): Promise<{ ok: boolean; message: string }> {
+  options: DeleteOptions = {},
+): Promise<SumpDeletion> {
   const store = workspace.store;
   const owner = store.ownerOfSump(sump);
   const stored = owner?.sumps.find((s) => s.id === sump);
   if (!owner || !stored) return deleteLoose(sump, deps);
   if (stored.state === "uninstalling")
     throw new StoreError(`${stored.label} is already being uninstalled.`);
-  // A parent never leaves a sub-Sump behind (br-FED-000009): until a parent's
-  // delete handles them itself, its sub-Sumps are deleted first.
+  if (workspace.busyWith(sump))
+    throw new StoreError(`${stored.label} is ${workspace.busyWith(sump)}: wait until it is done.`);
   const children = owner.sumps.filter((s) => s.parent === sump);
-  if (children.length > 0)
-    return {
-      ok: false,
-      message: `Nothing was uninstalled: delete ${stored.label}'s sub-Sumps first (${children.map((c) => c.label).join(", ")}).`,
-    };
-  // An imported Sump never connected here has nothing on this machine to
-  // uninstall: it only leaves the project (REQ-000074-sJpO9KMY).
-  if (stored.state === "needs-reconnect") {
+  // An orphaned sub-Sump runs on its own, owned by the user: it only leaves (FR-000341-sJpO9KMY).
+  if (stored.state === "orphaned") {
     store.commitSump(owner.id, sump, () => null);
+    // Nothing else refers to its child entry now: nothing is left behind.
+    if (!store.ownerOfSump(sump)) deps.retireChild?.(sump);
     deps.changed();
     return {
       ok: true,
-      message: `${stored.label} left ${owner.name}; it was never connected here, so nothing was uninstalled.`,
+      message: `${stored.label} left ${owner.name}; it keeps running on its host, and nothing was uninstalled.`,
     };
   }
+  // An imported Sump never connected here has nothing on this machine to
+  // uninstall: it only leaves the project (REQ-000074-sJpO9KMY), with its
+  // sub-Sumps, imported with it and never connected here either.
+  if (stored.state === "needs-reconnect") {
+    store.commitSumps(owner.id, (sumps) => sumps.filter((s) => s.id !== sump && s.parent !== sump));
+    deps.changed();
+    const along =
+      children.length > 0
+        ? ` Its sub-Sumps left with it: ${children.map((c) => c.label).join(", ")}.`
+        : "";
+    return {
+      ok: true,
+      message: `${stored.label} left ${owner.name}; it was never connected here, so nothing was uninstalled.${along}`,
+    };
+  }
+  if (options.takeOut) return takeOut(workspace, owner.name, stored, children, deps);
   const stopped = await deps.stopRecording(sump);
   if (!stopped.ok)
     return {
       ok: false,
       message: `Nothing was uninstalled: the recording on ${stored.label} could not be saved: ${stopped.message}`,
     };
+  // Its sub-Sumps first, in turn; nothing after a failure (FR-000340-sJpO9KMY).
+  const steps: Step[] = [];
+  for (const child of children) {
+    const step = await handleChild(workspace, owner.id, stored, child, deps, options);
+    steps.push(step);
+    if (!step.ok)
+      return {
+        ok: false,
+        steps,
+        message: `${stored.label} was not uninstalled: ${step.what} failed: ${step.message}. ${stored.label} and ${child.label} stay in ${owner.name}.`,
+      };
+  }
   store.commitSump(owner.id, sump, (s) => ({ ...s, state: "uninstalling" }));
   deps.changed();
-  let done: Outcome;
-  try {
-    done = await deps.uninstall(sump);
-  } catch (error) {
-    done = { ok: false, message: why(error) };
-  }
+  const done = await attempt(() => deps.uninstall(sump));
   if (done.ok) store.commitSump(owner.id, sump, () => null);
   else store.commitSump(owner.id, sump, (s) => ({ ...s, state: "active" }));
   deps.changed();
+  const own: Step = {
+    what: `Uninstall ${stored.label}`,
+    ok: done.ok,
+    ...(done.ok ? {} : { message: done.message }),
+  };
+  const withSteps = children.length > 0 ? { steps: [...steps, own] } : {};
   return done.ok
-    ? { ok: true, message: `Uninstalled ${stored.label}; it left ${owner.name}.` }
+    ? { ok: true, message: `Uninstalled ${stored.label}; it left ${owner.name}.`, ...withSteps }
     : {
         ok: false,
         message: `Could not uninstall ${stored.label}: ${done.message}. It stays in ${owner.name}.`,
+        ...withSteps,
       };
+}
+
+/**
+ * One sub-Sump of a parent being deleted (FR-000340-sJpO9KMY): uninstalled
+ * through the parent (marked first, as any uninstall), or detached; one
+ * imported and never connected here only leaves. The step, done or failed;
+ * a failed one is put back as it was.
+ */
+async function handleChild(
+  workspace: Workspace,
+  project: string,
+  parent: StoreSump,
+  child: StoreSump,
+  deps: UninstallDeps,
+  options: DeleteOptions,
+): Promise<Step> {
+  const store = workspace.store;
+  const choice = options.children?.[child.id] ?? "uninstall";
+  const what =
+    choice === "detach"
+      ? `Keep ${child.label} running on its own`
+      : `Uninstall ${child.label} through ${parent.label}`;
+  if (child.state === "needs-reconnect") {
+    store.commitSump(project, child.id, () => null);
+    deps.changed();
+    return { what: `${child.label} leaves the project (never connected here)`, ok: true };
+  }
+  if (child.state === "uninstalling" || workspace.busyWith(child.id))
+    return { what, ok: false, message: `${child.label} is already busy` };
+  if (choice === "detach") {
+    const detach = deps.detach;
+    if (!detach) return { what, ok: false, message: "detaching is not available here" };
+    workspace.markBusy(child.id, "being detached");
+    deps.changed();
+    const done = await attempt(() => detach(child.id));
+    workspace.clearBusy(child.id);
+    if (done.ok) workspace.detached(child.id);
+    deps.changed();
+    return done.ok ? { what, ok: true } : { what, ok: false, message: done.message };
+  }
+  store.commitSump(project, child.id, (s) => ({ ...s, state: "uninstalling" }));
+  deps.changed();
+  const done = await attempt(() => deps.uninstall(child.id));
+  if (done.ok) store.commitSump(project, child.id, () => null);
+  else store.commitSump(project, child.id, (s) => ({ ...s, state: "active" }));
+  deps.changed();
+  return done.ok ? { what, ok: true } : { what, ok: false, message: done.message };
+}
+
+/**
+ * Take a Sump that does not answer out of its project, uninstalling nothing
+ * (FR-000341-sJpO9KMY): its recording saved first; its sub-Sumps stay, as
+ * orphaned, with no parent and the address each last had. Refused while it
+ * answers: then Delete Log Sump… uninstalls it.
+ */
+async function takeOut(
+  workspace: Workspace,
+  projectName: string,
+  stored: StoreSump,
+  children: readonly StoreSump[],
+  deps: UninstallDeps,
+): Promise<SumpDeletion> {
+  if (deps.reachable?.(stored.id))
+    return {
+      ok: false,
+      message: `${stored.label} answers: delete it to uninstall it, with its sub-Sumps; nothing was changed.`,
+    };
+  const stopped = await deps.stopRecording(stored.id);
+  if (!stopped.ok)
+    return {
+      ok: false,
+      message: `Nothing was changed: the recording on ${stored.label} could not be saved: ${stopped.message}`,
+    };
+  const orphans = workspace.takeOutParent(stored.id, (id) => deps.address?.(id));
+  deps.changed();
+  const kept =
+    children.length > 0
+      ? ` Its sub-Sumps stay in ${projectName} as orphaned sub-Sumps: ${orphans.join(", ")}.`
+      : "";
+  return {
+    ok: true,
+    message: `${stored.label} left ${projectName}; nothing was uninstalled.${kept}`,
+  };
 }
 
 /**
@@ -117,10 +292,7 @@ export async function deleteSump(
  * REQ-000070-sJpO9KMY): its recording stopped and saved first, as for one in
  * a project, with nothing to take it out of.
  */
-async function deleteLoose(
-  sump: string,
-  deps: UninstallDeps,
-): Promise<{ ok: boolean; message: string }> {
+async function deleteLoose(sump: string, deps: UninstallDeps): Promise<SumpDeletion> {
   const name = deps.nameOf?.(sump) ?? sump;
   const stopped = await deps.stopRecording(sump);
   if (!stopped.ok)
@@ -128,47 +300,133 @@ async function deleteLoose(
       ok: false,
       message: `Nothing was uninstalled: the recording on ${name} could not be saved: ${stopped.message}`,
     };
-  let done: Outcome;
-  try {
-    done = await deps.uninstall(sump);
-  } catch (error) {
-    done = { ok: false, message: why(error) };
-  }
+  const done = await attempt(() => deps.uninstall(sump));
   deps.changed();
   return done.ok
     ? { ok: true, message: `Uninstalled ${name}.` }
     : { ok: false, message: `Could not uninstall ${name}: ${done.message}.` };
 }
 
+/** A sub-Sump of a project, still under its parent, for Update… and Keep Running on Its Own…. */
+function subSump(
+  workspace: Workspace,
+  id: string,
+): { project: string; child: StoreSump; parent: StoreSump } {
+  const owner = workspace.store.ownerOfSump(id);
+  const child = owner?.sumps.find((s) => s.id === id);
+  const parent = owner?.sumps.find((s) => s.id === child?.parent);
+  if (!owner || !child || !parent) throw new StoreError("That sub-Sump is not in a project.");
+  if (child.state === "uninstalling")
+    throw new StoreError(`${child.label} is already being uninstalled.`);
+  if (child.state === "needs-reconnect")
+    throw new StoreError(
+      `${child.label} was never connected here: reconnect ${parent.label} first.`,
+    );
+  const busy = workspace.busyWith(id);
+  if (busy) throw new StoreError(`${child.label} is ${busy}: wait until it is done.`);
+  return { project: owner.name, child, parent };
+}
+
+/**
+ * Update… a sub-Sump (FR-000338-sJpO9KMY): marked busy, updated through its
+ * parent, then the outcome said; a failure, with the parent's reason,
+ * changes nothing.
+ */
+export async function updateChild(
+  workspace: Workspace,
+  id: string,
+  deps: UninstallDeps,
+): Promise<{ ok: boolean; message: string }> {
+  const { child, parent } = subSump(workspace, id);
+  const upgrade = deps.upgrade;
+  if (!upgrade) throw new StoreError("Updating a sub-Sump is not available here.");
+  workspace.markBusy(id, "being updated");
+  deps.changed();
+  let done: Outcome & { version?: string | null };
+  try {
+    done = await upgrade(id);
+  } catch (error) {
+    done = { ok: false, message: why(error) };
+  }
+  workspace.clearBusy(id);
+  deps.changed();
+  if (!done.ok)
+    return {
+      ok: false,
+      message: `Could not update ${child.label}: ${done.message}. It stays as it was.`,
+    };
+  const version = done.version ? ` (${done.version})` : "";
+  return {
+    ok: true,
+    message: `Updated ${child.label} to ${parent.label}'s version${version}; its data was kept.`,
+  };
+}
+
+/**
+ * Keep Running on Its Own… (FR-000339-sJpO9KMY): marked busy, detached
+ * through its parent, then out of the project (and, by `deps.detach`, the
+ * catalog); a failure keeps it, with the parent's reason.
+ */
+export async function detachChild(
+  workspace: Workspace,
+  id: string,
+  deps: UninstallDeps,
+): Promise<{ ok: boolean; message: string }> {
+  const { project, child, parent } = subSump(workspace, id);
+  const detach = deps.detach;
+  if (!detach) throw new StoreError("Detaching a sub-Sump is not available here.");
+  workspace.markBusy(id, "being detached");
+  deps.changed();
+  const done = await attempt(() => detach(id));
+  workspace.clearBusy(id);
+  if (done.ok) workspace.detached(id);
+  deps.changed();
+  return done.ok
+    ? {
+        ok: true,
+        message: `${child.label} keeps running on its own, no longer fed into ${parent.label}; it left ${project}. Reconnect… adds it back as an ordinary Sump.`,
+      }
+    : {
+        ok: false,
+        message: `Could not detach ${child.label}: ${done.message}. It stays in ${project}, under ${parent.label}.`,
+      };
+}
+
 /**
  * Delete a project (br-PROJ-000005): its recording stopped and saved, each
- * of its Sumps uninstalled in turn, then its metrics kept in the orphaned
- * area. Stops at the first failure: the project stays, without the Sumps
- * already uninstalled.
+ * of its Sumps uninstalled in turn (a parent's sub-Sumps first, each as
+ * `options.children` says, FR-000340-sJpO9KMY), then its metrics kept in the
+ * orphaned area. Stops at the first failure: the project stays, without the
+ * Sumps already uninstalled or detached.
  */
 export async function deleteProject(
   workspace: Workspace,
   id: string,
   deps: UninstallDeps,
+  options: Pick<DeleteOptions, "children"> = {},
 ): Promise<ProjectDeletion> {
   const project = workspace.store.get(id);
   if (!project) throw new StoreError("That project is not in the store any more.");
   const steps: Step[] = [];
-  // Each parent's sub-Sumps before the parent (br-PROJ-000005 as narrowed).
-  const ordered = [
-    ...project.sumps.filter((s) => s.parent !== undefined),
-    ...project.sumps.filter((s) => s.parent === undefined),
-  ];
-  for (const s of ordered) {
+  // Each parent handles its sub-Sumps itself, before its own uninstall.
+  const tops = project.sumps.filter((s) => s.parent === undefined);
+  for (const s of tops) {
     const stopped = await deps.stopRecording(s.id);
     if (!stopped.ok) {
       steps.push({ what: `Save the recording on ${s.label}`, ok: false, message: stopped.message });
       return { ok: false, steps };
     }
   }
-  for (const s of ordered) {
-    const r = await deleteSump(workspace, s.id, deps);
-    steps.push({ what: `Uninstall ${s.label}`, ok: r.ok, ...(r.ok ? {} : { message: r.message }) });
+  for (const s of tops) {
+    const r = await deleteSump(workspace, s.id, deps, { children: options.children });
+    if (r.steps) steps.push(...r.steps);
+    else
+      steps.push({
+        what:
+          s.state === "orphaned" ? `Take ${s.label} out of the project` : `Uninstall ${s.label}`,
+        ok: r.ok,
+        ...(r.ok ? {} : { message: r.message }),
+      });
     if (!r.ok) return { ok: false, steps };
   }
   try {

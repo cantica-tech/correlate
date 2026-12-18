@@ -103,6 +103,8 @@ const STORE_CHANNELS = {
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
+  updateChild: "store:updateChild",
+  detachChild: "store:detachChild",
   newFolder: "store:newFolder",
   renameEntry: "store:renameEntry",
   moveEntries: "store:moveEntries",
@@ -293,8 +295,15 @@ contextBridge.exposeInMainWorld("correlate", {
     select: (id, sump) => ipcRenderer.invoke(STORE_CHANNELS.select, { id, sump }),
     /** Rename a project; its folder follows. */
     rename: (id, name) => ipcRenderer.invoke(STORE_CHANNELS.rename, { id, name }),
-    /** Delete a project; its metrics kept in the orphaned area. */
-    remove: (id) => ipcRenderer.invoke(STORE_CHANNELS.remove, { id }),
+    /**
+     * Delete a project; its metrics kept in the orphaned area. `options.children`:
+     * per sub-Sump, "uninstall" or "detach" (FR-000340).
+     */
+    remove: (id, options) =>
+      ipcRenderer.invoke(STORE_CHANNELS.remove, {
+        id,
+        ...(options?.children ? { children: options.children } : {}),
+      }),
     /** Save a project, or every one. */
     save: (id) => ipcRenderer.invoke(STORE_CHANNELS.save, { id }),
     /** Read the store and the folders again. */
@@ -317,8 +326,21 @@ contextBridge.exposeInMainWorld("correlate", {
       ipcRenderer.invoke(STORE_CHANNELS.removeNamed, { sump, kind, id }),
     /** Take a file gone from disk out of its project. */
     removeMissing: (id) => ipcRenderer.invoke(STORE_CHANNELS.removeMissing, { id }),
-    /** Uninstall a Sump, then take it out of its project. */
-    deleteSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.deleteSump, { sump }),
+    /**
+     * Uninstall a Sump, then take it out of its project; a parent's sub-Sumps
+     * first, as `options.children` says (FR-000340); `options.takeOut` only
+     * takes an unreachable Sump out, its sub-Sumps left orphaned (FR-000341).
+     */
+    deleteSump: (sump, options) =>
+      ipcRenderer.invoke(STORE_CHANNELS.deleteSump, {
+        sump,
+        ...(options?.children ? { children: options.children } : {}),
+        ...(options?.takeOut === true ? { takeOut: true } : {}),
+      }),
+    /** Update… a sub-Sump through its parent (FR-000338). */
+    updateChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.updateChild, { sump }),
+    /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339). */
+    detachChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.detachChild, { sump }),
     /** The metric file explorer (REQ-000073): a folder made in the folder `row`. */
     newFolder: (row, name) => ipcRenderer.invoke(STORE_CHANNELS.newFolder, { row, name }),
     /** Rename a metric file or folder. */

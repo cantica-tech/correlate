@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { serve, type TestServer } from "../../sump/tests/servers.js";
 import { Catalog, type SumpEntry } from "../catalog.js";
-import { type Child, ChildReports, childHostState } from "../children.js";
+import { type Child, ChildReports, childAddress, childHostState } from "../children.js";
 import { Lifecycle } from "../lifecycle.js";
 import { HealthProbe } from "../probe.js";
 
@@ -295,6 +295,7 @@ describe("Phase 2 of hierarchical Sumps: replication as the parent reports it (d
       reason: expect.any(String),
       stream: "ssh:ops@web1:22",
       version: "0.9.0",
+      host: "web1",
     });
     expect(reports.shown(b)?.replication).toEqual({
       clockOffsetMs: null,
@@ -303,5 +304,56 @@ describe("Phase 2 of hierarchical Sumps: replication as the parent reports it (d
       gaps: [],
       dropped: 0,
     });
+  });
+});
+
+describe("TEST-000338-sJpO9KMY: a sub-Sump's update as its parent reports it", () => {
+  it("TEST-000338-sJpO9KMY: shows it busy while upgrading, then no longer needing updating once the parent answers it", () => {
+    const { parent, reports, changes } = setup();
+    reports.report(parent.id, [
+      { ...child("ch-u", "web1", "version-mismatch"), version: "0.8.0", version_ok: false },
+    ]);
+    const id = catalog.childOf(parent.id, "ch-u")?.id as string;
+    expect(reports.shown(id)).toMatchObject({ state: "active", needsUpdate: true });
+    reports.report(parent.id, [{ ...child("ch-u", "web1", "upgrading"), version: "0.8.0" }]);
+    expect(reports.shown(id)).toMatchObject({ state: "uninstalling", busy: "being updated" });
+    const before = changes();
+    // POST /children/{id}/upgrade answers the child, recreated: applied at once.
+    reports.reportChild(parent.id, { ...child("ch-u", "web1", "active"), version_ok: true });
+    expect(reports.shown(id)).toMatchObject({ state: "active", version: "0.9.0", host: "web1" });
+    expect(reports.shown(id)?.needsUpdate).toBeUndefined();
+    expect(reports.shown(id)?.busy).toBeUndefined();
+    expect(changes()).toBe(before + 1);
+  });
+
+  it("TEST-000339-sJpO9KMY: shows a detaching child busy, as the parent says", () => {
+    const { parent, reports } = setup();
+    reports.report(parent.id, [child("ch-d", "web2", "detaching")]);
+    const id = catalog.childOf(parent.id, "ch-d")?.id as string;
+    expect(reports.shown(id)).toMatchObject({
+      state: "uninstalling",
+      busy: "being detached",
+      host: "web2",
+    });
+  });
+});
+
+describe("TEST-000341-sJpO9KMY: where an orphaned sub-Sump is reached for Reconnect…", () => {
+  it("TEST-000341-sJpO9KMY: is its host and port, with the SSH user and port of the stream it collected", () => {
+    const parent = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@gw" });
+    const entry = catalog.recordChild({
+      parentId: parent.id,
+      childId: "ch-1",
+      host: "web1",
+      sumpPort: 8776,
+    });
+    expect(childAddress(entry, "ssh:deploy@web1:2222")).toEqual({
+      target: "deploy@web1",
+      sshPort: 2222,
+      sumpPort: 8776,
+    });
+    // Its stream not known on this run: the host alone, port 22; the dialog asks.
+    expect(childAddress(entry)).toEqual({ target: "web1", sshPort: 22, sumpPort: 8776 });
+    expect(childAddress(parent, "ssh:ops@gw:22")).toBeUndefined();
   });
 });

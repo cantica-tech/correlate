@@ -19,15 +19,20 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { zip } from "../../analysis/zipWrite.js";
 import {
   ARCHIVE_LIMITS,
+  archiveVersionFor,
+  archiveYaml,
   checkArchive,
   importArchive,
   planExport,
   writeArchive,
 } from "../archive.js";
-import { ProjectStore } from "../store.js";
+import type { StoreProject } from "../schema.js";
+import { ProjectStore, projectYaml } from "../store.js";
+import { Workspace } from "../workspace.js";
 
 let dir: string;
 beforeEach(() => {
@@ -178,8 +183,9 @@ describe("REQ-000074-sJpO9KMY: Import Project…", () => {
     [{ "project.yaml": yaml(), "other/a.recording": "x" }, /not part of a project archive/],
     [{ "metrics/a.recording": "x" }, /no project.yaml/],
     [
-      { "project.yaml": "schema: correlate-project\nversion: 2\nname: P\n" },
-      /newer correlate-app \(version 2\)/,
+      // Version 2 is read since FR-000342-sJpO9KMY: 3 is the newer one.
+      { "project.yaml": "schema: correlate-project\nversion: 3\nname: P\n" },
+      /newer correlate-app \(version 3\)/,
     ],
     [{ "project.yaml": "schema: other\nversion: 1\n" }, /not a correlate-app project archive/],
     [{ "project.yaml": yaml(), "metrics/cafe\u0301.recording": "x" }, /not written in NFC/],
@@ -288,5 +294,83 @@ describe("TEST-000323-sJpO9KMY: a sub-Sump travels with its parent in an archive
     const other = store("c");
     expect(() => importArchive(other, file)).toThrow(/no parent in the archive/);
     expect(other.list()).toEqual([]);
+  });
+});
+
+describe("TEST-000342-sJpO9KMY: archives with sub-Sumps are version 2", () => {
+  /** A project with a parent and, when asked, one sub-Sump. */
+  function withParent(child: boolean) {
+    const s = store();
+    const p = s.create("Payments");
+    s.addSump(p.id, { id: "gw", label: "deploy@gw", state: "active", streams: [], events: [] });
+    if (child)
+      s.addSump(p.id, {
+        id: "web1",
+        label: "web1 (sub-Sump)",
+        state: "active",
+        streams: [],
+        events: [],
+        parent: "gw",
+        child: "ch-1",
+      });
+    return { s, p };
+  }
+  const versionOf = (s: ProjectStore, id: string) =>
+    (parse(archiveYaml(planExport(s, id), () => REMOTE, new Date(0))) as { version: number })
+      .version;
+
+  it("TEST-000342-sJpO9KMY: exports version 2 with a sub-Sump, version 1 without", () => {
+    const a = withParent(true);
+    expect(versionOf(a.s, a.p.id)).toBe(2);
+    expect(archiveVersionFor(a.s.get(a.p.id)?.sumps ?? [])).toBe(2);
+    rmSync(path.join(dir, "a"), { recursive: true, force: true });
+    const b = withParent(false);
+    expect(versionOf(b.s, b.p.id)).toBe(1);
+    // A deleted project's kept definition says the same (br-PROJ-000005).
+    expect(projectYaml(a.s.get(a.p.id) as StoreProject, new Date(0))).toMatch(/^version: 2$/m);
+    expect(projectYaml(b.s.get(b.p.id) as StoreProject, new Date(0))).toMatch(/^version: 1$/m);
+  });
+
+  it("TEST-000342-sJpO9KMY: imports versions 1 and 2, and refuses a higher one, writing nothing", () => {
+    const one = archive({ "project.yaml": yaml() }, "one.zip");
+    expect(importArchive(store("b"), one).ok).toBe(true);
+    const a = withParent(true);
+    const two = path.join(dir, "two.zip");
+    writeArchive(planExport(a.s, a.p.id), two, (id) => (id === "gw" ? REMOTE : undefined));
+    const answer = importArchive(store("c"), two);
+    expect(answer.ok).toBe(true);
+    const three = archive({ "project.yaml": yaml().replace("version: 1", "version: 3") }, "3.zip");
+    const other = store("d");
+    expect(() => importArchive(other, three)).toThrow(/newer correlate-app \(version 3\)/);
+    expect(other.list()).toEqual([]);
+  });
+
+  it("TEST-000342-sJpO9KMY: an imported sub-Sump is needs-reconnect until its reconnected parent lists it, then active", () => {
+    const a = withParent(true);
+    const file = path.join(dir, "payments.zip");
+    writeArchive(planExport(a.s, a.p.id), file, (id) => (id === "gw" ? REMOTE : undefined));
+    const into = store("b");
+    const answer = importArchive(into, file);
+    if (!answer.ok) throw new Error(answer.reason);
+    const ws = new Workspace(into);
+    const [parent, child] = answer.project.sumps;
+    expect(child?.state).toBe("needs-reconnect");
+    // The parent reconnected (REQ-000087-sJpO9KMY): the child is still not reached.
+    ws.relinkSump(answer.project.id, parent?.id as string, "cat-gw", "deploy@gw");
+    expect(into.get(answer.project.id)?.sumps.find((s) => s.child === "ch-1")).toMatchObject({
+      state: "needs-reconnect",
+      parent: "cat-gw",
+    });
+    // Its GET /children lists ch-1: the child takes the catalog's ID and is active.
+    expect(ws.adoptChild("cat-gw", "ch-1", "cat-web1", "web1 (sub-Sump)")).toBe(true);
+    expect(into.get(answer.project.id)?.sumps).toEqual([
+      expect.objectContaining({ id: "cat-gw", state: "active" }),
+      expect.objectContaining({
+        id: "cat-web1",
+        state: "active",
+        parent: "cat-gw",
+        child: "ch-1",
+      }),
+    ]);
   });
 });

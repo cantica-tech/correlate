@@ -8,9 +8,18 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseStore } from "../schema.js";
 import { ProjectStore } from "../store.js";
-import { deleteProject, deleteSump, type Outcome, recoverUninstalls } from "../uninstall.js";
-import { Workspace } from "../workspace.js";
+import {
+  deleteProject,
+  deleteSump,
+  detachChild,
+  type Outcome,
+  recoverUninstalls,
+  type UninstallDeps,
+  updateChild,
+} from "../uninstall.js";
+import { type SumpShownState, Workspace } from "../workspace.js";
 
 let dir: string;
 beforeEach(() => {
@@ -215,18 +224,6 @@ describe("TEST-000322-sJpO9KMY: Delete Sub-Sump… and a parent's sub-Sumps", ()
     expect(store.get(p.id)?.sumps.find((s) => s.id === "web1")?.state).toBe("active");
   });
 
-  it("TEST-000322-sJpO9KMY: refuses to delete a parent before its sub-Sumps, uninstalling nothing", async () => {
-    const { ws, store, p } = withChild();
-    const { log, deps: d } = deps();
-    const r = await deleteSump(ws, "gw", d);
-    expect(r).toEqual({
-      ok: false,
-      message: "Nothing was uninstalled: delete u@gw's sub-Sumps first (web1 (sub-Sump)).",
-    });
-    expect(log).toEqual([]);
-    expect(store.get(p.id)?.sumps.map((s) => s.id)).toEqual(["gw", "web1"]);
-  });
-
   it("TEST-000322-sJpO9KMY: deleting a project uninstalls each sub-Sump before its parent", async () => {
     const { ws, p } = withChild();
     const { log, deps: d } = deps();
@@ -236,5 +233,261 @@ describe("TEST-000322-sJpO9KMY: Delete Sub-Sump… and a parent's sub-Sumps", ()
       "uninstall web1 marked=true",
       "uninstall gw marked=true",
     ]);
+  });
+});
+
+/**
+ * A project with a parent `gw` and sub-Sumps (`web1`, `web2`, …), the
+ * parent's stream `str-web1` collected "via" web1; `fail` makes a step fail.
+ */
+function family(
+  children = ["web1"],
+  fail: {
+    uninstall?: Record<string, string>;
+    detach?: Record<string, string>;
+    upgrade?: string;
+    reachable?: boolean;
+  } = {},
+) {
+  const store = openStore();
+  const shown = new Map<string, SumpShownState>();
+  const ws = new Workspace(store, { sumpState: (id) => shown.get(id) });
+  const p = ws.create("Payments");
+  store.addSump(p.id, { id: "gw", label: "u@gw", state: "active", streams: [], events: [] });
+  store.save(p.id);
+  for (const c of children) {
+    ws.adoptChild("gw", `ch-${c}`, c, `${c} (sub-Sump)`);
+    shown.set(c, { state: "active", reason: "", stream: `str-${c}`, host: c });
+  }
+  ws.applyLists("gw", {
+    streams: children.map((c) => ({ id: `str-${c}`, name: c })),
+    events: [],
+    via: Object.fromEntries(children.map((c) => [`str-${c}`, c])),
+  });
+  const log: string[] = [];
+  /** What the view showed of a sub-Sump while each step ran. */
+  const seen: Record<string, string | undefined> = {};
+  const busyOf = (id: string) =>
+    ws.view().panels[0]?.sumps.find((s) => s.id === id)?.busy ?? undefined;
+  const deps: UninstallDeps = {
+    stopRecording: async (id) => {
+      log.push(`stop ${id}`);
+      return { ok: true };
+    },
+    uninstall: async (id) => {
+      log.push(`uninstall ${id}`);
+      const message = fail.uninstall?.[id];
+      return message ? { ok: false, message } : { ok: true };
+    },
+    detach: async (id) => {
+      log.push(`detach ${id}`);
+      seen[id] = busyOf(id);
+      const message = fail.detach?.[id];
+      return message ? { ok: false, message } : { ok: true };
+    },
+    upgrade: async (id) => {
+      log.push(`upgrade ${id}`);
+      seen[id] = busyOf(id);
+      return fail.upgrade ? { ok: false, message: fail.upgrade } : { ok: true, version: "0.9.1" };
+    },
+    reachable: () => fail.reachable ?? true,
+    address: (id) => ({ target: `ops@${id}`, sshPort: 22, sumpPort: 8775 }),
+    changed: () => {},
+  };
+  const ids = () => store.get(p.id)?.sumps.map((s) => s.id);
+  return { store, ws, p, deps, log, seen, ids };
+}
+
+describe("TEST-000338-sJpO9KMY: Update… a sub-Sump", () => {
+  it("TEST-000338-sJpO9KMY: is busy during the call, then says it was updated, its data kept", async () => {
+    const { ws, deps, log, seen } = family();
+    const r = await updateChild(ws, "web1", deps);
+    expect(r).toEqual({
+      ok: true,
+      message: "Updated web1 (sub-Sump) to u@gw's version (0.9.1); its data was kept.",
+    });
+    expect(log).toEqual(["upgrade web1"]);
+    expect(seen.web1).toBe("being updated");
+    expect(ws.view().panels[0]?.sumps.find((s) => s.id === "web1")?.busy).toBeUndefined();
+  });
+
+  it("TEST-000338-sJpO9KMY: a failure says the parent's reason; nothing changes, and a busy one is refused", async () => {
+    const { ws, deps, ids } = family(["web1"], { upgrade: "pull the image on web1: denied" });
+    expect(await updateChild(ws, "web1", deps)).toEqual({
+      ok: false,
+      message:
+        "Could not update web1 (sub-Sump): pull the image on web1: denied. It stays as it was.",
+    });
+    expect(ids()).toEqual(["gw", "web1"]);
+    ws.markBusy("web1", "being detached");
+    await expect(updateChild(ws, "web1", deps)).rejects.toThrow(/is being detached/);
+    await expect(updateChild(ws, "gw", deps)).rejects.toThrow(/not in a project/);
+  });
+});
+
+describe("TEST-000339-sJpO9KMY: Keep Running on Its Own…", () => {
+  it("TEST-000339-sJpO9KMY: detaches it through its parent; it leaves the project and its stream no longer shows via", async () => {
+    const { ws, deps, log, seen, ids } = family();
+    const via = () => ws.view().panels[0]?.sumps[0]?.streams.find((n) => n.id === "str-web1")?.via;
+    expect(via()).toBe("via web1 (sub-Sump)");
+    const r = await detachChild(ws, "web1", deps);
+    expect(r.ok).toBe(true);
+    expect(r.message).toBe(
+      "web1 (sub-Sump) keeps running on its own, no longer fed into u@gw; it left Payments. Reconnect… adds it back as an ordinary Sump.",
+    );
+    expect(log).toEqual(["detach web1"]);
+    expect(seen.web1).toBe("being detached");
+    expect(ids()).toEqual(["gw"]);
+    expect(onDisk()).not.toMatch(/- id: web1$/m);
+    expect(via()).toBeUndefined();
+  });
+
+  it("TEST-000339-sJpO9KMY: a failure keeps it under its parent, with the reason", async () => {
+    const { ws, deps, ids } = family(["web1"], {
+      detach: { web1: "detach the sub-Sump: refused" },
+    });
+    const r = await detachChild(ws, "web1", deps);
+    expect(r).toEqual({
+      ok: false,
+      message:
+        "Could not detach web1 (sub-Sump): detach the sub-Sump: refused. It stays in Payments, under u@gw.",
+    });
+    expect(ids()).toEqual(["gw", "web1"]);
+    expect(ws.view().panels[0]?.sumps.find((s) => s.id === "web1")).toMatchObject({
+      parent: "gw",
+      state: "active",
+    });
+  });
+});
+
+describe("TEST-000340-sJpO9KMY: deleting a parent handles its sub-Sumps first", () => {
+  it("TEST-000340-sJpO9KMY: uninstalls each sub-Sump by default, or detaches it as chosen, then the parent", async () => {
+    const { ws, deps, log, ids } = family(["web1", "web2"]);
+    const r = await deleteSump(ws, "gw", deps, { children: { web2: "detach" } });
+    expect(r.ok).toBe(true);
+    expect(log).toEqual(["stop gw", "uninstall web1", "detach web2", "uninstall gw"]);
+    expect(r.steps).toEqual([
+      { what: "Uninstall web1 (sub-Sump) through u@gw", ok: true },
+      { what: "Keep web2 (sub-Sump) running on its own", ok: true },
+      { what: "Uninstall u@gw", ok: true },
+    ]);
+    expect(ids()).toEqual([]);
+  });
+
+  it("TEST-000340-sJpO9KMY: at a failure the parent and the failed sub-Sump stay, the steps say so, and nothing after it runs", async () => {
+    const { ws, deps, log, ids, store, p } = family(["web1", "web2", "web3"], {
+      uninstall: { web2: "take the sub-Sump down: refused; its container is still there" },
+    });
+    const r = await deleteSump(ws, "gw", deps);
+    expect(r.ok).toBe(false);
+    expect(log).toEqual(["stop gw", "uninstall web1", "uninstall web2"]);
+    expect(r.steps).toEqual([
+      { what: "Uninstall web1 (sub-Sump) through u@gw", ok: true },
+      {
+        what: "Uninstall web2 (sub-Sump) through u@gw",
+        ok: false,
+        message: "take the sub-Sump down: refused; its container is still there",
+      },
+    ]);
+    expect(r.message).toMatch(/u@gw and web2 \(sub-Sump\) stay in Payments/);
+    expect(ids()).toEqual(["gw", "web2", "web3"]);
+    expect(store.get(p.id)?.sumps.every((s) => s.state === "active")).toBe(true);
+  });
+
+  it("TEST-000340-sJpO9KMY: a failed detach stops the same way", async () => {
+    const { ws, deps, log, ids } = family(["web1", "web2"], { detach: { web1: "refused" } });
+    const r = await deleteSump(ws, "gw", deps, { children: { web1: "detach" } });
+    expect(r.ok).toBe(false);
+    expect(log).toEqual(["stop gw", "detach web1"]);
+    expect(ids()).toEqual(["gw", "web1", "web2"]);
+  });
+
+  it("TEST-000340-sJpO9KMY: Delete Project… does the same for each parent before the project's own removal", async () => {
+    const ok = family(["web1", "web2"]);
+    const r = await deleteProject(ok.ws, ok.p.id, ok.deps, { children: { web1: "detach" } });
+    expect(r.ok).toBe(true);
+    expect(ok.log.filter((l) => !l.startsWith("stop"))).toEqual([
+      "detach web1",
+      "uninstall web2",
+      "uninstall gw",
+    ]);
+    expect(r.steps.map((s) => s.what)).toEqual([
+      "Keep web1 (sub-Sump) running on its own",
+      "Uninstall web2 (sub-Sump) through u@gw",
+      "Uninstall u@gw",
+      "Keep its metrics in Orphaned metrics",
+    ]);
+    rmSync(dir, { recursive: true, force: true });
+    const bad = family(["web1", "web2"], { uninstall: { web1: "refused" } });
+    const failed = await deleteProject(bad.ws, bad.p.id, bad.deps);
+    expect(failed.ok).toBe(false);
+    expect(failed.steps).toEqual([
+      { what: "Uninstall web1 (sub-Sump) through u@gw", ok: false, message: "refused" },
+    ]);
+    expect(bad.store.get(bad.p.id)?.sumps.map((s) => s.id)).toEqual(["gw", "web1", "web2"]);
+  });
+});
+
+describe("TEST-000341-sJpO9KMY: a lost parent's sub-Sumps are listed as orphaned", () => {
+  it("TEST-000341-sJpO9KMY: an unreachable parent taken out leaves its sub-Sumps in the project, orphaned, with no parent", async () => {
+    const { ws, deps, log, store, p } = family(["web1", "web2"], { reachable: false });
+    const r = await deleteSump(ws, "gw", deps, { takeOut: true });
+    expect(r).toEqual({
+      ok: true,
+      message:
+        "u@gw left Payments; nothing was uninstalled. Its sub-Sumps stay in Payments as orphaned sub-Sumps: web1 (sub-Sump), web2 (sub-Sump).",
+    });
+    expect(log).toEqual(["stop gw"]);
+    expect(store.get(p.id)?.sumps).toEqual([
+      expect.objectContaining({
+        id: "web1",
+        state: "orphaned",
+        remote: { target: "ops@web1", sshPort: 22, sumpPort: 8775 },
+      }),
+      expect.objectContaining({ id: "web2", state: "orphaned" }),
+    ]);
+    expect(store.get(p.id)?.sumps.some((s) => s.parent || s.child)).toBe(false);
+    // Kept on disk at once, and read back by parseStore.
+    expect(onDisk()).toMatch(/state: orphaned/);
+    expect(parseStore(onDisk()).projects[0]?.sumps.map((s) => s.state)).toEqual([
+      "orphaned",
+      "orphaned",
+    ]);
+    const panel = ws.view().panels[0];
+    expect(panel?.sumps.find((s) => s.id === "web1")).toMatchObject({
+      state: "orphaned",
+      host: "web1",
+      remote: { target: "ops@web1" },
+    });
+    expect(panel?.sumps.find((s) => s.id === "web1")?.parent).toBeUndefined();
+    // Never selected, never monitored.
+    expect(store.get(p.id)?.selectedSump).toBeNull();
+    expect(ws.panelSumps()).toEqual([]);
+  });
+
+  it("TEST-000341-sJpO9KMY: taking out is refused while the parent answers", async () => {
+    const { ws, deps, ids } = family(["web1"], { reachable: true });
+    const r = await deleteSump(ws, "gw", deps, { takeOut: true });
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/u@gw answers/);
+    expect(ids()).toEqual(["gw", "web1"]);
+  });
+
+  it("TEST-000341-sJpO9KMY: Remove from Project takes an orphan out; Reconnect… makes it an ordinary Sump", async () => {
+    const { ws, deps, log, store, p } = family(["web1", "web2"], { reachable: false });
+    await deleteSump(ws, "gw", deps, { takeOut: true });
+    log.length = 0;
+    expect(await deleteSump(ws, "web2", deps)).toEqual({
+      ok: true,
+      message:
+        "web2 (sub-Sump) left Payments; it keeps running on its host, and nothing was uninstalled.",
+    });
+    expect(log).toEqual([]);
+    expect(ws.importedSump("web1")?.sump.state).toBe("orphaned");
+    ws.relinkSump(p.id, "web1", "cat-web1", "ops@web1");
+    expect(store.get(p.id)?.sumps).toEqual([
+      { id: "cat-web1", label: "ops@web1", state: "active", streams: [], events: [] },
+    ]);
+    expect(store.get(p.id)?.selectedSump).toBe("cat-web1");
   });
 });

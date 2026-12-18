@@ -202,6 +202,19 @@ class SecondaryClient:
         self.error = f"the secondary refused {self._user}"
         raise SecondaryError(self.error)
 
+    async def logout(self) -> None:
+        """End the parent's session on the secondary, if it has one
+        (br-CONN-000004), and forget its token: a parent detaching a child
+        leaves no token of its there (FR-000334). Raises `SecondaryError`."""
+        token, self._token = self._token, None
+        if token is None:
+            return
+        try:
+            async with await self._client() as http:
+                await http.post("/session/logout", headers={"Authorization": f"Bearer {token}"})
+        except (httpx.HTTPError, OSError) as exc:
+            raise SecondaryError(f"the secondary is unreachable: {exc}") from exc
+
     async def check(self) -> dict[str, Any]:
         """Whether the secondary answers the parent now: `reachable`, `error`."""
         try:

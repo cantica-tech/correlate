@@ -213,6 +213,88 @@ async function uninstallInstall(
   return undefined;
 }
 
+/** What a call through a sub-Sump's parent answers: the parent's reply, or the step that failed first. */
+type ParentReply =
+  | { ok: true; value: unknown; parent: SumpEntry }
+  | { ok: false; failed: ManageResult & { ok: false } };
+
+/**
+ * Ask sub-Sump `entry`'s parent, through the parent's session, never SSH of
+ * the app's own (Decision 2; FR-000322, FR-000338, FR-000339-sJpO9KMY):
+ * `method` on `/children/{childId}` and `suffix`. A parent gone from the
+ * catalog, no way to call, or a refusal is the step that failed, with the
+ * parent's reason (its `detail`: a text, or `{step, message,
+ * container_remains}`); `step` names the step when the parent does not.
+ */
+async function askParent(
+  ctx: RemoteContext,
+  entry: SumpEntry,
+  call: {
+    method: "POST" | "DELETE";
+    suffix?: string;
+    query?: Record<string, string>;
+    timeoutMs: number;
+    step: string;
+  },
+): Promise<ParentReply> {
+  const parent = entry.parentId ? ctx.catalog?.get(entry.parentId) : undefined;
+  if (!parent || parent.retiredAt !== undefined) {
+    return {
+      ok: false,
+      failed: {
+        ok: false,
+        step: "reach its parent",
+        message: `its parent Sump ${entry.parentId ?? ""} is not in the catalog any more`,
+        containerRemains: true,
+      },
+    };
+  }
+  if (!ctx.sumpCall) {
+    return {
+      ok: false,
+      failed: {
+        ok: false,
+        step: "reach its parent",
+        message: "no call to a Sump can be made here",
+        containerRemains: true,
+      },
+    };
+  }
+  const reply = await ctx.sumpCall({
+    sump: parent.id,
+    method: call.method,
+    path: `/children/${encodeURIComponent(entry.childId ?? "")}${call.suffix ?? ""}`,
+    ...(call.query ? { query: call.query } : {}),
+    timeoutMs: call.timeoutMs,
+  });
+  if (reply.ok) return { ok: true, value: reply.value, parent };
+  const error = reply.error;
+  const detail =
+    error.kind === "http" ? (error.detail as { detail?: unknown } | null)?.detail : null;
+  if (detail && typeof detail === "object") {
+    const d = detail as { step?: unknown; message?: unknown; container_remains?: unknown };
+    return {
+      ok: false,
+      failed: {
+        ok: false,
+        step: typeof d.step === "string" ? d.step : call.step,
+        message: typeof d.message === "string" ? d.message : error.message,
+        containerRemains: d.container_remains !== false,
+      },
+    };
+  }
+  return {
+    ok: false,
+    failed: {
+      ok: false,
+      step: error.kind === "http" ? call.step : `ask ${parent.name}`,
+      message: typeof detail === "string" ? detail : error.message,
+      // The parent did not say: it may still run.
+      containerRemains: true,
+    },
+  };
+}
+
 /**
  * Uninstall a sub-Sump through its parent (FR-000322-sJpO9KMY, br-FED-000008):
  * the parent's `DELETE /children/{id}?mode=uninstall`, through the parent's
@@ -224,50 +306,78 @@ async function uninstallChild(
   ctx: RemoteContext,
   entry: SumpEntry,
 ): Promise<ManageResult | undefined> {
-  const parent = entry.parentId ? ctx.catalog?.get(entry.parentId) : undefined;
-  if (!parent || parent.retiredAt !== undefined) {
-    return {
-      ok: false,
-      step: "reach its parent",
-      message: `its parent Sump ${entry.parentId ?? ""} is not in the catalog any more`,
-      containerRemains: true,
-    };
-  }
-  if (!ctx.sumpCall) {
-    return {
-      ok: false,
-      step: "reach its parent",
-      message: "no call to a Sump can be made here",
-      containerRemains: true,
-    };
-  }
-  const reply = await ctx.sumpCall({
-    sump: parent.id,
+  const r = await askParent(ctx, entry, {
     method: "DELETE",
-    path: `/children/${encodeURIComponent(entry.childId ?? "")}`,
     query: { mode: "uninstall" },
     timeoutMs: 10 * 60_000,
+    step: "remove the sub-Sump",
   });
-  if (reply.ok) return undefined;
-  const error = reply.error;
-  const detail =
-    error.kind === "http" ? (error.detail as { detail?: unknown } | null)?.detail : null;
-  if (detail && typeof detail === "object") {
-    const d = detail as { step?: unknown; message?: unknown; container_remains?: unknown };
-    return {
-      ok: false,
-      step: typeof d.step === "string" ? d.step : "remove the sub-Sump",
-      message: typeof d.message === "string" ? d.message : error.message,
-      containerRemains: d.container_remains !== false,
-    };
+  return r.ok ? undefined : r.failed;
+}
+
+/** How long an upgrade may take: the parent pulls its image on the host, then waits for health. */
+export const UPGRADE_TIMEOUT_MS = 15 * 60_000;
+
+/** A live sub-Sump of the catalog, or the check that failed. */
+function liveChild(ctx: RemoteContext, id: string): SumpEntry | (ManageResult & { ok: false }) {
+  const entry = ctx.catalog?.get(id);
+  if (!entry || entry.retiredAt !== undefined || entry.kind !== "child")
+    return { ok: false, step: "check", message: `no live sub-Sump ${id}` };
+  return entry;
+}
+
+/**
+ * Update… a sub-Sump (FR-000338-sJpO9KMY, br-FED-000010; design section
+ * 4.4): its parent's `POST /children/{id}/upgrade`, through the parent's
+ * session; the parent pulls its own image on the host and recreates the
+ * child with it, keeping its data. Answers the child as the parent reports
+ * it once recreated and healthy, or the step that failed and the parent's
+ * reason. No connection is made to the child itself.
+ */
+export async function upgradeChild(ctx: RemoteContext, id: string): Promise<ManageResult> {
+  const entry = liveChild(ctx, id);
+  if ("ok" in entry) return entry;
+  const r = await askParent(ctx, entry, {
+    method: "POST",
+    suffix: "/upgrade",
+    timeoutMs: UPGRADE_TIMEOUT_MS,
+    step: "update the sub-Sump",
+  });
+  if (!r.ok) {
+    const { containerRemains: _kept, ...failed } = r.failed;
+    return failed;
   }
-  return {
-    ok: false,
-    step: error.kind === "http" ? "remove the sub-Sump" : `ask ${parent.name}`,
-    message: typeof detail === "string" ? detail : error.message,
-    // The parent did not say: it may still run.
-    containerRemains: true,
-  };
+  const child = (r.value as { child?: unknown } | null)?.child;
+  (ctx.logger ?? console).info(`sub-Sump ${id} updated through ${r.parent.id}`);
+  return { ok: true, id, parentId: r.parent.id, child: child ?? null };
+}
+
+/**
+ * Keep Running on Its Own… (FR-000339-sJpO9KMY, br-FED-000009; design
+ * section 4.4): the parent's `DELETE /children/{id}?mode=detach`, through the
+ * parent's session. On 204 the child keeps running on its host, owned by the
+ * user, no longer fed into the parent: it is retired in the catalog (the app
+ * reaches it again only by Reconnect…, as an ordinary Sump). A refusal keeps
+ * it, with the parent's reason.
+ */
+export async function detachChild(ctx: RemoteContext, id: string): Promise<ManageResult> {
+  const entry = liveChild(ctx, id);
+  if ("ok" in entry) return entry;
+  const r = await askParent(ctx, entry, {
+    method: "DELETE",
+    query: { mode: "detach" },
+    timeoutMs: 5 * 60_000,
+    step: "detach the sub-Sump",
+  });
+  if (!r.ok) {
+    const { containerRemains: _kept, ...failed } = r.failed;
+    return failed;
+  }
+  if (ctx.lifecycle.get(id)) ctx.lifecycle.move(id, "retired", "detached: it runs on its own");
+  else ctx.catalog?.retire(id);
+  ctx.tokens.forget(id);
+  (ctx.logger ?? console).info(`sub-Sump ${id} detached from ${r.parent.id}; it runs on its own`);
+  return { ok: true, id, parentId: r.parent.id };
 }
 
 /**

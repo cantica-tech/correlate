@@ -190,3 +190,37 @@ describe("TEST-000323-sJpO9KMY: store.yaml version 2 carries sub-Sumps under the
     expect(hierarchyProblem(data.projects[0] as StoreProject)).toMatch(why);
   });
 });
+
+describe("TEST-000341-sJpO9KMY: an orphaned sub-Sump in store.yaml", () => {
+  /** The sample, with a sub-Sump whose parent left: orphaned, no parent. */
+  function withOrphan(): StoreData {
+    const data = sample();
+    (data.projects[0] as StoreProject).sumps.push({
+      id: "sump-9a07",
+      label: "web1 (sub-Sump)",
+      state: "orphaned",
+      streams: [],
+      events: [],
+      remote: { target: "ops@web1", sshPort: 22, sumpPort: 8775 },
+    });
+    return data;
+  }
+
+  it("TEST-000341-sJpO9KMY: parseStore accepts an orphaned sub-Sump without a parent, still version 2", () => {
+    const data = withOrphan();
+    const text = writeStore(data);
+    expect(text).toContain("state: orphaned");
+    expect(text).toContain("version: 2");
+    expect(parseStore(text)).toEqual(data);
+  });
+
+  it("TEST-000341-sJpO9KMY: parseStore refuses one that has both a parent and the state orphaned", () => {
+    const data = withChild();
+    const child = (data.projects[0] as StoreProject).sumps[1];
+    if (child) child.state = "orphaned";
+    expect(() => parseStore(writeStore(data))).toThrow(
+      /Sump web1 \(sub-Sump\) is orphaned but has a parent/,
+    );
+    expect(hierarchyProblem(data.projects[0] as StoreProject)).toMatch(/orphaned but has a parent/);
+  });
+});

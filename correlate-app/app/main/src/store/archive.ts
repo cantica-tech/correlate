@@ -12,8 +12,11 @@
  *   duplicates ignoring case; metric files of the kinds the app opens;
  * - limits: at most 20,000 entries, 4 GiB unpacked in all, 2 GiB an entry,
  *   and no entry unpacking to more than 200 times its packed size;
- * - `project.yaml`: `schema: correlate-project`, `version: 1` (a higher one
- *   is refused as made by a newer app).
+ * - `project.yaml`: `schema: correlate-project`, `version: 1` or `2` (a
+ *   higher one is refused as made by a newer app). Export writes 2 when the
+ *   project has a sub-Sump, 1 otherwise, so an older app still reads those
+ *   and refuses the others rather than import a child as an ordinary Sump
+ *   (FR-000342-sJpO9KMY, br-PROJ-000002).
  *
  * The files are then written into a staging folder under `metrics/` (named
  * `.partial-…`, so a stop leaves nothing visible and the next start removes
@@ -58,7 +61,18 @@ import { PROJECT_YAML, type ProjectStore, StoreError } from "./store.js";
 
 /** The archive's definition file and its format. */
 export const ARCHIVE_SCHEMA = "correlate-project";
-export const ARCHIVE_VERSION = 1;
+/** The highest `project.yaml` version this app reads and writes (FR-000342-sJpO9KMY). */
+export const ARCHIVE_VERSION = 2;
+/** The oldest version it reads. */
+export const OLDEST_ARCHIVE_VERSION = 1;
+
+/**
+ * The version a project's archive is written as (FR-000342-sJpO9KMY): 2 when
+ * one of its Sumps is a sub-Sump (an older app must refuse it), else 1.
+ */
+export function archiveVersionFor(sumps: readonly { parent?: unknown }[]): 1 | 2 {
+  return sumps.some((s) => s.parent !== undefined) ? 2 : 1;
+}
 
 /** The import's limits (FEAT-000080-sJpO9KMY's decision). */
 export interface ArchiveLimits {
@@ -247,7 +261,7 @@ export function archiveYaml(plan: ExportPlan, describe: DescribeSump, at: Date):
   return stringify(
     {
       schema: ARCHIVE_SCHEMA,
-      version: ARCHIVE_VERSION,
+      version: archiveVersionFor(sumps),
       name: plan.project.name,
       created: plan.project.created,
       exported: at.toISOString(),
@@ -454,7 +468,8 @@ function definition(text: string): ArchiveDefinition {
     throw new ArchiveError("its version is not a number");
   if (r.version > ARCHIVE_VERSION)
     throw new ArchiveError(`it was made by a newer correlate-app (version ${r.version})`);
-  if (r.version !== ARCHIVE_VERSION) throw new ArchiveError(`its version ${r.version} is not read`);
+  if (r.version < OLDEST_ARCHIVE_VERSION)
+    throw new ArchiveError(`its version ${r.version} is not read`);
   if (typeof r.name !== "string" || !r.name) throw new ArchiveError("its project has no name");
   const list = (v: unknown, what: string): unknown[] => {
     if (v == null) return [];

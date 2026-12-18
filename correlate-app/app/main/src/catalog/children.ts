@@ -13,6 +13,8 @@
  *     unreachable      unreachable     ⚠ grey, the parent's reason
  *     version-mismatch active          ⚠ grey, "needs updating"
  *     uninstalling     (unchanged)     spinner (busy, as the store's mark)
+ *     upgrading        (unchanged)     spinner, "being updated" (FR-000338-sJpO9KMY)
+ *     detaching        (unchanged)     spinner, "being detached" (FR-000339-sJpO9KMY)
  *     no answer        unchanged       grey, "unknown"
  *
  * A child the parent no longer lists is retired only after a delete that
@@ -114,6 +116,10 @@ export interface ShownChild {
   needsUpdate?: boolean;
   /** How its data reaches its parent, when the parent reports it. */
   replication?: ChildReplication;
+  /** While busy (shown `uninstalling`): what its parent is doing, "being updated" (FR-000338-sJpO9KMY). */
+  busy?: string;
+  /** The host it runs on, as the catalog has it (FR-000339-sJpO9KMY: named in Keep Running on Its Own…). */
+  host?: string;
 }
 
 /** What the reports work with. */
@@ -134,6 +140,13 @@ export interface ChildReportsDeps {
 /** The parent's states the app shows as busy (a spinner), as the store's `uninstalling` mark. */
 const BUSY = new Set(["uninstalling", "upgrading", "detaching"]);
 
+/** What a busy sub-Sump's node says, per the parent's state (FR-000338, FR-000339-sJpO9KMY). */
+const BUSY_SAID: Record<string, string> = {
+  uninstalling: "being uninstalled",
+  upgrading: "being updated",
+  detaching: "being detached",
+};
+
 /** The sub-Sumps' states, from their parents' reports. */
 export class ChildReports {
   private readonly shownById = new Map<string, ShownChild>();
@@ -144,10 +157,29 @@ export class ChildReports {
   shown(id: string): ShownChild | undefined {
     const entry = this.deps.catalog.get(id);
     if (entry?.kind !== "child" || entry.retiredAt !== undefined) return undefined;
+    const host = entry.host ? { host: entry.host } : {};
     const got = this.shownById.get(id);
-    if (got) return { ...got };
+    if (got) return { ...got, ...host };
     const parent = this.parentName(entry.parentId as string);
-    return { state: "unknown", reason: `${parent} has not reported it yet` };
+    return { state: "unknown", reason: `${parent} has not reported it yet`, ...host };
+  }
+
+  /**
+   * One child as its parent just answered it (FR-000338-sJpO9KMY: `POST
+   * /children/{id}/upgrade` answers the child, recreated): mapped as a
+   * `GET /children` listing maps it, the parent's other children left as
+   * they are.
+   */
+  reportChild(parentId: string, child: Child): void {
+    const parent = this.deps.catalog.get(parentId);
+    if (!parent || parent.kind === "child") return;
+    if (!child || typeof child.id !== "string" || typeof child.host !== "string") return;
+    const entry = this.record(parentId, child);
+    if (!entry) return;
+    const next = this.apply(entry.id, child, this.parentName(parentId));
+    const before = this.shownById.get(entry.id);
+    this.shownById.set(entry.id, next);
+    if (JSON.stringify(before) !== JSON.stringify(next)) this.deps.changed?.();
   }
 
   /**
@@ -246,7 +278,12 @@ export class ChildReports {
       return { state: "active", reason: `${parent} reports it active`, ...extra };
     }
     if (BUSY.has(child.state)) {
-      return { state: "uninstalling", reason: `${parent} reports it ${child.state}`, ...extra };
+      return {
+        state: "uninstalling",
+        reason: `${parent} reports it ${child.state}`,
+        busy: BUSY_SAID[child.state] ?? `being ${child.state}`,
+        ...extra,
+      };
     }
     // unreachable, and any state this app does not know yet: not usable, the parent's reason.
     const reason = child.error
@@ -304,6 +341,35 @@ export function replicationOf(child: Child): ChildReplication | undefined {
     replicatedUntil: times.length > 0 ? Math.max(...times) : null,
     gaps,
     dropped: Math.max(0, num(raw.dropped) ?? 0),
+  };
+}
+
+/** Where a sub-Sump is reached directly, for Reconnect… once it is orphaned. */
+export interface ChildAddress {
+  /** `user@host`, or the host alone when its SSH user is not known. */
+  target: string;
+  sshPort: number;
+  sumpPort: number;
+}
+
+/**
+ * Where an orphaned sub-Sump is reached directly, for Reconnect…
+ * (FR-000341-sJpO9KMY; design sections 3 and 4.4): its host and port, from
+ * the catalog, and the SSH user and port of the stream it collects
+ * (`ssh:<user>@<host>:<port>`, as its parent last listed it) when known.
+ * Undefined for an entry that is not a sub-Sump.
+ */
+export function childAddress(
+  entry: Pick<SumpEntry, "kind" | "host" | "sumpPort"> | undefined,
+  stream?: string,
+): ChildAddress | undefined {
+  if (entry?.kind !== "child" || !entry.host) return undefined;
+  const m = stream ? /^ssh:([^@\s]+)@(.+):(\d+)$/.exec(stream) : null;
+  const port = m ? Number(m[3]) : 22;
+  return {
+    target: m ? `${m[1]}@${entry.host}` : entry.host,
+    sshPort: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 22,
+    sumpPort: entry.sumpPort,
   };
 }
 

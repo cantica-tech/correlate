@@ -19,6 +19,7 @@ import { zip } from "../../analysis/tests/zipWriter.js";
 import { emptyProject, writeProject } from "../../projects/project.js";
 import { FileOps } from "../files.js";
 import {
+  childChoices,
   registerStoreIpc,
   type ShowAnswer,
   STORE_CHANGED_EVENT,
@@ -676,5 +677,85 @@ describe("REQ-000087-sJpO9KMY: store:reconnectSump", () => {
       ok: false,
       message: "That Sump does not need reconnecting.",
     });
+  });
+});
+
+describe("TEST-000340-sJpO9KMY: what becomes of each sub-Sump, as the renderer sends it", () => {
+  it("TEST-000340-sJpO9KMY: takes uninstall or detach per sub-Sump, and refuses anything else", () => {
+    expect(childChoices(undefined)).toEqual({});
+    expect(childChoices({ web1: "uninstall", web2: "detach" })).toEqual({
+      web1: "uninstall",
+      web2: "detach",
+    });
+    expect(() => childChoices({ web1: "keep" })).toThrow(/uninstalled or kept running/);
+    expect(() => childChoices(["web1"])).toThrow(/not understood/);
+  });
+});
+
+describe("TEST-000341-sJpO9KMY: an orphan's child catalog entry is not left behind", () => {
+  /** A project holding the orphan `web1`; `retired` records the child entries retired. */
+  function orphanSetup() {
+    const retired: string[] = [];
+    const uninstall = {
+      stopRecording: async (): Promise<Outcome> => ({ ok: true }),
+      uninstall: async (): Promise<Outcome> => ({ ok: true }),
+      changed: () => {},
+      retireChild: (id: string) => void retired.push(id),
+    };
+    const t = setup(
+      {},
+      {
+        uninstall,
+        reconnect: {
+          known: () => null,
+          local: () => null,
+          remote: async () => ({ ok: true, id: "cat-web1" }),
+          label: () => "ops@web1",
+          keyFile: () => "PEM",
+        },
+      },
+    );
+    const p = t.workspace.create("Payments");
+    t.store.addSump(p.id, {
+      id: "web1",
+      label: "web1 (sub-Sump)",
+      state: "orphaned",
+      remote: { target: "ops@web1", sshPort: 22, sumpPort: 8775 },
+      streams: [],
+      events: [],
+    });
+    t.store.save(p.id);
+    return { ...t, p, retired };
+  }
+
+  it("TEST-000341-sJpO9KMY: FR-000341: an orphan reconnected as an ordinary Sump retires its old child entry", async () => {
+    const { call, store, p, retired } = orphanSetup();
+    const r = await call(STORE_CHANNELS.reconnectSump, { sump: "web1" });
+    expect(r).toMatchObject({ ok: true });
+    expect(store.get(p.id)?.sumps.map((s) => [s.id, s.state])).toEqual([["cat-web1", "active"]]);
+    expect(retired).toEqual(["web1"]);
+  });
+
+  it("TEST-000341-sJpO9KMY: FR-000341: an orphan removed from its project retires its child entry", async () => {
+    const { call, store, p, retired } = orphanSetup();
+    const r = await call(STORE_CHANNELS.deleteSump, { sump: "web1" });
+    expect(r).toMatchObject({ ok: true });
+    expect(store.get(p.id)?.sumps).toEqual([]);
+    expect(retired).toEqual(["web1"]);
+  });
+
+  it("TEST-000341-sJpO9KMY: FR-000341: an imported Sump reconnected retires nothing", async () => {
+    const { call, store, p, retired } = orphanSetup();
+    store.addSump(p.id, {
+      id: "imp-1",
+      label: "ops@box",
+      state: "needs-reconnect",
+      remote: { target: "ops@box", sshPort: 22, sumpPort: 8765 },
+      streams: [],
+      events: [],
+    });
+    store.save(p.id);
+    expect(await call(STORE_CHANNELS.reconnectSump, { sump: "imp-1" })).toMatchObject({ ok: true });
+    expect(retired).toEqual([]);
   });
 });

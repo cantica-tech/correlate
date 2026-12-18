@@ -12,7 +12,19 @@ br-PLUGIN-000010-sJpO9KMY):
   caller may see, with their state (FR-000321, br-FED-000004).
 - `DELETE /children/{id}?mode=uninstall`: take one down on its host and
   collect its stream here again; the owner only (FR-000322, br-FED-000008,
-  br-SUMP-000004). `mode=detach` comes in a later phase (501).
+  br-SUMP-000004). Answers 204.
+- `DELETE /children/{id}?mode=detach`: leave it running on its own, without
+  this Sump's user or marker, and collect its stream here again; the owner
+  only (FR-000334, br-FED-000009, br-FED-000011). Answers 204.
+- `POST /children/{id}/upgrade`: bring it to this Sump's version, its data
+  kept; the owner only (FR-000333, br-FED-000010). Answers `{"child": Child}`.
+- `PUT /children/{id}/followed` (`containers`, `services`): what it follows
+  on its host, set through this Sump; the stream's creator or the owner
+  (FR-000336, br-STREAM-000008). Answers the child's `{containers, services}`.
+
+Lifecycle steps (upgrade, detach, uninstall) run one at a time per child:
+409 while another runs or waits to be finished (FR-000337). A host failure
+answers 502 with `{"step", "message", "container_remains"}`, the child kept.
 - `GET /streams/{id}/secondary`: the secondary, and whether it answers the
   parent (br-FED-000002).
 """
@@ -25,9 +37,12 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel
 
-from correlate_sump.stream_routes import request_user, visible
+from correlate_sump.stream_routes import FollowedSet, request_user, visible
+from correlate_sump.streams import StreamError, check_names
 from sump_plugin_ssh.children import SUB_SUMP_REFUSAL, stored_record
-from sump_plugin_ssh.promote import PromoteError, UninstallError
+from sump_plugin_ssh.promote import LifecycleError, PromoteError
+from sump_plugin_ssh.secondary import SecondaryError
+from sump_plugin_ssh.streams import Followed
 
 if TYPE_CHECKING:
     from sump_plugin_ssh.plugin import SumpPluginSSH
@@ -108,40 +123,97 @@ def add_promote_routes(app: Any, plugin: SumpPluginSSH) -> None:
             raise HTTPException(status_code=404, detail=f"no sub-Sump {child_id}")
         return child
 
-    @app.delete("/children/{child_id}")
-    async def delete_child(child_id: str, request: Request, mode: str | None = None) -> Response:
-        """Uninstall a sub-Sump through this Sump (FR-000322, br-FED-000008,
-        br-SUMP-000004); this Sump's owner only. On failure the child is
-        kept and the answer says whether its container remains."""
-        sid = found(child_id, request)
+    def owner_only(request: Request, what: str) -> str:
+        """The caller, if this Sump's owner; 403 otherwise (Decision 5)."""
         user = request_user(request)
         if not user or user != plugin.sump_owner():
-            raise HTTPException(
-                status_code=403, detail="only the Sump's owner can delete a sub-Sump"
-            )
+            raise HTTPException(status_code=403, detail=f"only the Sump's owner can {what}")
+        return user
+
+    def failed(exc: LifecycleError) -> HTTPException:
+        """A step that failed on the host: 502 with the step, why, and
+        whether the child's container is still there (FR-000322, FR-000333)."""
+        return HTTPException(
+            status_code=502,
+            detail={
+                "step": exc.step,
+                "message": exc.message,
+                "container_remains": exc.container_remains,
+            },
+        )
+
+    @app.delete("/children/{child_id}")
+    async def delete_child(child_id: str, request: Request, mode: str | None = None) -> Response:
+        """Uninstall (`mode=uninstall`, FR-000322, br-FED-000008,
+        br-SUMP-000004) or detach (`mode=detach`, FR-000334, br-FED-000009)
+        a sub-Sump through this Sump; this Sump's owner only; 204 once done.
+        409 while another step runs on it (FR-000337). On failure the child
+        is kept and the answer says the step and whether its container
+        remains."""
+        sid = found(child_id, request)
+        user = owner_only(request, "delete a sub-Sump")
         if mode is None:
             raise HTTPException(status_code=422, detail="mode is needed: uninstall or detach")
-        if mode == "detach":
-            raise HTTPException(
-                status_code=501, detail="detaching a sub-Sump comes in a later phase"
-            )
-        if mode != "uninstall":
+        if mode not in ("uninstall", "detach"):
             raise HTTPException(status_code=400, detail=f"no mode {mode!r}: uninstall or detach")
+        step = plugin.uninstall_child if mode == "uninstall" else plugin.detach_child
         try:
-            await plugin.uninstall_child(sid)
+            await step(sid, user)
         except PromoteError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except UninstallError as exc:
-            logger.warning("streams: %s's sub-Sump not uninstalled: %s", sid, exc)
-            raise HTTPException(
-                status_code=502,
-                detail={
-                    "step": exc.step,
-                    "message": exc.message,
-                    "container_remains": exc.container_remains,
-                },
-            ) from exc
+        except LifecycleError as exc:
+            raise failed(exc) from exc
         return Response(status_code=204)
+
+    @app.post("/children/{child_id}/upgrade")
+    async def upgrade_child(child_id: str, request: Request) -> dict[str, Any]:
+        """Bring a sub-Sump to this Sump's version, its data volume kept
+        (FR-000333, br-FED-000010, br-FED-000008); this Sump's owner only.
+        Answers `{"child": Child}` once it is healthy and of this Sump's
+        major and minor version; 409 while another step runs on it or when
+        this Sump cannot tell its own image; 502 with the step and whether
+        its container remains."""
+        sid = found(child_id, request)
+        user = owner_only(request, "update a sub-Sump")
+        try:
+            await plugin.upgrade_child(sid, user)
+        except PromoteError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except LifecycleError as exc:
+            raise failed(exc) from exc
+        child = await plugin.child(sid)
+        if child is None:  # forgotten meanwhile: said as a failure, not hidden
+            raise HTTPException(status_code=502, detail="the sub-Sump was not kept")
+        return {"child": child}
+
+    @app.put("/children/{child_id}/followed")
+    async def set_child_followed(
+        child_id: str, body: FollowedSet, request: Request
+    ) -> dict[str, Any]:
+        """What a sub-Sump follows on its host (FR-000336, br-FED-000011):
+        the stream's creator or this Sump's owner (br-STREAM-000008), the
+        names checked as `PUT /streams/{id}/followed` checks them (422)
+        before anything is sent; then set on the child's "self" through this
+        Sump. Answers the child's `{containers, services}`; 502 when it
+        cannot be reached or refuses; 409 while a step runs on it."""
+        sid = found(child_id, request)
+        if not plugin.may_change(sid, request_user(request)):
+            raise HTTPException(
+                status_code=403,
+                detail="only who added this data stream, or the Sump's owner, can change it",
+            )
+        try:
+            wanted = Followed(
+                check_names(body.containers, "containers"), check_names(body.services, "services")
+            )
+        except StreamError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        try:
+            return await plugin.set_child_followed(sid, wanted)
+        except PromoteError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except SecondaryError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.get("/streams/{stream_id}/secondary")
     async def secondary_status(stream_id: str, request: Request) -> dict[str, Any]:

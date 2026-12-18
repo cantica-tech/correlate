@@ -11,8 +11,10 @@ entry points, letting them add routes; `SUMP_DISABLED_PLUGINS` and
 Every route but `GET /health` and the login needs a session token
 (`SessionGuard`, br-CONN-000004-sJpO9KMY): a user logs in by signing a
 challenge with an SSH key (`POST /session/challenge`, `POST /session/login`,
-br-CONN-000007-sJpO9KMY), and `POST /session/logout` revokes the token. The
-owner manages users' keys under `/users`. The Sump
+br-CONN-000007-sJpO9KMY), and `POST /session/logout` revokes the token. On
+a sub-Sump, its parent's user may only read, follow and pause "self", and
+log out (`federation.parent_may`, br-FED-000011, FR-000335), checked by the
+same guard for every route. The owner manages users' keys under `/users`. The Sump
 also listens on 127.0.0.1 only (br-SUMP-000009-sJpO9KMY).
 
 Written fresh rather than ported: correlator's `app.py` also carried
@@ -27,7 +29,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Any
@@ -41,7 +43,15 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from correlate_sump import __version__
 from correlate_sump.buckets import query_buckets
-from correlate_sump.federation import CURRENT_USER, Federated, FederatedRedis, read_parent
+from correlate_sump.federation import (
+    CURRENT_USER,
+    PARENT_REFUSAL,
+    Federated,
+    FederatedRedis,
+    parent_may,
+    parent_user,
+    read_parent,
+)
 from correlate_sump.ingest import (
     DEFAULT_HOST,
     DEFAULT_PORT,
@@ -148,11 +158,23 @@ class SessionGuard:
     (br-CONN-000004-sJpO9KMY): 401 when missing or not valid, 503 when the
     session store is corrupt (the record is left as it is). The session goes
     to the request's state for the route. Plain ASGI, so streams are untouched.
+
+    On a sub-Sump, a request of its parent's user (`parent_user`, read from
+    `parent.json` at each request) that `parent_may` does not list is
+    refused 403 here, before any route, a plugin's included (br-FED-000011,
+    FR-000335).
     """
 
-    def __init__(self, app: ASGIApp, sessions: SessionStore) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        sessions: SessionStore,
+        parent_user: Callable[[], str | None] | None = None,
+    ) -> None:
         self.app = app
         self.sessions = sessions
+        #: This Sump's parent's user, when it is a sub-Sump (FR-000335).
+        self.parent_user = parent_user
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or (scope["method"], scope["path"]) in OPEN_ROUTES:
@@ -180,6 +202,20 @@ class SessionGuard:
                 401,
                 headers={"WWW-Authenticate": "Bearer"},
             )
+            await response(scope, receive, send)
+            return
+        if (
+            self.parent_user is not None
+            and session.user == self.parent_user()
+            and not parent_may(scope["method"], scope["path"])
+        ):
+            logger.info(
+                "request refused: %s is this Sump's parent: %s %s",
+                session.user,
+                scope["method"],
+                scope["path"],
+            )
+            response = JSONResponse({"detail": PARENT_REFUSAL}, 403)
             await response(scope, receive, send)
             return
         scope.setdefault("state", {})["session"] = session
@@ -223,8 +259,13 @@ def create_app(
     adapter = IngestAdapter(redis_client, maxlen=maxlen, metrics=SumpMetrics())
     plugin_manager.ingest_adapter = adapter
     users = UserStore(data_dir_from_env(env))
+
+    def _parent_user() -> str | None:
+        # On a sub-Sump, its parent's narrow user (br-FED-000011, FR-000335).
+        return parent_user(data_dir_from_env(env))
+
     # Every plugin's data streams, kept and ruled by the core (br-PLUGIN-000010).
-    streams = StreamRegistry(data_dir_from_env(env) / "streams.json", users.owner)
+    streams = StreamRegistry(data_dir_from_env(env) / "streams.json", users.owner, _parent_user)
     plugin_manager.streams = streams
     ingest_host = env.get("SUMP_INGEST_HOST", DEFAULT_HOST)
     ingest_port = int(env.get("SUMP_INGEST_PORT", DEFAULT_PORT))
@@ -265,7 +306,7 @@ def create_app(
     app.state.sessions = sessions
     app.state.users = users
     app.state.streams = streams
-    app.add_middleware(SessionGuard, sessions=sessions)
+    app.add_middleware(SessionGuard, sessions=sessions, parent_user=_parent_user)
     add_stream_routes(app, streams)
 
     @app.get("/health")

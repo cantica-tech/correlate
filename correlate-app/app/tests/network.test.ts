@@ -199,6 +199,8 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "removeNamed",
       "removeMissing",
       "deleteSump",
+      "updateChild",
+      "detachChild",
       "newFolder",
       "renameEntry",
       "moveEntries",

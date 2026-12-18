@@ -9,7 +9,14 @@ import { ActiveSumps } from "../../catalog/windows.js";
 import type { SumpReply, SumpRequestMessage } from "../../sump/ipc.js";
 import { SessionTokens } from "../../sump/tokens.js";
 import { Vault } from "../../vault/vault.js";
-import { renameSump, replaceSshKey, uninstallFailure, uninstallSump } from "../manage.js";
+import {
+  detachChild,
+  renameSump,
+  replaceSshKey,
+  uninstallFailure,
+  uninstallSump,
+  upgradeChild,
+} from "../manage.js";
 import { checkRemoteDetails } from "../plan.js";
 import { type PendingSump, provisionRemote, type RemoteContext, sshKeyIdFor } from "../remote.js";
 import type { RemoteShell, SshTarget } from "../ssh.js";
@@ -257,5 +264,108 @@ describe("TEST-000322-sJpO9KMY: a sub-Sump is uninstalled through its parent, ne
     expect(b).toMatchObject({ ok: false, message: "check: the sub-Sump is being provisioned" });
     expect(silent.logins).toEqual([]);
     expect(busy.logins).toEqual([]);
+  });
+});
+
+describe("TEST-000338-sJpO9KMY and TEST-000339-sJpO9KMY: Update… and Keep Running on Its Own… go through the parent", () => {
+  /** A parent with one sub-Sump; `reply` is the parent's answer. */
+  function withChild(reply: SumpReply) {
+    const h = host();
+    const calls: SumpRequestMessage[] = [];
+    const ctx: RemoteContext = {
+      ...context(h.connect),
+      sumpCall: async (message) => {
+        calls.push(message);
+        return reply;
+      },
+    };
+    const parent = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@gw" });
+    ctx.lifecycle.reachable(parent.id, "start");
+    const child = catalog.recordChild({
+      parentId: parent.id,
+      childId: "ch-5e1a9c03b7d2",
+      host: "web1",
+      sumpPort: 8775,
+    });
+    ctx.lifecycle.reachable(child.id, "its parent reports it active");
+    return { ctx, calls, parent, child, logins: h.logins };
+  }
+  const refused = (status: number, detail: unknown): SumpReply => ({
+    ok: false,
+    error: { kind: "http", status, message: String(status), detail: { detail } },
+  });
+
+  it("TEST-000338-sJpO9KMY: Update… calls the parent's POST /children/{id}/upgrade and answers the child, with no connection to it", async () => {
+    const recreated = { id: "ch-5e1a9c03b7d2", host: "web1", state: "active", version: "0.9.1" };
+    const { ctx, calls, parent, child, logins } = withChild({
+      ok: true,
+      value: { child: recreated },
+    });
+    const r = await upgradeChild(ctx, child.id);
+    expect(r).toEqual({ ok: true, id: child.id, parentId: parent.id, child: recreated });
+    expect(calls).toEqual([
+      expect.objectContaining({
+        sump: parent.id,
+        method: "POST",
+        path: "/children/ch-5e1a9c03b7d2/upgrade",
+      }),
+    ]);
+    // Only the parent was called: no SSH, no call to the child itself.
+    expect(calls.every((c) => c.sump === parent.id)).toBe(true);
+    expect(logins).toEqual([]);
+    expect(catalog.get(child.id)?.retiredAt).toBeUndefined();
+  });
+
+  it("TEST-000338-sJpO9KMY: a failed update says the parent's reason and changes nothing", async () => {
+    const busy = withChild(refused(409, "another step is running on this sub-Sump"));
+    expect(await upgradeChild(busy.ctx, busy.child.id)).toEqual({
+      ok: false,
+      step: "update the sub-Sump",
+      message: "another step is running on this sub-Sump",
+    });
+    const pull = withChild(
+      refused(502, { step: "pull the image on web1", message: "manifest unknown" }),
+    );
+    expect(await upgradeChild(pull.ctx, pull.child.id)).toEqual({
+      ok: false,
+      step: "pull the image on web1",
+      message: "manifest unknown",
+    });
+    expect(catalog.get(pull.child.id)?.retiredAt).toBeUndefined();
+    expect(busy.logins).toEqual([]);
+    // Not a sub-Sump: refused before any call.
+    expect(await upgradeChild(busy.ctx, busy.parent.id)).toMatchObject({
+      ok: false,
+      step: "check",
+    });
+  });
+
+  it("TEST-000339-sJpO9KMY: Keep Running on Its Own… calls DELETE /children/{id}?mode=detach and retires it from the catalog", async () => {
+    const { ctx, calls, parent, child, logins } = withChild({ ok: true, value: null });
+    const r = await detachChild(ctx, child.id);
+    expect(r).toEqual({ ok: true, id: child.id, parentId: parent.id });
+    expect(calls).toEqual([
+      expect.objectContaining({
+        sump: parent.id,
+        method: "DELETE",
+        path: "/children/ch-5e1a9c03b7d2",
+        query: { mode: "detach" },
+      }),
+    ]);
+    expect(catalog.get(child.id)?.retiredAt).toBeDefined();
+    expect(catalog.childrenOf(parent.id)).toEqual([]);
+    expect(catalog.get(parent.id)?.retiredAt).toBeUndefined();
+    expect(logins).toEqual([]);
+  });
+
+  it("TEST-000339-sJpO9KMY: a refused detach keeps it in the catalog, with the parent's reason", async () => {
+    const { ctx, child } = withChild(refused(403, "only the owner may detach a sub-Sump"));
+    expect(await detachChild(ctx, child.id)).toEqual({
+      ok: false,
+      step: "detach the sub-Sump",
+      message: "only the owner may detach a sub-Sump",
+    });
+    expect(catalog.get(child.id)?.retiredAt).toBeUndefined();
+    expect(ctx.lifecycle.get(child.id)?.state).toBe("active");
   });
 });

@@ -143,6 +143,32 @@ def test_the_add_key_command_lets_a_parent_sump_log_in(tmp_path, monkeypatch, ca
     assert main(["add-key", "--user", "parent-sump"], env) == 1
 
 
+def test_TEST_000334_the_remove_user_command_removes_a_parent_not_the_owner(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """TEST-000334-sJpO9KMY (FR-000334): `remove-user --user NAME` takes the
+    user and every key of theirs away; run again it finds nothing to do and
+    succeeds (FR-000337); the owner and a bad name are refused."""
+    env = {"SUMP_DATA_DIR": str(tmp_path)}
+    monkeypatch.setattr("sys.stdin", io.StringIO(line(new_key())))
+    assert main(["set-owner", "--user", "alice"], env) == 0
+    for _ in range(2):
+        monkeypatch.setattr("sys.stdin", io.StringIO(line(new_key())))
+        assert main(["add-key", "--user", "parent-0123456789ab"], env) == 0
+    capsys.readouterr()
+    assert main(["remove-user", "--user", "parent-0123456789ab"], env) == 0
+    assert capsys.readouterr().out == "parent-0123456789ab removed\n"
+    store = UserStore(tmp_path)
+    assert store.users() == ["alice"] and store.keys("parent-0123456789ab") == []
+    assert main(["remove-user", "--user", "parent-0123456789ab"], env) == 0
+    assert capsys.readouterr().out == "parent-0123456789ab was not a user\n"
+    assert main(["remove-user", "--user", "alice"], env) == 1
+    assert "the owner cannot be removed" in capsys.readouterr().err
+    assert store.owner() == "alice" and len(store.keys("alice")) == 1
+    assert main(["remove-user", "--user", "../owner"], env) == 1
+    assert (tmp_path / "owner").exists()
+
+
 # -- the login and the owner routes ------------------------------------------
 
 

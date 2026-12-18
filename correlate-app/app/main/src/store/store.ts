@@ -376,7 +376,8 @@ export class ProjectStore {
     return this.update(id, (p) => ({
       ...p,
       sumps: [...p.sumps.filter((s) => s.id !== sump.id), sump],
-      selectedSump: p.selectedSump ?? (sump.parent === undefined ? sump.id : null),
+      selectedSump:
+        p.selectedSump ?? (sump.parent === undefined && sump.state !== "orphaned" ? sump.id : null),
     }));
   }
 
@@ -410,8 +411,9 @@ export class ProjectStore {
     const apply = (p: StoreProject): StoreProject => {
       const sumps = change(clone(p.sumps));
       const keep = sumps.some((s) => s.id === p.selectedSump);
-      // A sub-Sump is never selected (br-SUMP-000010 as narrowed for sub-Sumps).
-      const first = sumps.find((s) => s.parent === undefined)?.id ?? null;
+      // A sub-Sump is never selected (br-SUMP-000010 as narrowed for
+      // sub-Sumps), nor an orphaned one, reached by no one (FR-000341-sJpO9KMY).
+      const first = sumps.find((s) => s.parent === undefined && s.state !== "orphaned")?.id ?? null;
       return { ...p, sumps, selectedSump: keep ? p.selectedSump : first };
     };
     const saved = this.committed.projects.find((p) => p.id === id);
@@ -784,7 +786,8 @@ export function projectYaml(project: StoreProject, at: Date): string {
   return stringify(
     {
       schema: "correlate-project",
-      version: 1,
+      // 2 with a sub-Sump, so an older app refuses it (FR-000342-sJpO9KMY).
+      version: project.sumps.some((s) => s.parent !== undefined) ? 2 : 1,
       name: project.name,
       created: project.created,
       deleted: at.toISOString(),

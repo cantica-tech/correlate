@@ -21,6 +21,15 @@ started, in that child's own folder and project only, and removes that
 folder, so nothing is left running and the parent keeps collecting the
 stream. `uninstall_child` takes a child down the same way (FR-000322).
 
+Phase 3 (lifecycle, br-FED-000008, br-FED-000009): `upgrade_child` brings a
+child to the parent's image in its own folder and project, its data volume
+kept (FR-000333); `detach_child` removes the parent's user and marker from
+it, leaving it running on its own (FR-000334). Each step, uninstall
+included, is safe to run again: one that finds its work already done
+succeeds, so a parent that stopped in the middle finishes it at its next
+start (FR-000337). Their failures are `LifecycleError`s, which say whether
+the child's container is still on the host.
+
 Commands go through the transport as argument lists or one `sh -c` script
 built from constants and checked values; keys and files travel as base64,
 which holds no character a shell reads.
@@ -256,6 +265,37 @@ def _checked_place(folder: str, project: str) -> None:
         raise PromoteError("check", f"{project!r} is not a compose project")
 
 
+#: Run in the Sump's container: whether its Redis answers its own `/health`.
+_HEALTH_PROBE = (
+    "import json,urllib.request;"
+    "print(json.load(urllib.request.urlopen('http://127.0.0.1:8765/health'))['redis'])"
+)
+
+
+async def wait_healthy(
+    shell: ShellLike,
+    compose: str,
+    *,
+    health_timeout: float = 60.0,
+    poll: float = 2.0,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> None:
+    """Wait until the Sump of `compose` (a checked compose command) answers
+    its own `/health` with Redis up, asked in its container; `PromoteError`
+    step "wait for the Sump" after `health_timeout` seconds."""
+    waited = 0.0
+    while True:
+        result = await shell.run(
+            ["sh", "-c", f"{compose} exec -T sump python -c {shlex.quote(_HEALTH_PROBE)}"]
+        )
+        if result.returncode == 0 and str(result.stdout).strip() == "True":
+            return
+        if waited >= health_timeout:
+            raise PromoteError("wait for the Sump", "no healthy answer on the host")
+        await sleep(poll)
+        waited += poll
+
+
 async def find_ports(shell: ShellLike, docker: str) -> tuple[int, int]:
     """Free loopback ports on the host for the Sump and its log input: the
     first not listened on nor published by Docker, from 8775 and 5150 up
@@ -343,28 +383,16 @@ async def provision_secondary(
             f"> {folder}/docker-compose.yml",
         )
         await must("start the Sump", f"{compose} up -d")
-        probe = (
-            "import json,urllib.request;"
-            "print(json.load(urllib.request.urlopen('http://127.0.0.1:8765/health'))['redis'])"
-        )
-
-        async def healthy() -> None:
-            waited = 0.0
-            while True:
-                result = await shell.run(
-                    ["sh", "-c", f"{compose} exec -T sump python -c {shlex.quote(probe)}"]
-                )
-                if result.returncode == 0 and str(result.stdout).strip() == "True":
-                    return
-                if waited >= health_timeout:
-                    raise PromoteError("wait for the Sump", "no healthy answer on the host")
-                await sleep(poll)
-                waited += poll
 
         def write_data(name: str, content: str) -> str:
             # Written by the Sump's own user, in its data folder.
             return f"{compose} exec -T sump sh -c " + shlex.quote(
                 f"printf %s {_b64(content)} | base64 -d > {DATA_DIR}/{name}"
+            )
+
+        async def healthy() -> None:
+            await wait_healthy(
+                shell, compose, health_timeout=health_timeout, poll=poll, sleep=sleep
             )
 
         await healthy()
@@ -403,9 +431,10 @@ async def provision_secondary(
     return port, fluent_port
 
 
-class UninstallError(Exception):
-    """An uninstall that failed: the step, why, and whether the child's
-    container is still on the host (FR-000322)."""
+class LifecycleError(Exception):
+    """A step on a child that failed (an uninstall, upgrade or detach,
+    FR-000322, FR-000333, FR-000334): the step, why, and whether the
+    child's container is still on the host."""
 
     def __init__(self, step: str, message: str, container_remains: bool) -> None:
         super().__init__(f"{step}: {message}")
@@ -414,19 +443,138 @@ class UninstallError(Exception):
         self.container_remains = container_remains
 
 
+class UninstallError(LifecycleError):
+    """An uninstall that failed (FR-000322)."""
+
+
+async def _compose(shell: ShellLike, folder: str, project: str) -> tuple[str, str]:
+    """The host's Docker command, and the compose command of a child's own
+    folder and project, both checked (br-FED-000008)."""
+    _checked_place(folder, project)
+    docker = " ".join(shlex.quote(a) for a in await shell.docker_prefix())
+    return docker, f"{docker} compose -f {folder}/docker-compose.yml -p {project}"
+
+
+async def _container_remains(shell: ShellLike, compose: str) -> bool:
+    """Whether the child's container is still on the host (`compose ps -a
+    -q sump`); assumed there when that cannot be asked."""
+    left = await shell.run(["sh", "-c", f"{compose} ps -a -q sump"])
+    return left.returncode != 0 or bool(str(left.stdout).strip())
+
+
 async def uninstall_child(shell: ShellLike, *, folder: str, project: str) -> None:
     """Take a child down in its own folder and compose project, its data
     volume and local images with it, then remove the folder (FR-000322,
-    br-FED-000008, br-SUMP-000004). Raises `UninstallError`, saying whether
-    the child's container is still there (`compose ps -a -q sump`; assumed
-    there when that cannot be asked)."""
-    _checked_place(folder, project)
-    docker = " ".join(shlex.quote(a) for a in await shell.docker_prefix())
-    compose = f"{docker} compose -f {folder}/docker-compose.yml -p {project}"
+    br-FED-000008, br-SUMP-000004). Safe to run again (FR-000337): without
+    its compose file, what is left of its project is taken down by name,
+    and nothing left is no failure. Raises `UninstallError`, saying whether
+    the child's container is still there."""
+    docker, compose = await _compose(shell, folder, project)
     try:
-        await _must(shell, "take the sub-Sump down", f"{compose} down -v --rmi local")
+        await _must(
+            shell,
+            "take the sub-Sump down",
+            f"if [ -f {folder}/docker-compose.yml ]; then {compose} down -v --rmi local; "
+            f'elif [ -n "$({docker} ps -aq '
+            f'--filter label=com.docker.compose.project={project})" ]; '
+            f"then {docker} compose -p {project} down -v --rmi local; fi",
+        )
         await _must(shell, "remove its folder", f"rm -rf {folder}")
     except PromoteError as exc:
-        left = await shell.run(["sh", "-c", f"{compose} ps -a -q sump"])
-        remains = left.returncode != 0 or bool(str(left.stdout).strip())
+        remains = await _container_remains(shell, compose)
         raise UninstallError(exc.step, exc.message, remains) from exc
+
+
+async def upgrade_child(
+    shell: ShellLike,
+    *,
+    image: str,
+    folder: str,
+    project: str,
+    port: int,
+    fluent_port: int,
+    health_timeout: float = 60.0,
+    poll: float = 2.0,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> None:
+    """Bring a child to the parent's `image` (FR-000333, br-FED-000010,
+    Decision 8): in its own folder and compose project only
+    (br-FED-000008), the image got on the host (pulled unless it is there
+    already), the compose file written again with it (same ports, checked
+    loopback-only before it is written, br-SUMP-000009), and the container
+    recreated by `up -d`, its data volume kept (nothing here removes a
+    volume); then waited for until healthy. Run again, it writes the same
+    file and `up -d` finds nothing to change (FR-000337). Raises
+    `LifecycleError` with the step, saying whether the child's container is
+    still there."""
+    if not _IMAGE.match(image):
+        raise LifecycleError("check", f"{image!r} is not an image", True)
+    for name, value in (("port", port), ("log input port", fluent_port)):
+        if not 0 < int(value) < 65536:
+            raise LifecycleError("check", f"{name} {value!r} is not a port", True)
+    docker, compose = await _compose(shell, folder, project)
+    img = shlex.quote(image)
+
+    async def must(step: str, script: str) -> str:
+        return await _must(shell, step, script)
+
+    try:
+        await must(
+            "check the host",
+            f"[ -f {folder}/docker-compose.yml ] || "
+            f"{{ echo 'the sub-Sump is not in {folder}' >&2; exit 1; }}",
+        )
+        await must(
+            "get the Sump's image",
+            f"{docker} image inspect {img} >/dev/null 2>&1 || {docker} pull {img}",
+        )
+        group = (
+            await must(
+                "find the Docker socket's group",
+                f"{docker} run --rm --entrypoint stat -v {DOCKER_SOCKET}:{DOCKER_SOCKET} "
+                f"{img} -c %g {DOCKER_SOCKET}",
+            )
+        ).strip()
+        if not group.isdigit():
+            raise PromoteError(
+                "find the Docker socket's group", f"expected a group ID, got {group[:80]!r}"
+            )
+        text = compose_file(image, int(port), int(group), int(fluent_port))
+        check_compose_loopback(text)
+        # Written beside, then moved over: never half a compose file.
+        await must(
+            "write the compose file",
+            f"printf %s {_b64(text)} | base64 -d > {folder}/docker-compose.yml.new && "
+            f"mv {folder}/docker-compose.yml.new {folder}/docker-compose.yml",
+        )
+        await must("recreate the Sump", f"{compose} up -d")
+        await wait_healthy(shell, compose, health_timeout=health_timeout, poll=poll, sleep=sleep)
+    except PromoteError as exc:
+        remains = await _container_remains(shell, compose)
+        raise LifecycleError(exc.step, exc.message, remains) from exc
+
+
+async def detach_child(shell: ShellLike, *, folder: str, project: str, parent_user: str) -> None:
+    """Leave a child running on its own (FR-000334, br-FED-000009,
+    br-FED-000011): in its own container, through the parent's SSH, in its
+    own folder and project only (br-FED-000008), the parent's user and its
+    keys removed (`users remove-user`, which refuses the owner), then its
+    parent marker deleted, so it is an ordinary Sump owned by its user. The
+    user goes first: stopped between the two, the child has no parent user
+    left rather than a parent user with ordinary rights. Run again, both
+    find nothing to do and succeed (FR-000337). Raises `LifecycleError`
+    with the step, saying whether the child's container is still there."""
+    if not _USER.match(parent_user) or parent_user in {".", ".."}:
+        raise LifecycleError("check", f"parent {parent_user!r} is not a user name", True)
+    _docker, compose = await _compose(shell, folder, project)
+    users = f"{compose} exec -T sump python -m correlate_sump.users"
+    try:
+        await _must(shell, "remove the parent's user", f"{users} remove-user --user {parent_user}")
+        await _must(
+            shell,
+            "remove the parent marker",
+            f"{compose} exec -T sump rm -f {DATA_DIR}/{PARENT_MARKER}",
+        )
+    except PromoteError as exc:
+        remains = await _container_remains(shell, compose)
+        raise LifecycleError(exc.step, exc.message, remains) from exc

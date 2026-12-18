@@ -103,6 +103,14 @@ export interface PanelSump {
   needsUpdate?: boolean;
   /** How a sub-Sump's data reaches its parent, when the parent reports it (design 5.4, 5.5). */
   replication?: ChildReplication;
+  /**
+   * A sub-Sump being updated, detached or uninstalled through its parent:
+   * what is said beside its spinner, "being updated" (FR-000338,
+   * FR-000339-sJpO9KMY; design section 4.3).
+   */
+  busy?: string;
+  /** The host a sub-Sump runs on (FR-000339-sJpO9KMY: named by Keep Running on Its Own…). */
+  host?: string;
 }
 
 /** A loaded project. */
@@ -163,6 +171,10 @@ export interface SumpShownState {
   version?: string | null;
   needsUpdate?: boolean;
   replication?: ChildReplication;
+  /** A sub-Sump its parent is updating, detaching or uninstalling: what is said. */
+  busy?: string;
+  /** The host a sub-Sump runs on. */
+  host?: string;
 }
 
 /** What the workspace asks of the rest of the app. */
@@ -186,6 +198,12 @@ export interface SumpLists {
   events: Named[];
   /** Its data streams a sub-Sump collects: stream ID → the sub-Sump's host (FR-000324-sJpO9KMY). */
   via?: Record<string, string>;
+}
+
+/** A target's host, without its user and brackets. */
+function hostOf(target: string): string {
+  const at = target.lastIndexOf("@");
+  return (at === -1 ? target : target.slice(at + 1)).replace(/^\[|\]$/g, "");
 }
 
 /** Stored and answered, by ID: the stored order, then what the Sump added. */
@@ -274,6 +292,8 @@ export class Workspace {
   private readonly answered = new Map<string, SumpLists>();
   /** Why a Sump could not be asked (its login failed, it is not connected). */
   private readonly problems = new Map<string, string>();
+  /** Sub-Sumps being updated or detached through their parent, this run (FR-000338, FR-000339). */
+  private readonly busy = new Map<string, string>();
 
   constructor(
     readonly store: ProjectStore,
@@ -637,6 +657,7 @@ export class Workspace {
     siblings: readonly StoreSump[] = [],
   ): PanelSump {
     if (s.parent !== undefined) return this.childView(s);
+    if (s.state === "orphaned") return this.orphanView(s);
     // Its sub-Sumps' reports, by the stream each collects.
     const collectors = new Map<string, SumpShownState>();
     for (const c of siblings) {
@@ -691,6 +712,7 @@ export class Workspace {
    */
   private childView(s: StoreSump): PanelSump {
     const live = this.deps.sumpState?.(s.id);
+    const busy = this.busy.get(s.id) ?? (live?.state === "uninstalling" ? live.busy : undefined);
     const state = s.state === "needs-reconnect" ? null : (live?.state ?? "unknown");
     return {
       id: s.id,
@@ -708,19 +730,111 @@ export class Workspace {
       ...(live?.version !== undefined ? { version: live.version } : {}),
       ...(live?.needsUpdate ? { needsUpdate: true } : {}),
       ...(live?.replication ? { replication: live.replication } : {}),
+      ...(busy ? { busy } : {}),
+      ...(live?.host ? { host: live.host } : {}),
     };
   }
 
   /**
+   * An orphaned sub-Sump's view (FR-000341-sJpO9KMY): no parent, no state of
+   * its own (nothing reports it), and the address Reconnect… starts from.
+   */
+  private orphanView(s: StoreSump): PanelSump {
+    return {
+      id: s.id,
+      label: s.label,
+      state: s.state,
+      selected: false,
+      live: null,
+      problem: null,
+      recording: false,
+      stale: false,
+      streams: [],
+      events: [],
+      ...(s.remote ? { remote: { ...s.remote }, host: hostOf(s.remote.target) } : {}),
+    };
+  }
+
+  /**
+   * Mark a sub-Sump busy while its parent updates or detaches it
+   * (FR-000338, FR-000339-sJpO9KMY): shown with a spinner and `what`, on this
+   * run only (the store keeps no mark: the parent finishes or reports an
+   * interrupted step itself, FR-000337-sJpO9KMY). False when it is already busy.
+   */
+  markBusy(id: string, what: string): boolean {
+    if (this.busy.has(id)) return false;
+    this.busy.set(id, what);
+    return true;
+  }
+
+  /** The sub-Sump's busy mark gone. */
+  clearBusy(id: string): void {
+    this.busy.delete(id);
+  }
+
+  /** What a sub-Sump is busy with on this run, if it is. */
+  busyWith(id: string): string | undefined {
+    return this.busy.get(id);
+  }
+
+  /**
+   * A sub-Sump detached (FR-000339-sJpO9KMY): it leaves its project at once,
+   * and the stream it collected on its parent no longer shows "via" (the
+   * parent collects it itself again). False when no project holds it.
+   */
+  detached(id: string): boolean {
+    const owner = this.store.ownerOfSump(id);
+    const stored = owner?.sumps.find((s) => s.id === id);
+    if (!owner || !stored) return false;
+    const stream = this.deps.sumpState?.(id)?.stream;
+    const lists = stored.parent ? this.answered.get(stored.parent) : undefined;
+    if (stream && lists?.via?.[stream]) {
+      const { [stream]: _gone, ...via } = lists.via;
+      this.answered.set(stored.parent as string, { ...lists, via });
+    }
+    this.busy.delete(id);
+    this.store.commitSump(owner.id, id, () => null);
+    return true;
+  }
+
+  /**
+   * An unreachable parent taken out of its project (FR-000341-sJpO9KMY,
+   * br-PROJ-000008): it only leaves the project, nothing is uninstalled; its
+   * sub-Sumps stay, as `orphaned`, with no parent and the address `address`
+   * gives each (for Reconnect…), written at once. Returns the orphans' labels.
+   */
+  takeOutParent(
+    parentId: string,
+    address: (child: string) => StoreSump["remote"] | undefined,
+  ): string[] {
+    const owner = this.store.ownerOfSump(parentId);
+    if (!owner) throw new StoreError("That Sump is not in a project.");
+    const orphans: string[] = [];
+    this.store.commitSumps(owner.id, (sumps) =>
+      sumps.flatMap((s): StoreSump[] => {
+        if (s.id === parentId) return [];
+        if (s.parent !== parentId) return [s];
+        orphans.push(s.label);
+        const { parent: _parent, child: _child, ...rest } = s;
+        const remote = address(s.id);
+        return [{ ...rest, state: "orphaned", ...(remote ? { remote } : {}) }];
+      }),
+    );
+    for (const s of owner.sumps) if (s.parent === parentId) this.busy.delete(s.id);
+    return orphans;
+  }
+
+  /**
    * The Sumps of the loaded panels, in order; sub-Sumps are not asked: they
-   * are monitored through their parent (br-PROJ-000008 as narrowed).
+   * are monitored through their parent (br-PROJ-000008 as narrowed), and
+   * orphaned ones not at all until reconnected (FR-000341-sJpO9KMY).
    */
   panelSumps(): string[] {
     return this.panels().flatMap(
       (id) =>
         this.store
           .get(id)
-          ?.sumps.filter((s) => s.parent === undefined)
+          ?.sumps.filter((s) => s.parent === undefined && s.state !== "orphaned")
           .map((s) => s.id) ?? [],
     );
   }
@@ -906,6 +1020,8 @@ export class Workspace {
       // br-SUMP-000010 as narrowed: its data is its parent's stream.
       if (chosen.parent !== undefined)
         throw new StoreError(`${chosen.label} is a sub-Sump: its data is under its parent.`);
+      if (chosen.state === "orphaned")
+        throw new StoreError(`${chosen.label} is an orphaned sub-Sump: Reconnect… it first.`);
       if (project.selectedSump !== sump) this.setSelectedSump(id, sump);
     }
     this.keep(this.panels(), id);
@@ -1215,11 +1331,17 @@ export class Workspace {
     return `${sump.label} joined ${project.name}; Save keeps it.`;
   }
 
-  /** A Sump that came with an imported project and needs reconnecting, and its project. */
+  /**
+   * A Sump that needs reconnecting, and its project: one that came with an
+   * imported project (REQ-000087-sJpO9KMY), or an orphaned sub-Sump
+   * (FR-000341-sJpO9KMY), reconnected as an ordinary Sump. A sub-Sump still
+   * under its parent is reconnected through the parent, never here.
+   */
   importedSump(id: string): { project: StoreProject; sump: StoreSump } | null {
     for (const project of this.store.list()) {
       const sump = project.sumps.find((s) => s.id === id);
-      if (sump?.state === "needs-reconnect") return { project, sump };
+      if (sump?.parent !== undefined) continue;
+      if (sump?.state === "needs-reconnect" || sump?.state === "orphaned") return { project, sump };
     }
     return null;
   }
@@ -1240,7 +1362,8 @@ export class Workspace {
         if (s.id !== importedId) return [s];
         // Already in this very project: the imported entry only goes.
         if (owner) return [];
-        const { remote: _remote, ...rest } = s;
+        // An orphaned sub-Sump comes back as an ordinary Sump (FR-000341-sJpO9KMY).
+        const { remote: _remote, child: _child, ...rest } = s;
         return [{ ...rest, id: catalogId, label, state: "active" as const }];
       }),
     );
@@ -1259,7 +1382,12 @@ export class Workspace {
     const project = view ? this.store.get(view) : undefined;
     if (!project || this.store.mode !== "writable") return;
     const chosen = project.sumps.find((s) => s.id === id);
-    if (chosen && chosen.parent === undefined && project.selectedSump !== id)
+    if (
+      chosen &&
+      chosen.parent === undefined &&
+      chosen.state !== "orphaned" &&
+      project.selectedSump !== id
+    )
       this.setSelectedSump(project.id, id);
   }
 }

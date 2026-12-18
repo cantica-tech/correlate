@@ -36,7 +36,7 @@ export {
 export { APPEARANCE_CHANGED_EVENT, registerAppearanceIpc } from "./appearance.js";
 export { writeAtomic } from "./atomic.js";
 export { Auditor, probe as probeSump } from "./catalog/audit.js";
-export { ChildReports, childHostState, childrenOf } from "./catalog/children.js";
+export { ChildReports, childAddress, childHostState, childrenOf } from "./catalog/children.js";
 export { FiringsFollower } from "./events/firings.js";
 export { EVENTS_FIRED_EVENT, registerEventsIpc } from "./events/ipc.js";
 export { registerExportIpc } from "./exports/ipc.js";
@@ -54,7 +54,12 @@ export { fetchSumpLog, registerShipIpc } from "./ownlog/ship.js";
 export { registerPickerIpc } from "./picker.js";
 export { registerPreferencesIpc } from "./preferences.js";
 export { readKeyFile, registerProvisionIpc } from "./provision/ipc.js";
-export { uninstallFailure, uninstallSump } from "./provision/manage.js";
+export {
+  detachChild,
+  uninstallFailure,
+  uninstallSump,
+  upgradeChild,
+} from "./provision/manage.js";
 export { reconnectRemote } from "./provision/reconnect.js";
 export { runCommand } from "./provision/runner.js";
 export { connectSsh } from "./provision/ssh.js";

@@ -280,7 +280,8 @@ export type TreeNodeView = TreeFileView | TreeFolderView;
 export interface PanelSumpView {
   id: string;
   label: string;
-  state: "active" | "uninstalling" | "needs-reconnect";
+  /** `orphaned` (FR-000341-sJpO9KMY): a sub-Sump whose parent left the project; no parent any more. */
+  state: "active" | "uninstalling" | "needs-reconnect" | "orphaned";
   selected: boolean;
   /** The lifecycle's state (`active`, `unreachable`, …), if known (Phase 3). */
   live: string | null;
@@ -308,7 +309,14 @@ export interface PanelSumpView {
   needsUpdate?: boolean;
   /** How a sub-Sump's data reaches its parent; absent when the parent does not report it. */
   replication?: ChildReplicationView;
+  /** A sub-Sump its parent is updating, detaching or uninstalling: "being updated" (FR-000338, FR-000339-sJpO9KMY). */
+  busy?: string;
+  /** The host a sub-Sump runs on (FR-000339-sJpO9KMY). */
+  host?: string;
 }
+
+/** What becomes of a sub-Sump when its parent is deleted (FR-000340-sJpO9KMY). */
+export type ChildChoice = "uninstall" | "detach";
 
 /** A Sump's data stream or event (Phase 3, REQ-000069-sJpO9KMY). */
 export interface PanelNamedView {
@@ -373,7 +381,7 @@ export interface StoreAnswer {
   sump?: string | null;
   orphan?: string;
   conflicts?: { id: string; name: string }[];
-  /** `store.remove`: each step of a deletion that failed part-way. */
+  /** `store.remove`, `store.deleteSump` of a parent: each step of a deletion that failed part-way. */
   steps?: { what: string; ok: boolean; message?: string }[];
   /** The explorer's changes: the row made, renamed or moved to. */
   row?: string;
@@ -451,7 +459,8 @@ export interface ShellBridge {
     close(id: string): Promise<StoreAnswer>;
     select(id: string, sump?: string): Promise<StoreAnswer>;
     rename(id: string, name: string): Promise<StoreAnswer>;
-    remove(id: string): Promise<StoreAnswer>;
+    /** Delete a project; `children`: what becomes of each sub-Sump (FR-000340-sJpO9KMY). */
+    remove(id: string, options?: { children?: Record<string, ChildChoice> }): Promise<StoreAnswer>;
     save(id?: string): Promise<StoreAnswer>;
     refresh(): Promise<StoreAnswer>;
     resolve(id: string, choice: "mine" | "disk"): Promise<StoreAnswer>;
@@ -469,8 +478,19 @@ export interface ShellBridge {
     removeNamed?(sump: string, kind: "stream" | "event", id: string): Promise<StoreAnswer>;
     /** Take a file gone from disk out of its project. */
     removeMissing?(id: string): Promise<StoreAnswer>;
-    /** Uninstall a Sump, then take it out of its project (REQ-000071). */
-    deleteSump?(sump: string): Promise<StoreAnswer>;
+    /**
+     * Uninstall a Sump, then take it out of its project (REQ-000071); a
+     * parent's sub-Sumps first, as `children` says (FR-000340-sJpO9KMY);
+     * `takeOut` only takes an unreachable Sump out (FR-000341-sJpO9KMY).
+     */
+    deleteSump?(
+      sump: string,
+      options?: { children?: Record<string, ChildChoice>; takeOut?: boolean },
+    ): Promise<StoreAnswer>;
+    /** Update… a sub-Sump through its parent (FR-000338-sJpO9KMY). */
+    updateChild?(sump: string): Promise<StoreAnswer>;
+    /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339-sJpO9KMY). */
+    detachChild?(sump: string): Promise<StoreAnswer>;
     /** The metric file explorer (REQ-000073-sJpO9KMY). */
     newFolder?(row: string, name: string): Promise<StoreAnswer>;
     renameEntry?(row: string, name: string): Promise<StoreAnswer>;

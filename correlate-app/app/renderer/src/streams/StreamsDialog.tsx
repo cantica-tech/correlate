@@ -4,7 +4,9 @@
  * correlate-app's data streams. Pick a stream, or add one over SSH (the
  * Sump's public key shown, to add to the host's `authorized_keys`); Fetch
  * Sources lists what runs there; OK makes the Sump's followed set exactly
- * the checklist (br-STREAM-000002-sJpO9KMY), and the Sump collects it.
+ * the checklist (br-STREAM-000002-sJpO9KMY), and the Sump collects it; a
+ * stream with a sub-Sump through its parent's `PUT /children/{id}/followed`
+ * (FR-000336-sJpO9KMY).
  */
 import { useEffect, useState } from "react";
 import { Button, Dialog, Switch } from "../components/index.js";
@@ -182,7 +184,8 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
     if (!go) return;
     setBusy(true);
     const wanted = followedFrom(targets, checked);
-    const r = await setFollowed(request, chosen, wanted);
+    // A stream with a sub-Sump is changed through its parent (FR-000336-sJpO9KMY).
+    const r = await setFollowed(request, streams.find((s) => s.id === chosen) ?? chosen, wanted);
     setBusy(false);
     if (!r.ok) return setError(r.message);
     if (sumpId) void bridge.picker?.setLastStream({ sump: sumpId, stream: chosen });

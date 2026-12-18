@@ -45,6 +45,10 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     via: undefined as string | undefined,
     /** The sub-Sump collecting s1's stream is unreachable: its last record's time (design 6). */
     viaSilent: undefined as { dataUntil: number | null } | undefined,
+    /** s1's lifecycle state: "unreachable" when it does not answer (FR-000341-sJpO9KMY). */
+    parentLive: "active",
+    /** Deleting s1 fails part-way through its sub-Sumps (FR-000340-sJpO9KMY). */
+    deleteFails: false,
   };
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
@@ -70,8 +74,8 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
             ? { remote: { target: "ops@box", sshPort: 2222, sumpPort: 8765 } }
             : {}),
           selected: true,
-          live: "active",
-          problem: null,
+          live: opts.parentLive,
+          problem: opts.parentLive === "unreachable" ? "Not answering: timed out" : null,
           recording: false,
           stale: false,
           streams: [
@@ -160,9 +164,29 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       warnings: [],
       open: { files: [], active: null },
     })),
-    deleteSump: vi.fn(async () =>
-      answer({ message: "Uninstalled deploy@host; it left Payments." }),
+    deleteSump: vi.fn(async (_id: string, _options?: unknown) =>
+      opts.deleteFails
+        ? {
+            ok: false,
+            message:
+              "deploy@host was not uninstalled: Uninstall web2 (sub-Sump) through deploy@host failed: refused.",
+            steps: [
+              { what: "Uninstall web1 (sub-Sump) through deploy@host", ok: true },
+              {
+                what: "Uninstall web2 (sub-Sump) through deploy@host",
+                ok: false,
+                message: "refused",
+              },
+            ],
+            view: view(),
+          }
+        : answer({ message: "Uninstalled deploy@host; it left Payments." }),
     ),
+    // Update… and Keep Running on Its Own… (FR-000338, FR-000339-sJpO9KMY).
+    updateChild: vi.fn(async () =>
+      answer({ message: "Updated web1 (sub-Sump) to deploy@host's version; its data was kept." }),
+    ),
+    detachChild: vi.fn(async () => answer({ message: "web1 (sub-Sump) keeps running on its own" })),
     removeNamed: vi.fn(async () => answer()),
     revalidate: vi.fn(async () => answer()),
     addPaths: vi.fn(),
@@ -1187,10 +1211,12 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the tree, and Delete Sub-Sump… (F
     const id = store.seed("Payments", true);
     await mount();
     const entries = await menuOf(`cs:${id}:web1`);
+    // Keep Running on Its Own… came with phase 3 (FR-000339-sJpO9KMY); Delete is still last.
     expect(entries.map((e) => [e.textContent, e.dataset.danger === "true"])).toEqual([
+      ["Keep Running on Its Own…", false],
       ["Delete Sub-Sump…", true],
     ]);
-    await act(async () => entries[0]?.click());
+    await act(async () => entries[entries.length - 1]?.click());
     const dialog = document.querySelector("#dlg-confirm-delete");
     expect(dialog?.textContent).toContain("deploy@host uninstalls web1 (sub-Sump) from its host");
     const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
@@ -1385,5 +1411,230 @@ describe("Phase 2 of hierarchical Sumps: a sub-Sump's replication in the tree (d
     expect(rowOf(`cs:${id}:web1`)?.title).toBe(
       "web1 (sub-Sump): version 0.9.0; last contact 14:05; 4 records refused by its parent",
     );
+  });
+});
+
+describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, a parent's delete, orphans", () => {
+  const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
+  const itemOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"]`);
+  const menuOf = async (id: string) => {
+    await act(async () =>
+      rowOf(id)?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
+      ),
+    );
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+  const labels = (entries: HTMLButtonElement[]) => entries.map((e) => e.textContent);
+  const sub = (id: string, extra: Partial<PanelSumpView> = {}): PanelSumpView => ({
+    id,
+    label: `${id} (sub-Sump)`,
+    state: "active",
+    selected: false,
+    live: "active",
+    problem: null,
+    recording: false,
+    stale: false,
+    streams: [],
+    events: [],
+    parent: "s1",
+    host: id,
+    ...extra,
+  });
+  const dialog = () => document.querySelector<HTMLDialogElement>("#dlg-confirm-delete");
+  const button = (text: string) =>
+    [...(dialog()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === text);
+
+  it("TEST-000338-sJpO9KMY: Update… is on a sub-Sump's menu only while it needs updating and its parent answers", async () => {
+    store.opts.children = [sub("web1", { needsUpdate: true }), sub("web2")];
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(labels(await menuOf(`cs:${id}:web1`))).toEqual([
+      "Update…",
+      "Keep Running on Its Own…",
+      "Delete Sub-Sump…",
+    ]);
+    await act(async () =>
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+    );
+    expect(labels(await menuOf(`cs:${id}:web2`))).not.toContain("Update…");
+    await act(async () =>
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+    );
+    // Its parent does not answer: no Update….
+    store.opts.parentLive = "unreachable";
+    await act(async () => void (await store.refresh()));
+    expect(labels(await menuOf(`cs:${id}:web1`))).not.toContain("Update…");
+  });
+
+  it("TEST-000338-sJpO9KMY: Update… confirms, asks the store (the parent) to update it, then says the result", async () => {
+    store.opts.children = [sub("web1", { needsUpdate: true })];
+    const id = store.seed("Payments", true);
+    await mount();
+    const entries = await menuOf(`cs:${id}:web1`);
+    await act(async () => entries[0]?.click());
+    expect(dialog()?.textContent).toContain(
+      "deploy@host pulls its own image on web1 and recreates web1 (sub-Sump) with it",
+    );
+    expect(dialog()?.textContent).toContain("data is kept");
+    await act(async () => button("Update web1 (sub-Sump)")?.click());
+    await flush();
+    expect(store.updateChild).toHaveBeenCalledWith("web1");
+    expect(said).toContain("Asking deploy@host to update web1 (sub-Sump)…");
+    expect(said).toContain("Updated web1 (sub-Sump) to deploy@host's version; its data was kept.");
+  });
+
+  it("TEST-000338-sJpO9KMY: a sub-Sump being updated is busy: the spinner and what is going on, its actions off", async () => {
+    store.opts.children = [sub("web1", { busy: "being updated", needsUpdate: true })];
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(rowOf(`cs:${id}:web1`)?.textContent).toContain("⏳");
+    // The row's state is in its accessible name.
+    expect(itemOf(`cs:${id}:web1`)?.getAttribute("aria-label")).toMatch(/, being updated/);
+    const entries = await menuOf(`cs:${id}:web1`);
+    expect(entries.every((e) => e.disabled || e.getAttribute("aria-disabled") === "true")).toBe(
+      true,
+    );
+  });
+
+  it("TEST-000339-sJpO9KMY: Keep Running on Its Own… names the sub-Sump, its host and what follows, then detaches it", async () => {
+    store.opts.children = [sub("web1")];
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`cs:${id}:web1`)).find(
+      (e) => e.textContent === "Keep Running on Its Own…",
+    );
+    await act(async () => entry?.click());
+    const text = dialog()?.textContent ?? "";
+    expect(text).toContain("Keep web1 (sub-Sump) running on its own?");
+    expect(text).toContain("web1 (sub-Sump) keeps running on web1, owned by you.");
+    expect(text).toContain("It is no longer fed into deploy@host");
+    expect(text).toContain("web1 (sub-Sump) leaves Payments.");
+    expect(text).toContain("Reconnect… can add it back as an ordinary Sump.");
+    // Cancel first and focused; nothing asked.
+    const buttons = [...(dialog()?.querySelectorAll("button") ?? [])].slice(-2);
+    expect(buttons.map((b) => b.textContent)).toEqual(["Cancel", "Keep web1 (sub-Sump) running"]);
+    await act(async () => buttons[1]?.click());
+    await flush();
+    expect(store.detachChild).toHaveBeenCalledWith("web1");
+    expect(said).toContain("web1 (sub-Sump) keeps running on its own");
+  });
+
+  it("TEST-000340-sJpO9KMY: Delete Log Sump… on a parent lists each sub-Sump, uninstall chosen, keep offered, and sends the choices", async () => {
+    store.opts.children = [sub("web1"), sub("web2")];
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…");
+    await act(async () => entry?.click());
+    const sets = [...(dialog()?.querySelectorAll("fieldset") ?? [])];
+    expect(sets.map((f) => f.querySelector("legend")?.textContent)).toEqual([
+      "web1 (sub-Sump), under deploy@host",
+      "web2 (sub-Sump), under deploy@host",
+    ]);
+    for (const f of sets) {
+      const radios = [...f.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+      expect(radios.map((r) => [r.parentElement?.textContent, r.checked])).toEqual([
+        ["Uninstall it too", true],
+        ["Keep it running on its own", false],
+      ]);
+    }
+    const keep = sets[1]?.querySelector<HTMLInputElement>('input[value="detach"]');
+    await act(async () => keep?.click());
+    await act(async () => button("Delete deploy@host")?.click());
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledWith("s1", {
+      children: { web1: "uninstall", web2: "detach" },
+    });
+  });
+
+  it("TEST-000340-sJpO9KMY: a failure part-way shows the steps done and failed, and what stays", async () => {
+    store.opts.children = [sub("web1"), sub("web2")];
+    store.opts.deleteFails = true;
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…");
+    await act(async () => entry?.click());
+    await act(async () => button("Delete deploy@host")?.click());
+    await flush();
+    const steps = document.querySelector<HTMLDialogElement>("#dlg-delete-steps");
+    expect(steps?.open).toBe(true);
+    expect([...(steps?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual([
+      "✓ Uninstall web1 (sub-Sump) through deploy@host",
+      "✗ Uninstall web2 (sub-Sump) through deploy@host: refused",
+    ]);
+    expect(steps?.textContent).toContain(
+      "deploy@host stays in Payments; the sub-Sumps already handled have left it.",
+    );
+  });
+
+  it("TEST-000340-sJpO9KMY: Delete Project… lists the sub-Sumps with the same choices, before the project's removal", async () => {
+    store.opts.children = [sub("web1")];
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`p:${id}`)).find((e) =>
+      e.textContent?.startsWith("Delete Project…"),
+    );
+    await act(async () => entry?.click());
+    expect(dialog()?.textContent).toContain("deploy@host's sub-Sumps are handled first");
+    const keep = dialog()?.querySelector<HTMLInputElement>('fieldset input[value="detach"]');
+    expect(
+      dialog()?.querySelector<HTMLInputElement>('fieldset input[value="uninstall"]')?.checked,
+    ).toBe(true);
+    await act(async () => keep?.click());
+    await act(async () => button("Delete Payments")?.click());
+    await flush();
+    expect(store.remove).toHaveBeenCalledWith(id, { children: { web1: "detach" } });
+  });
+
+  it("TEST-000341-sJpO9KMY: an unreachable parent is only taken out; the dialog says its sub-Sumps stay orphaned", async () => {
+    store.opts.children = [sub("web1", { live: "unknown" })];
+    store.opts.parentLive = "unreachable";
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…");
+    await act(async () => entry?.click());
+    expect(dialog()?.textContent).toContain("deploy@host does not answer");
+    expect(dialog()?.textContent).toContain(
+      "stay in Payments as orphaned sub-Sumps: web1 (sub-Sump)",
+    );
+    expect(dialog()?.querySelector("fieldset")).toBeNull();
+    await act(async () => button("Remove deploy@host")?.click());
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledWith("s1", { takeOut: true });
+  });
+
+  it("TEST-000341-sJpO9KMY: orphaned sub-Sumps are in an Orphaned Sub-Sumps group, with Reconnect… and Remove from Project only", async () => {
+    const { parent: _p, ...orphan } = sub("web1", {
+      state: "orphaned",
+      live: null,
+      remote: { target: "ops@web1", sshPort: 22, sumpPort: 8775 },
+    });
+    store.opts.children = [orphan];
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(rowOf(`p:${id}/orphans`)?.textContent).toContain("Orphaned Sub-Sumps");
+    // Not under Log Sumps, nor under its old parent.
+    expect(itemOf(`s:${id}:web1`)).toBeNull();
+    expect(itemOf(`cs:${id}:web1`)).toBeNull();
+    expect(rowOf(`os:${id}:web1`)?.textContent).toContain("⚠");
+    const entries = await menuOf(`os:${id}:web1`);
+    expect(entries.map((e) => [e.textContent, e.dataset.danger === "true"])).toEqual([
+      ["Reconnect…", false],
+      ["Remove from Project", true],
+    ]);
+    await act(async () => entries[0]?.click());
+    const reconnect = document.querySelector<HTMLDialogElement>("#dlg-reconnect-sump");
+    expect(reconnect?.open).toBe(true);
+    expect(reconnect?.textContent).toContain("Its parent left the project");
+    expect(reconnect?.querySelector<HTMLInputElement>("input")?.value).toBe("ops@web1");
+    await act(async () =>
+      [...(reconnect?.querySelectorAll("button") ?? [])]
+        .find((b) => b.textContent === "Cancel")
+        ?.click(),
+    );
+    const again = await menuOf(`os:${id}:web1`);
+    await act(async () => again[1]?.click());
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledWith("web1");
   });
 });

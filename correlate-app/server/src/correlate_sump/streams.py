@@ -290,9 +290,18 @@ class StreamKind(Protocol):
 class StreamRegistry:
     """Every plugin's data streams, in one store, the stream rules held for all."""
 
-    def __init__(self, path: Path, owner: Callable[[], str | None]) -> None:
+    def __init__(
+        self,
+        path: Path,
+        owner: Callable[[], str | None],
+        parent_user: Callable[[], str | None] | None = None,
+    ) -> None:
         self._path = path
         self._owner = owner
+        #: On a sub-Sump, its parent's user (`parent.json`'s `parent_user`),
+        #: who may see every stream and change "self"'s followed set and
+        #: pause (br-FED-000011, FR-000335); None elsewhere.
+        self._parent_user = parent_user
         self._store: StreamStore | None = None
         self._kinds: list[StreamKind] = []
 
@@ -338,14 +347,34 @@ class StreamRegistry:
         before (br-STREAM-000006-sJpO9KMY)."""
         return self.store().creator(stream_id) or self.owner()
 
+    def parent_user(self) -> str | None:
+        """This Sump's parent's user when it is a sub-Sump (br-FED-000011,
+        FR-000335), else None; a failure to tell names no one."""
+        if self._parent_user is None:
+            return None
+        try:
+            return self._parent_user()
+        except Exception:  # noqa: BLE001 - an unreadable marker gives no one rights
+            return None
+
+    def is_parent(self, user: str | None) -> bool:
+        """Whether `user` is this sub-Sump's parent (br-FED-000011, FR-000335)."""
+        return user is not None and user == self.parent_user()
+
     def may_see(self, stream_id: str, user: str | None) -> bool:
-        """Shared, or the caller its creator or the owner (br-STREAM-000007)."""
-        if not self.store().private(stream_id):
+        """Shared, or the caller its creator or the owner (br-STREAM-000007);
+        every stream, private ones too, for a sub-Sump's parent, which
+        replicates them all (br-FED-000011, FR-000335)."""
+        if not self.store().private(stream_id) or self.is_parent(user):
             return True
         return user is not None and user in (self.creator(stream_id), self.owner())
 
     def may_change(self, stream_id: str, user: str | None) -> bool:
-        """The caller is its creator or the owner (br-STREAM-000008)."""
+        """The caller is its creator or the owner (br-STREAM-000008); a
+        sub-Sump's parent may change "self" (its followed set and pause,
+        the session guard refusing it anything else, br-FED-000011, FR-000335)."""
+        if stream_id == SELF_ID and self.is_parent(user):
+            return True
         return user is not None and user in (self.creator(stream_id), self.owner())
 
     def source_hidden(self, source: str, user: str | None) -> bool | None:

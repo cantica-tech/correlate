@@ -656,8 +656,8 @@ async def test_TEST_000327_one_supervised_task_steps_the_children_due(
     world: World, monkeypatch
 ) -> None:
     """TEST-000327-sJpO9KMY (br-PLUGIN-000006): the plugin registers
-    "replication" as a background task beside "collection"; a tick steps
-    only the children whose step is due."""
+    "replication" as a background task beside "collection" (and
+    "lifecycle", FR-000337); a tick steps only the children whose step is due."""
     registered: dict[str, Any] = {}
 
     class Manager:
@@ -668,7 +668,7 @@ async def test_TEST_000327_one_supervised_task_steps_the_children_due(
 
     plugin = await _plugin(world, monkeypatch)
     plugin.register_background_task(Manager())
-    assert set(registered) == {"collection", "replication"}
+    assert set(registered) == {"collection", "replication", "lifecycle"}
     [rep] = plugin.replicators(world.adapter)
     await world.add("web", "log", CUT_MS + 1, text="a")
     clock = [0.0]
@@ -679,3 +679,40 @@ async def test_TEST_000327_one_supervised_task_steps_the_children_due(
     clock[0] = 5.0
     await task.tick()
     assert [r["text"] for _, r in await world.stored("web")] == ["a"]
+
+
+async def test_TEST_000336_the_parent_sets_self_s_followed_set_on_a_real_child(
+    world: World,
+) -> None:
+    """TEST-000336-sJpO9KMY, TEST-000335-sJpO9KMY (br-FED-000011): on the
+    real child app marked with `parent.json`, the parent's own client
+    (logged in with its key as its user there) sets `self`'s followed set
+    and pauses it, and is refused 403 anything else (adding a stream)."""
+    marker = {"parent_user": PARENT_USER, "parent_id": "0123456789ab"}
+    (world.data_dir.parent / "child" / "parent.json").write_text(json.dumps(marker))
+    client = world.link.client
+    put = await client.request(
+        "PUT", "/streams/self/followed", json={"containers": ["web"], "services": []}
+    )
+    assert put.status_code == 200, put.text
+    assert put.json() == {"containers": ["web"], "services": []}
+    paused = await client.request("PUT", "/streams/self/paused", json={"paused": True})
+    assert paused.status_code == 200
+    refused = await client.request("POST", "/streams", json={"kind": "self"})
+    assert refused.status_code == 403
+
+
+async def test_TEST_000334_the_parent_logs_out_of_a_real_child(world: World) -> None:
+    """TEST-000334-sJpO9KMY: before detaching, the parent ends its session
+    on the child: its token is revoked there and forgotten here; with no
+    token, logging out asks nothing."""
+    client = world.link.client
+    assert (await client.request("GET", "/streams")).status_code == 200
+    token = client._token
+    assert token is not None
+    await client.logout()
+    assert client._token is None
+    async with httpx.AsyncClient(transport=client._transport, base_url="http://child") as http:
+        answer = await http.get("/streams", headers={"Authorization": f"Bearer {token}"})
+    assert answer.status_code == 401
+    await client.logout()

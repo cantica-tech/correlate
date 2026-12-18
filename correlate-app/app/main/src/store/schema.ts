@@ -10,6 +10,9 @@
  * and `child` (the parent's id for it). A sub-Sump is in its parent's
  * project, its parent has no parent, and it is never a project's selected
  * Sump. A version-1 store reads as version 2 with nothing else changed.
+ * The state `orphaned` (FR-000341-sJpO9KMY) is part of version 2, as the
+ * design's section 9.4 lists it: a sub-Sump whose parent left the project,
+ * kept with no parent.
  *
  * Pure: reading and writing the text. Reading is strict: anything that is
  * not a version-1 or version-2 store is refused with the reason, and a
@@ -43,8 +46,13 @@ export interface Named {
   name: string;
 }
 
-/** Where a Sump is in its life in the store (br-SUMP-000004: `uninstalling` before it goes). */
-export type SumpState = "active" | "uninstalling" | "needs-reconnect";
+/**
+ * Where a Sump is in its life in the store (br-SUMP-000004: `uninstalling`
+ * before it goes). `orphaned` (FR-000341-sJpO9KMY): a sub-Sump whose parent
+ * was taken out of the project while unreachable; it has no parent any more,
+ * keeps running on its host, and is reached again only by Reconnect….
+ */
+export type SumpState = "active" | "uninstalling" | "needs-reconnect" | "orphaned";
 
 /** A Sump of a project: the catalog's ID; its keys stay in the vault. */
 export interface StoreSump {
@@ -56,7 +64,8 @@ export interface StoreSump {
   events: Named[];
   /**
    * Where an imported Sump runs, for Reconnect… (REQ-000074-sJpO9KMY): its
-   * SSH target (`user@host`), SSH port and HTTP port; never a key.
+   * SSH target (`user@host`), SSH port and HTTP port; never a key. An
+   * orphaned sub-Sump's, as its lost parent last reported it (FR-000341-sJpO9KMY).
    */
   remote?: SumpRemote;
   /**
@@ -242,7 +251,7 @@ export function remote(value: unknown, what: string): SumpRemote {
   };
 }
 
-const SUMP_STATES: readonly SumpState[] = ["active", "uninstalling", "needs-reconnect"];
+const SUMP_STATES: readonly SumpState[] = ["active", "uninstalling", "needs-reconnect", "orphaned"];
 
 function project(value: unknown, n: number): StoreProject {
   const p = obj(value, `project ${n}`);
@@ -296,14 +305,17 @@ function project(value: unknown, n: number): StoreProject {
  * Why a project's Sumps break the hierarchy (FR-000323-sJpO9KMY,
  * br-PROJ-000004): a sub-Sump whose parent is not in the same project, a
  * parent that itself has a parent, a sub-Sump without its ID at the parent
- * (or that ID on a Sump with no parent), or a selected Sump that has a
- * parent. `undefined` when there is none.
+ * (or that ID on a Sump with no parent), a selected Sump that has a
+ * parent, or an orphaned sub-Sump that still has a parent (FR-000341-sJpO9KMY:
+ * orphaned means its parent is gone). `undefined` when there is none.
  */
 export function hierarchyProblem(
   project: Pick<StoreProject, "name" | "sumps" | "selectedSump">,
 ): string | undefined {
   const byId = new Map(project.sumps.map((s) => [s.id, s]));
   for (const s of project.sumps) {
+    if (s.state === "orphaned" && s.parent !== undefined)
+      return `${project.name}'s Sump ${s.label} is orphaned but has a parent`;
     if (s.parent === undefined) {
       if (s.child !== undefined)
         return `${project.name}'s Sump ${s.label} has a child id but no parent`;

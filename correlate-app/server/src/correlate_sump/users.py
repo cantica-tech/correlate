@@ -15,7 +15,10 @@ rewritten (the lesson of cttc BUG-000011-uKKrzikI).
 
 There is no route to claim a Sump: `python -m correlate_sump.users set-owner
 --user NAME`, with the owner's public key on standard input, run inside the
-container (by provisioning, in Phase 3), sets the owner.
+container (by provisioning, in Phase 3), sets the owner. `add-key --user
+NAME` gives a user a key the same way (a parent Sump on its sub-Sump), and
+`remove-user --user NAME` takes a user and every key of theirs away (a parent
+detaching its sub-Sump, FR-000334-sJpO9KMY); the owner cannot be removed.
 """
 
 from __future__ import annotations
@@ -124,6 +127,21 @@ class UserStore:
         else:
             self._keys_file(user).unlink()
 
+    def remove_user(self, user: str) -> bool:
+        """Remove `user` and every key of theirs (FR-000334-sJpO9KMY: a parent
+        detaching its sub-Sump removes its own user there); whether there
+        was such a user. One that is not there is no error, so a detach run
+        again finds its work done (FR-000337-sJpO9KMY). The owner is
+        refused (`UserError`): a Sump always keeps its owner."""
+        check_user_name(user)
+        if user == self.owner():
+            raise UserError("the owner cannot be removed")
+        path = self._keys_file(user)
+        if not path.exists():
+            return False
+        path.unlink()
+        return True
+
     def set_owner(self, user: str, line: str, replace: bool = False) -> PublicKey:
         """Make `user` the owner, with this public key; a different owner is
         replaced only when `replace` is true."""
@@ -169,7 +187,9 @@ class UserStore:
 
 
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
-    """`set-owner --user NAME [--replace]` (public key on standard input), or `list`."""
+    """`set-owner --user NAME [--replace]` or `add-key --user NAME` (public
+    key on standard input), `remove-user --user NAME` (FR-000334-sJpO9KMY),
+    or `list`."""
     parser = argparse.ArgumentParser(prog="python -m correlate_sump.users")
     sub = parser.add_subparsers(dest="command", required=True)
     owner = sub.add_parser("set-owner", help="make NAME the owner, with the key on stdin")
@@ -179,6 +199,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     # A secondary Sump's parent, as a user (br-FED-000001-sJpO9KMY, REQ-000052).
     add = sub.add_parser("add-key", help="give NAME the key on stdin")
     add.add_argument("--user", required=True)
+    # A sub-Sump's parent, removed when it detaches it (FR-000334-sJpO9KMY).
+    remove = sub.add_parser("remove-user", help="remove NAME and every key of theirs")
+    remove.add_argument("--user", required=True)
     args = parser.parse_args(argv)
     store = UserStore(data_dir_from_env(os.environ if env is None else env))
     try:
@@ -188,6 +211,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
         elif args.command == "add-key":
             key = store.add_key(args.user, sys.stdin.read().strip())
             print(f"{args.user} may log in ({key.type} {key.fingerprint})")
+        elif args.command == "remove-user":
+            removed = store.remove_user(args.user)
+            print(f"{args.user} removed" if removed else f"{args.user} was not a user")
         else:
             owner_name = store.owner()
             for user in store.users():

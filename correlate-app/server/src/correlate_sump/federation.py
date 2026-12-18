@@ -15,6 +15,14 @@ with this Sump's history, and the stream says why (`GET /streams/{id}/secondary`
 A sub-Sump knows it is one by the marker its parent wrote into its data
 folder at creation (`parent.json`, br-FED-000006, FR-000320): `read_parent`
 reads it, for `GET /federation/info` and to refuse making a sub-Sump of its own.
+
+The user the marker names (`parent_user`) is a narrow user there
+(br-FED-000011, FR-000335): `parent_may` is the one list of what it may ask,
+checked once for every request by the session guard (`app.SessionGuard`),
+so no route, a plugin's included, can forget it. It may read (any `GET` or
+`HEAD`; the owner-only reads still refuse it), set "self"'s followed set and
+pause it, and log out; anything else is refused 403. What it may see is the
+stream registry's rule (every stream, private ones included).
 """
 
 from __future__ import annotations
@@ -27,6 +35,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from correlate_sump.users import USER_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +67,34 @@ def read_parent(data_dir: Path) -> dict[str, Any] | None:
         logger.warning("federation: %s cannot be read", path)
         return {}
     return found if isinstance(found, dict) else {}
+
+
+def parent_user(data_dir: Path) -> str | None:
+    """The parent's user name of the sub-Sump whose data folder is
+    `data_dir` (br-FED-000011, FR-000335): `parent.json`'s `parent_user`
+    when it is a valid user name, else None (no marker, or none named)."""
+    marker = read_parent(data_dir)
+    user = marker.get("parent_user") if marker else None
+    return user if isinstance(user, str) and USER_NAME.match(user) else None
+
+
+#: What a sub-Sump's parent may ask beyond reading (br-FED-000011, FR-000335).
+PARENT_WRITES = frozenset(
+    {
+        ("PUT", "/streams/self/followed"),
+        ("PUT", "/streams/self/paused"),
+        ("POST", "/session/logout"),
+    }
+)
+#: What a sub-Sump's parent is told for anything else.
+PARENT_REFUSAL = "a parent Sump may only read here, and follow or pause this Sump's own host"
+
+
+def parent_may(method: str, path: str) -> bool:
+    """Whether a sub-Sump's parent may make this request (br-FED-000011,
+    FR-000335): any read (`GET`, `HEAD`), "self"'s followed set and pause,
+    and logging out. A route's own checks still apply after this one."""
+    return method in ("GET", "HEAD") or (method, path) in PARENT_WRITES
 
 
 @dataclass

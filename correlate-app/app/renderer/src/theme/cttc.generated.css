@@ -1140,6 +1140,20 @@
 .pn-steps {
   padding-left: 18px;
 }
+/* A sub-Sump's choice when its parent is deleted (FR-000340-sJpO9KMY):
+   "Uninstall it too" or "Keep it running on its own", side by side. */
+.pn-child-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 6px 0;
+  padding: 4px 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.pn-child-choice legend {
+  padding: 0 4px;
+}
 #ctxmenu button[data-danger="true"] {
   color: var(--critical);
 }

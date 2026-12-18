@@ -18,6 +18,14 @@
  * each step. Actions that open a dialog run in the window showing the live
  * view, on the node's Sump (`onNode`); Close Data Stream and Delete Event…
  * are asked of the Sump from here.
+ *
+ * Hierarchical Sumps, phase 3 (FR-000338 to FR-000341-sJpO9KMY): a
+ * sub-Sump's Update… (only while it needs updating and its parent answers)
+ * and Keep Running on Its Own…; Delete Log Sump… and Delete Project… on a
+ * parent list each sub-Sump with "Uninstall it too" (chosen) or "Keep it
+ * running on its own"; an unreachable parent is only taken out, its
+ * sub-Sumps then shown in an Orphaned Sub-Sumps group with Reconnect… and
+ * Remove from Project.
  */
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, ContextMenu, Dialog, type MenuEntry } from "../../components/index.js";
@@ -26,6 +34,7 @@ import { Icon, type IconName } from "../../icons/Icon.js";
 import { clock } from "../../logs/api.js";
 import { pauseStream } from "../../streams/api.js";
 import type {
+  ChildChoice,
   PanelNamedView,
   PanelSumpView,
   PanelView,
@@ -98,24 +107,43 @@ interface Confirming {
   title: string;
   steps: string[];
   button: string;
-  run: () => Promise<void>;
+  /** Run once confirmed, with what was chosen for each sub-Sump listed (FR-000340-sJpO9KMY). */
+  run: (choices: Record<string, ChildChoice>) => Promise<void>;
   /** The row the focus goes back to on Cancel. */
   back: string;
+  /**
+   * Sub-Sumps of a parent being deleted, each with "Uninstall it too"
+   * (chosen) or "Keep it running on its own" (FR-000340-sJpO9KMY).
+   */
+  children?: { id: string; label: string; parent: string }[];
+  /** The confirming button's look: red for what removes, blue otherwise (Update…). */
+  kind?: "danger" | "primary";
+}
+
+/** A deletion's steps that did not all succeed, and what stays. */
+interface FailedSteps {
+  name: string;
+  steps: NonNullable<StoreAnswer["steps"]>;
+  /** What is said under the steps: what stays. */
+  note: string;
 }
 
 /**
  * The project a row is in: `p:<id>`, `p:<id>/…`, and `<kind>:<id>:…` for a
  * Sump (`s`), its Data Streams (`ds`), Events (`es`) and Sub-Sumps (`ss`)
- * nodes, a sub-Sump (`cs`), a stream (`st`), an event (`ev`), a folder (`f`)
- * or a file (`m`, `x`).
+ * nodes, a sub-Sump (`cs`), an orphaned sub-Sump (`os`, FR-000341-sJpO9KMY),
+ * a stream (`st`), an event (`ev`), a folder (`f`) or a file (`m`, `x`).
  */
 export function projectOfRow(row: string): string | null {
-  const m = /^(?:p:([^/]+)|(?:s|ds|es|ss|cs|st|ev|f|m|x):([^:]+):)/.exec(row);
+  const m = /^(?:p:([^/]+)|(?:s|ds|es|ss|cs|os|st|ev|f|m|x):([^:]+):)/.exec(row);
   return m ? (m[1] ?? m[2] ?? null) : null;
 }
 
-/** A Sump node's kind: the Sump, its groups, a stream or event, a sub-Sump (FR-000324-sJpO9KMY). */
-export type SumpRowKind = "s" | "ds" | "es" | "ss" | "cs" | "st" | "ev";
+/**
+ * A Sump node's kind: the Sump, its groups, a stream or event, a sub-Sump
+ * (FR-000324-sJpO9KMY), an orphaned sub-Sump (FR-000341-sJpO9KMY).
+ */
+export type SumpRowKind = "s" | "ds" | "es" | "ss" | "cs" | "os" | "st" | "ev";
 
 /**
  * A Sump node's parts: its kind, project, Sump, and stream or event ID. For
@@ -125,7 +153,7 @@ export type SumpRowKind = "s" | "ds" | "es" | "ss" | "cs" | "st" | "ev";
 export function sumpRow(
   row: string,
 ): { kind: SumpRowKind; project: string; sump: string; item?: string } | null {
-  const m = /^(s|ds|es|ss|cs|st|ev):([^:]+):([^:]+)(?::(.+))?$/.exec(row);
+  const m = /^(s|ds|es|ss|cs|os|st|ev):([^:]+):([^:]+)(?::(.+))?$/.exec(row);
   if (!m) return null;
   const [, kind, project, sump, item] = m;
   return {
@@ -161,11 +189,13 @@ function sumpMark(s: PanelSumpView): { mark?: string; state?: string } {
 /**
  * A sub-Sump's mark and state (FR-000324-sJpO9KMY), with the sidebar's marks:
  * none when active; ⚠ grey with the parent's reason when unreachable; the
- * spinner while provisioning or uninstalling; grey "unknown" while its
- * parent does not answer.
+ * spinner while provisioning, uninstalling, or being updated or detached
+ * (FR-000338, FR-000339-sJpO9KMY); grey "unknown" while its parent does not
+ * answer.
  */
 export function childMark(s: PanelSumpView): { mark?: string; state?: string; muted?: boolean } {
   if (s.state === "uninstalling") return { mark: "⏳", state: "uninstalling" };
+  if (s.busy) return { mark: "⏳", state: s.busy };
   if (s.state === "needs-reconnect")
     return { mark: "⚠", state: "needs reconnecting, through its parent", muted: true };
   if (s.live === "provisioning") return { mark: "⏳", state: "provisioning" };
@@ -332,6 +362,34 @@ function subSumpsGroup(panel: PanelView, parent: PanelSumpView): TreeItem[] {
   ];
 }
 
+/** What an orphaned sub-Sump's node says (FR-000341-sJpO9KMY). */
+export const ORPHANED_STATE =
+  "orphaned: its parent left the project; it keeps running on its host, and Reconnect… adds it back as an ordinary Sump";
+
+/**
+ * A project's Orphaned Sub-Sumps group (FR-000341-sJpO9KMY): the sub-Sumps
+ * of a parent taken out while unreachable; none when it has none.
+ */
+function orphansGroup(panel: PanelView): TreeItem[] {
+  const orphans = panel.sumps.filter((s) => s.state === "orphaned");
+  if (orphans.length === 0) return [];
+  return [
+    {
+      id: `p:${panel.id}/orphans`,
+      icon: "sidebar-sources",
+      label: "Orphaned Sub-Sumps",
+      children: orphans.map((s) => ({
+        id: `os:${panel.id}:${s.id}`,
+        icon: "sump" as const,
+        label: s.label,
+        mark: "⚠",
+        state: ORPHANED_STATE,
+        muted: true,
+      })),
+    },
+  ];
+}
+
 /** A project's tree. */
 function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[] {
   return [
@@ -348,7 +406,7 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
           icon: "sidebar-sources",
           label: "Log Sumps",
           children: panel.sumps
-            .filter((s) => s.parent === undefined)
+            .filter((s) => s.parent === undefined && s.state !== "orphaned")
             .map((s) => ({
               id: `s:${panel.id}:${s.id}`,
               icon: "sump" as const,
@@ -382,6 +440,7 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
               ],
             })),
         },
+        ...orphansGroup(panel),
         {
           id: `p:${panel.id}/metrics`,
           icon: "sidebar-metrics",
@@ -434,10 +493,9 @@ export function ProjectsArea({
   const [naming, setNaming] = useState<Naming>(null);
   const [menu, setMenu] = useState<{ row: string; x: number; y: number } | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
-  const [failedSteps, setFailedSteps] = useState<{
-    name: string;
-    steps: NonNullable<StoreAnswer["steps"]>;
-  } | null>(null);
+  const [failedSteps, setFailedSteps] = useState<FailedSteps | null>(null);
+  /** What the open confirmation has chosen for each sub-Sump it lists (FR-000340-sJpO9KMY). */
+  const [choices, setChoices] = useState<Record<string, ChildChoice>>({});
   const [conflicts, setConflicts] = useState<{ id: string; name: string }[]>([]);
   /** Reconnect…'s imported Sump (REQ-000087-sJpO9KMY). */
   const [reconnecting, setReconnecting] = useState<PanelSumpView | null>(null);
@@ -731,13 +789,29 @@ export function ProjectsArea({
     if (!writable) return say(why);
     setNaming({ kind: "rename", id });
   };
-  /** Delete Project…: its recording, its Sumps' uninstalls and its metrics, in order (ADR-000004). */
+  /** Open a confirmation; its sub-Sumps start with "Uninstall it too" chosen (FR-000340-sJpO9KMY). */
+  const confirm = (c: Confirming) => {
+    setChoices(Object.fromEntries((c.children ?? []).map((x) => [x.id, "uninstall" as const])));
+    setConfirming(c);
+  };
+  /** A parent's sub-Sumps, as a confirmation lists them (FR-000340-sJpO9KMY). */
+  const childrenOf = (panel: PanelView, parent: PanelSumpView) =>
+    panel.sumps
+      .filter((c) => c.parent === parent.id)
+      .map((c) => ({ id: c.id, label: c.label, parent: parent.label }));
+  /**
+   * Delete Project…: its recording, its Sumps' uninstalls (each parent's
+   * sub-Sumps first, as chosen, FR-000340-sJpO9KMY) and its metrics, in
+   * order (ADR-000004).
+   */
   const askDelete = (id: string) => {
     if (!writable) return say(why);
     const panel = view?.panels.find((p) => p.id === id);
     if (!panel) return;
     const externals = countExternal(panel.metrics);
-    setConfirming({
+    const tops = panel.sumps.filter((s) => s.parent === undefined);
+    const children = tops.flatMap((s) => childrenOf(panel, s));
+    confirm({
       title: `Delete ${panel.name}?`,
       steps: [
         ...panel.sumps
@@ -745,10 +819,16 @@ export function ProjectsArea({
           .map(
             (s) => `The recording on ${s.label} stops and is saved into ${panel.name}'s Metrics.`,
           ),
-        ...panel.sumps.map(
-          (s) =>
-            `${s.label} is uninstalled from its host: its containers, image and data are removed.`,
-        ),
+        ...tops.flatMap((s) => [
+          ...(childrenOf(panel, s).length > 0
+            ? [
+                `${s.label}'s sub-Sumps are handled first, in turn, through ${s.label}, as chosen below; if one fails, nothing after it runs and the project stays.`,
+              ]
+            : []),
+          s.state === "orphaned"
+            ? `${s.label} leaves the project; it keeps running on its host.`
+            : `${s.label} is uninstalled from its host: its containers, image and data are removed.`,
+        ]),
         `Its metrics are kept, with its definition, in Orphaned metrics, in a folder named “${panel.name} (deleted …)”.`,
         ...(externals > 0
           ? [
@@ -758,40 +838,154 @@ export function ProjectsArea({
         "The project leaves the project store.",
       ],
       button: `Delete ${panel.name}`,
-      run: () => remove(panel),
+      run: (chosen) => remove(panel, children.length > 0 ? chosen : {}),
       back: `p:${panel.id}`,
+      ...(children.length > 0 ? { children } : {}),
     });
   };
-  /** Delete Log Sump…: its recording saved, then uninstalled, then out of the project. */
+  /**
+   * Delete Log Sump…: its recording saved, then uninstalled, then out of the
+   * project. A parent's sub-Sumps first, each uninstalled or kept running on
+   * its own, as chosen (FR-000340-sJpO9KMY); an unreachable parent only
+   * leaves, its sub-Sumps staying as orphaned (FR-000341-sJpO9KMY).
+   */
   const askDeleteSump = (panel: PanelView, sump: PanelSumpView) => {
     if (!writable) return say(why);
     if (sump.state === "uninstalling") return say(`${sump.label} is already being uninstalled.`);
     const imported = sump.state === "needs-reconnect";
-    setConfirming({
+    const children = childrenOf(panel, sump);
+    const back = `s:${panel.id}:${sump.id}`;
+    if (!imported && children.length > 0 && sump.live === "unreachable") {
+      const names = children.map((c) => c.label).join(", ");
+      return confirm({
+        title: `Remove ${sump.label} from ${panel.name}?`,
+        steps: [
+          `${sump.label} does not answer, so nothing can be uninstalled through it: it only leaves ${panel.name}.`,
+          `Its sub-Sumps stay in ${panel.name} as orphaned sub-Sumps: ${names}. Each keeps running on its host; Reconnect… adds it back as an ordinary Sump, and Remove from Project takes it out.`,
+        ],
+        button: `Remove ${sump.label}`,
+        run: async () => {
+          if (!store?.deleteSump) return say("Removing a Sump is not available here.");
+          const answer = await store.deleteSump(sump.id, { takeOut: true });
+          setView(answer.view);
+          if (answer.message) say(answer.message);
+          focusRow(answer.ok ? `p:${panel.id}/sumps` : back);
+        },
+        back,
+      });
+    }
+    confirm({
       title: `Delete ${sump.label}?`,
       steps: imported
         ? [
             `${sump.label} came in with an imported project and was never connected here, so nothing is uninstalled from its host.`,
+            ...(children.length > 0
+              ? [`Its sub-Sumps, never connected here either, leave with it.`]
+              : []),
             `${sump.label} leaves ${panel.name}.`,
           ]
         : [
             ...(sump.recording
               ? [`The recording on ${sump.label} stops and is saved into ${panel.name}'s Metrics.`]
               : []),
-            `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed.`,
+            ...(children.length > 0
+              ? [
+                  `Each sub-Sump below is handled first, in turn, through ${sump.label}: uninstalled, or kept running on its own, as chosen.`,
+                ]
+              : []),
+            `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed${children.length > 0 ? ", only once every sub-Sump is done" : ""}.`,
             `${sump.label} leaves ${panel.name}.`,
           ],
       button: `Delete ${sump.label}`,
-      run: async () => {
+      run: async (chosen) => {
         if (!store?.deleteSump) return say("Deleting a Sump is not available here.");
         if (!imported) say(`Uninstalling ${sump.label}…`);
-        const answer = await store.deleteSump(sump.id);
+        const answer =
+          !imported && children.length > 0
+            ? await store.deleteSump(sump.id, { children: chosen })
+            : await store.deleteSump(sump.id);
         setView(answer.view);
         if (answer.message) say(answer.message);
-        focusRow(answer.ok ? `p:${panel.id}/sumps` : `s:${panel.id}:${sump.id}`);
+        if (!answer.ok && answer.steps)
+          setFailedSteps({
+            name: sump.label,
+            steps: answer.steps,
+            note: `${sump.label} stays in ${panel.name}; the sub-Sumps already handled have left it.`,
+          });
+        focusRow(answer.ok ? `p:${panel.id}/sumps` : back);
       },
-      back: `s:${panel.id}:${sump.id}`,
+      back,
+      ...(!imported && children.length > 0 ? { children } : {}),
     });
+  };
+  /**
+   * Update… a sub-Sump (FR-000338-sJpO9KMY): after a confirmation, its parent
+   * recreates it at the parent's version; the node is busy meanwhile, then
+   * the result, or the parent's reason, is said.
+   */
+  const askUpdateChild = (panel: PanelView, child: PanelSumpView) => {
+    const parent = panel.sumps.find((s) => s.id === child.parent)?.label ?? "its parent";
+    const host = child.host ?? "its host";
+    confirm({
+      title: `Update ${child.label}?`,
+      steps: [
+        `${parent} pulls its own image on ${host} and recreates ${child.label} with it, at ${parent}'s version.`,
+        `${child.label}'s data is kept; ${parent} copies its records again once it is healthy.`,
+      ],
+      button: `Update ${child.label}`,
+      kind: "primary",
+      run: async () => {
+        if (!store?.updateChild) return say("Updating a sub-Sump is not available here.");
+        say(`Asking ${parent} to update ${child.label}…`);
+        const answer = await store.updateChild(child.id);
+        setView(answer.view);
+        if (answer.message) say(answer.message);
+        focusRow(`cs:${panel.id}:${child.id}`);
+      },
+      back: `cs:${panel.id}:${child.id}`,
+    });
+  };
+  /**
+   * Keep Running on Its Own… (FR-000339-sJpO9KMY): a confirmation naming the
+   * sub-Sump, its host and what follows; then its parent detaches it, and it
+   * leaves the project, or stays with the parent's reason.
+   */
+  const askDetachChild = (panel: PanelView, child: PanelSumpView) => {
+    if (!writable) return say(why);
+    const parent = panel.sumps.find((s) => s.id === child.parent)?.label ?? "its parent";
+    const host = child.host ?? "its host";
+    confirm({
+      title: `Keep ${child.label} running on its own?`,
+      steps: [
+        `${child.label} keeps running on ${host}, owned by you.`,
+        `It is no longer fed into ${parent}: ${parent} collects the stream itself again.`,
+        `${child.label} leaves ${panel.name}.`,
+        "Reconnect… can add it back as an ordinary Sump.",
+      ],
+      button: `Keep ${child.label} running`,
+      kind: "primary",
+      run: async () => {
+        if (!store?.detachChild) return say("Detaching a sub-Sump is not available here.");
+        say(`Asking ${parent} to let ${child.label} run on its own…`);
+        const answer = await store.detachChild(child.id);
+        setView(answer.view);
+        if (answer.message) say(answer.message);
+        focusRow(answer.ok ? `s:${panel.id}:${child.parent ?? ""}` : `cs:${panel.id}:${child.id}`);
+      },
+      back: `cs:${panel.id}:${child.id}`,
+    });
+  };
+  /**
+   * Remove from Project on an orphaned sub-Sump (FR-000341-sJpO9KMY): it only
+   * leaves; it keeps running on its host.
+   */
+  const removeOrphan = async (panel: PanelView, orphan: PanelSumpView) => {
+    if (!writable) return say(why);
+    if (!store?.deleteSump) return say("Removing a Sump is not available here.");
+    const answer = await store.deleteSump(orphan.id);
+    setView(answer.view);
+    if (answer.message) say(answer.message);
+    focusRow(answer.ok ? `p:${panel.id}` : `os:${panel.id}:${orphan.id}`);
   };
   /**
    * Delete Sub-Sump… (FR-000322-sJpO9KMY): after a confirmation, the node is
@@ -897,14 +1091,23 @@ export function ProjectsArea({
     if (answer?.ok) say(`Saved ${name}.`);
     else if (answer?.message) say(`${name} was not saved, its changes are kept: ${answer.message}`);
   };
-  const remove = async (panel: PanelView) => {
+  const remove = async (panel: PanelView, children: Record<string, ChildChoice> = {}) => {
     if (!store) return;
     const panels = view?.panels ?? [];
     const at = panels.findIndex((p) => p.id === panel.id);
     if (panel.sumps.length > 0) say(`Deleting ${panel.name}: uninstalling its Sumps…`);
-    const answer = take(await store.remove(panel.id));
+    const answer = take(
+      await (Object.keys(children).length > 0
+        ? store.remove(panel.id, { children })
+        : store.remove(panel.id)),
+    );
     if (!answer?.ok) {
-      if (answer?.steps) setFailedSteps({ name: panel.name, steps: answer.steps });
+      if (answer?.steps)
+        setFailedSteps({
+          name: panel.name,
+          steps: answer.steps,
+          note: "The project stays; the Sumps already uninstalled have left it.",
+        });
       focusRow(`p:${panel.id}`);
       return;
     }
@@ -1127,13 +1330,50 @@ export function ProjectsArea({
   };
 
   /**
-   * A sub-Sump node's menu (FR-000322-sJpO9KMY): Delete Sub-Sump…, red and
-   * last. (Update… and Detach… come with a later phase.)
+   * A sub-Sump node's menu (FR-000322, FR-000338, FR-000339-sJpO9KMY):
+   * Update… only while it needs updating and its parent answers, Keep
+   * Running on Its Own…, then Delete Sub-Sump…, red and last. Nothing that
+   * needs the parent is offered while it is busy.
    */
   const childEntries = (panel: PanelView, child: PanelSumpView): MenuEntry[] => {
-    const busy = child.state === "uninstalling" ? `${child.label} is being uninstalled` : undefined;
-    const parent = panel.sumps.find((s) => s.id === child.parent)?.label ?? "its parent";
+    const busy =
+      child.state === "uninstalling"
+        ? `${child.label} is being uninstalled`
+        : child.busy
+          ? `${child.label} is ${child.busy}`
+          : undefined;
+    const parentView = panel.sumps.find((s) => s.id === child.parent);
+    const parent = parentView?.label ?? "its parent";
+    const answers = parentView?.live === "active" && !parentView.problem;
+    const imported = child.state === "needs-reconnect";
     return [
+      ...(child.needsUpdate && answers && !imported
+        ? [
+            {
+              label: "Update…",
+              disabled: Boolean(busy),
+              title:
+                busy ??
+                `${parent} recreates ${child.label} at ${parent}'s version; its data is kept`,
+              onSelect: () => askUpdateChild(panel, child),
+            },
+          ]
+        : []),
+      {
+        label: "Keep Running on Its Own…",
+        disabled: Boolean(busy) || !writable || imported || !answers,
+        title:
+          busy ??
+          (!writable
+            ? why
+            : imported
+              ? `${child.label} was never connected here: reconnect ${parent} first`
+              : !answers
+                ? `${parent} does not answer`
+                : `${child.label} keeps running on its host, owned by you; it leaves ${panel.name}`),
+        onSelect: () => askDetachChild(panel, child),
+      },
+      "separator",
       {
         label: "Delete Sub-Sump…",
         danger: true,
@@ -1142,13 +1382,36 @@ export function ProjectsArea({
           busy ??
           (!writable
             ? why
-            : child.state === "needs-reconnect"
+            : imported
               ? `${child.label} leaves ${panel.name}; nothing is uninstalled`
               : `${parent} uninstalls ${child.label} from its host; it leaves ${panel.name}`),
         onSelect: () => askDeleteChild(panel, child),
       },
     ];
   };
+
+  /**
+   * An orphaned sub-Sump's menu (FR-000341-sJpO9KMY): Reconnect… (as an
+   * ordinary Sump; the user owns it) and Remove from Project; nothing that
+   * needs its parent.
+   */
+  const orphanEntries = (panel: PanelView, orphan: PanelSumpView): MenuEntry[] => [
+    {
+      label: "Reconnect…",
+      disabled: !writable,
+      title: writable
+        ? `Connect this machine to ${orphan.label} directly, as an ordinary Sump; you own it`
+        : why,
+      onSelect: () => setReconnecting(orphan),
+    },
+    {
+      label: "Remove from Project",
+      danger: true,
+      disabled: !writable,
+      title: writable ? `${orphan.label} leaves ${panel.name}; it keeps running on its host` : why,
+      onSelect: () => void removeOrphan(panel, orphan),
+    },
+  ];
 
   /** The menu of a row, and what it is called; null for rows without one. */
   const menuFor = (row: string): { label: string; entries: MenuEntry[] } | null => {
@@ -1165,6 +1428,8 @@ export function ProjectsArea({
         return { label: `Sump ${sump.label}`, entries: sumpEntries(panel, sump) };
       if (parts.kind === "cs")
         return { label: `Sub-Sump ${sump.label}`, entries: childEntries(panel, sump) };
+      if (parts.kind === "os")
+        return { label: `Orphaned sub-Sump ${sump.label}`, entries: orphanEntries(panel, sump) };
       if (parts.kind === "ss") return null;
       if (parts.kind === "ds")
         return {
@@ -1275,6 +1540,7 @@ export function ProjectsArea({
     const { parts, panel, sump, item } = n;
     if (parts.kind === "s") return askDeleteSump(panel, sump);
     if (parts.kind === "cs") return askDeleteChild(panel, sump);
+    if (parts.kind === "os") return void removeOrphan(panel, sump);
     if (!item) return;
     if (item.disabled) return askForget(sump, parts.kind === "st" ? "stream" : "event", item, row);
     if (parts.kind === "st") return node("remove-data-stream", { sump: sump.id, stream: item.id });
@@ -1526,11 +1792,11 @@ export function ProjectsArea({
               Cancel
             </Button>
             <Button
-              kind="danger"
+              kind={confirming?.kind ?? "danger"}
               onClick={() => {
                 const was = confirming;
                 setConfirming(null);
-                if (was) void was.run();
+                if (was) void was.run(choices);
               }}
             >
               {confirming?.button}
@@ -1543,6 +1809,33 @@ export function ProjectsArea({
             <li key={step}>{step}</li>
           ))}
         </ol>
+        {(confirming?.children ?? []).map((c) => (
+          <fieldset key={c.id} className="pn-child-choice">
+            <legend>
+              {c.label}, under {c.parent}
+            </legend>
+            <label className="ctl">
+              <input
+                type="radio"
+                name={`child-${c.id}`}
+                value="uninstall"
+                checked={(choices[c.id] ?? "uninstall") === "uninstall"}
+                onChange={() => setChoices((x) => ({ ...x, [c.id]: "uninstall" }))}
+              />
+              Uninstall it too
+            </label>
+            <label className="ctl">
+              <input
+                type="radio"
+                name={`child-${c.id}`}
+                value="detach"
+                checked={choices[c.id] === "detach"}
+                onChange={() => setChoices((x) => ({ ...x, [c.id]: "detach" }))}
+              />
+              Keep it running on its own
+            </label>
+          </fieldset>
+        ))}
       </Dialog>
       <ReconnectDialog
         bridge={bridge}
@@ -1610,7 +1903,7 @@ export function ProjectsArea({
             </li>
           ))}
         </ol>
-        <p className="dlg-intro">The project stays; the Sumps already uninstalled have left it.</p>
+        <p className="dlg-intro">{failedSteps?.note}</p>
       </Dialog>
       <Dialog
         id="dlg-store-conflict"

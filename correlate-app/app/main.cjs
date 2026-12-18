@@ -118,7 +118,10 @@ const {
   ChildReports,
   childrenOf,
   childHostState,
+  childAddress,
   uninstallFailure,
+  upgradeChild,
+  detachChild,
 } = require("./main/dist/main.cjs");
 
 /** Each window's active Sump (br-SUMP-000010); set once the app is ready. */
@@ -708,6 +711,31 @@ app.whenReady().then(() => {
       uninstall: async (sump) => {
         const r = await uninstallSump(remoteCtx, sump, { confirmed: true });
         return r.ok ? { ok: true } : { ok: false, message: uninstallFailure(r) || "it failed" };
+      },
+      // A sub-Sump updated or detached through its parent (FR-000338, FR-000339).
+      upgrade: async (sump) => {
+        const r = await upgradeChild(remoteCtx, sump);
+        if (!r.ok) return { ok: false, message: `${r.step}: ${r.message}` };
+        // The child as the parent answered it: no longer "needs updating".
+        if (r.child) childReports?.reportChild(r.parentId, r.child);
+        return { ok: true, version: r.child?.version ?? null };
+      },
+      detach: async (sump) => {
+        const r = await detachChild(remoteCtx, sump);
+        return r.ok ? { ok: true } : { ok: false, message: `${r.step}: ${r.message}` };
+      },
+      // An unreachable parent is only taken out; its sub-Sumps stay orphaned,
+      // with where each runs, for Reconnect… (FR-000341).
+      reachable: (sump) => lifecycle.get(sump)?.state === "active",
+      address: (sump) => childAddress(catalog?.get(sump), childReports?.shown(sump)?.stream),
+      // An orphan's child entry, once removed or reconnected: retired, kept as history (FR-000341).
+      retireChild: (sump) => {
+        const entry = catalog?.get(sump);
+        if (entry?.kind !== "child" || entry.retiredAt !== undefined) return;
+        const state = lifecycle.get(sump)?.state;
+        if (state && state !== "retired")
+          lifecycle.move(sump, "retired", "orphan left the project");
+        else catalog.retire(sump);
       },
       changed: storeChanged,
       nameOf: (sump) => catalog.get(sump)?.name,

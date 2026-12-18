@@ -3,10 +3,12 @@
 Registers the `local` and `ssh` transports (`ssh` with the Sump's own key),
 its data streams' kind (`kind.py`; the streams, their store and routes are
 the core's, br-PLUGIN-000010-sJpO9KMY), `GET /plugins/ssh/public-key` and
-its sub-Sumps' routes (`routes.py`, FR-000319 to FR-000322), runs
-collection as its background task (resuming every saved followed set) and
-the replication of its sub-Sumps' records as another (`replication.py`,
-FR-000327 to FR-000331), and
+its sub-Sumps' routes (`routes.py`, FR-000319 to FR-000322, FR-000333 to
+FR-000337), runs collection as its background task (resuming every saved
+followed set), the replication of its sub-Sumps' records as another
+(`replication.py`, FR-000327 to FR-000331), and, once at start, the
+lifecycle steps (upgrade, detach, uninstall) a stop interrupted
+(`finish_steps`, FR-000337), and
 at start detects whether the Sump's host runs Docker: through the host's
 Docker socket, mounted into the Sump's container by the app's provisioning
 (decided in FEAT-000025-sJpO9KMY). If it does, a "self" data source is registered, the
@@ -18,28 +20,33 @@ starts all the same (br-PLUGIN-000008-sJpO9KMY). Ported from correlator's
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import socket
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
 from correlate_sump import __version__ as sump_version
 from correlate_sump.datasource import DataSource
-from correlate_sump.federation import Federated, read_parent
+from correlate_sump.federation import Federated, parent_user, read_parent
 from correlate_sump.plugins import hookimpl
-from correlate_sump.streams import StreamRegistry
+from correlate_sump.streams import StreamRegistry, check_names
 from correlate_sump.transport import Transport
 from correlate_sump.users import UserStore, data_dir_from_env
 from sump_plugin_ssh import __version__
 from sump_plugin_ssh.children import (
     ACTIVE,
+    DETACHING,
     PROVISIONING,
+    STEPS,
     SUB_SUMP_REFUSAL,
     UNINSTALLING,
     UNREACHABLE,
+    UPGRADING,
     VERSION_MISMATCH,
     child_id,
     child_view,
@@ -51,12 +58,15 @@ from sump_plugin_ssh.host import SCRIPT, helper_name, self_reader_args
 from sump_plugin_ssh.identity import SumpIdentity, ensure_identity
 from sump_plugin_ssh.kind import SSHStreamKind
 from sump_plugin_ssh.promote import (
+    LifecycleError,
     PromoteError,
     Secondary,
     child_place,
+    detach_child,
     parent_id,
     provision_secondary,
     uninstall_child,
+    upgrade_child,
 )
 from sump_plugin_ssh.replication import (
     ChildState,
@@ -67,7 +77,12 @@ from sump_plugin_ssh.replication import (
     versions_match,
 )
 from sump_plugin_ssh.routes import add_promote_routes
-from sump_plugin_ssh.secondary import Forward, SecondaryClient, ssh_channel_opener
+from sump_plugin_ssh.secondary import (
+    Forward,
+    SecondaryClient,
+    SecondaryError,
+    ssh_channel_opener,
+)
 from sump_plugin_ssh.streams import SELF_ID, Followed, StreamDef, StreamStore
 from sump_plugin_ssh.transport import LocalTransport, SSHTransport, forget_host_key
 
@@ -79,6 +94,10 @@ CHILD_CACHE_S = 3.0
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "ssh"
+#: What each lifecycle step is called in the parent's log and a child's error.
+STEP_NAMES = {UPGRADING: "upgrade", DETACHING: "detach", UNINSTALLING: "uninstall"}
+#: A recorded step's fields in a child's stored entry (FR-000337).
+STEP_FIELDS = ("step", "step_by")
 #: The data source of the Sump's own host.
 SELF_SOURCE = SELF_ID
 
@@ -131,6 +150,9 @@ class SumpPluginSSH:
         self._child_states: ChildStates | None = None
         #: Children's replicators, by stream, while replication runs.
         self._replicators: dict[str, Replicator] = {}
+        #: Why a child's last lifecycle step failed, by stream, until the
+        #: next one starts (FR-000337): said in its `error`.
+        self._failures: dict[str, str] = {}
 
     def _data_dir(self):
         env = self._env if self._env is not None else dict(os.environ)
@@ -153,7 +175,11 @@ class SumpPluginSSH:
         """The Sump's streams: the core's registry, or one of its own (alone)."""
         if self._registry is None:
             self.identity()  # makes the data directory owner-only too
-            self._registry = StreamRegistry(self._data_dir() / "streams.json", self.sump_owner)
+            self._registry = StreamRegistry(
+                self._data_dir() / "streams.json",
+                self.sump_owner,
+                lambda: parent_user(self._data_dir()),
+            )
             self._registry.add_kind(self.kind)
         return self._registry
 
@@ -212,7 +238,8 @@ class SumpPluginSSH:
             self._replicators.pop(sid).retired = True
         found = []
         for sid, secondary in sorted(stored.items()):
-            if sid in self._busy or self.store().get(sid) is None:
+            # Not while a lifecycle step runs on it, or waits to be finished.
+            if sid in self._busy or secondary.get("step") or self.store().get(sid) is None:
                 continue
             if sid not in self._replicators:
                 record = stored_record(sid, secondary)
@@ -264,12 +291,7 @@ class SumpPluginSSH:
         others += [r for sid, (_state, r) in self._busy.items() if sid != stream_id]
         if any(str(r.get("host", "")).lower() == stream.host.lower() for r in others):
             raise PromoteError("check", f"this Sump already has a sub-Sump on {stream.host}")
-        image = os.environ.get("SUMP_IMAGE")
-        local = self.self_source.transport if self.self_source is not None else None
-        if not image and local is not None:
-            image = await self._own_image(local)
-        if not image:
-            raise PromoteError("check", "this Sump cannot tell its own image (no Docker socket)")
+        image = await self.children_image()
         pid = self.parent_id()
         place = child_place(pid)
         parent_key = self.identity().public_key()
@@ -331,9 +353,23 @@ class SumpPluginSSH:
         logger.info("streams: %s promoted; its sub-Sump collects it", stream_id)
         return secondary
 
+    async def children_image(self) -> str:
+        """The image this Sump's children run: its own (`SUMP_IMAGE`, else its
+        container's), so a child runs its parent's version (br-BUILD-000007,
+        Decision 8). `PromoteError` step "check" when it cannot be told."""
+        image = os.environ.get("SUMP_IMAGE")
+        local = self.self_source.transport if self.self_source is not None else None
+        if not image and local is not None:
+            image = await self._own_image(local)
+        if not image:
+            raise PromoteError("check", "this Sump cannot tell its own image (no Docker socket)")
+        return image
+
     async def child(self, stream_id: str) -> dict[str, Any] | None:
         """The stream's child as `GET /children` shows it (FR-000321), or None:
-        provisioning or uninstalling while that runs, else as last checked."""
+        provisioning, upgrading, detaching or uninstalling while that runs,
+        or while such a step waits for this Sump's start to finish it
+        (FR-000337); else as last checked, a failed step's reason in `error`."""
         busy = self._busy.get(stream_id)
         if busy is not None:
             state, known = busy
@@ -341,11 +377,23 @@ class SumpPluginSSH:
         stored = self.store().secondary(stream_id)
         if stored is None:
             return None
+        recorded = stored.get("step")
+        if recorded in STEPS:
+            return child_view(
+                stream_id,
+                stored_record(stream_id, stored),
+                state=str(recorded),
+                version=self._versions.get(stream_id),
+                replication=self.child_state(stream_id).to_json(),
+            )
         state, error, version = await self._probe(stream_id)
         version_ok = versions_match(version, sump_version)
         if state == ACTIVE and version_ok is False:
             state = VERSION_MISMATCH
             error = f"version {version} is not this Sump's {sump_version}; not replicated"
+        failure = self._failures.get(stream_id)
+        if failure is not None:
+            error = failure if error is None else f"{failure}; {error}"
         return child_view(
             stream_id,
             stored_record(stream_id, stored),
@@ -415,37 +463,253 @@ class SumpPluginSSH:
             return None
         busy = self._busy.get(stream_id)
         cached = self._probed.get(stream_id)
-        state = busy[0] if busy else cached[1][0] if cached else ACTIVE
-        return {**stored_record(stream_id, stored), "state": state}
+        recorded = stored.get("step")
+        state = (
+            busy[0]
+            if busy
+            else str(recorded)
+            if recorded in STEPS
+            else cached[1][0]
+            if cached
+            else ACTIVE
+        )
+        record = {k: v for k, v in stored_record(stream_id, stored).items() if k not in STEP_FIELDS}
+        return {**record, "state": state}
 
-    async def uninstall_child(self, stream_id: str) -> None:
-        """Delete the stream's child through this Sump (FR-000322,
-        br-FED-000008, br-SUMP-000004): taken down in its own folder and
-        project, the folder removed; then forgotten, and the stream collected
-        here again. Raises `UninstallError` (the child kept) or
-        `PromoteError` step "check" while it is busy."""
+    def _begin(
+        self, stream_id: str, state: str, user: str | None, *, resume: bool = False
+    ) -> dict[str, Any]:
+        """Start lifecycle step `state` on the stream's child (FR-000337):
+        refused (`PromoteError` step "check" for no child, "busy" while
+        another step runs on it or one recorded waits to be finished, unless
+        `resume` is finishing that one), else the child held busy (the
+        per-child lock: taken and checked with no wait between, so two steps
+        never run at once on one child) and the step recorded in its stored
+        entry before anything is done. Answers its stored record."""
         stored = self.store().secondary(stream_id)
         if stored is None:
             raise PromoteError("check", f"{stream_id} has no sub-Sump")
         if stream_id in self._busy:
-            raise PromoteError("check", f"the sub-Sump is {self._busy[stream_id][0]}")
+            raise PromoteError("busy", f"the sub-Sump is {self._busy[stream_id][0]}")
+        recorded = stored.get("step")
+        if recorded and not resume:
+            raise PromoteError("busy", f"the sub-Sump's {recorded} step is to be finished first")
         record = stored_record(stream_id, stored)
-        self._busy[stream_id] = (UNINSTALLING, record)
+        self._busy[stream_id] = (state, record)
+        self._failures.pop(stream_id, None)
+        self.store().set_secondary(stream_id, {**stored, "step": state, "step_by": user})
+        return record
+
+    def _settle(self, stream_id: str, failure: str | None = None) -> None:
+        """A lifecycle step over (FR-000337): its record cleared from the
+        child's stored entry, if the child is still kept, and why it failed
+        kept for `GET /children`'s `error`."""
+        stored = self.store().secondary(stream_id)
+        if stored is not None and any(k in stored for k in STEP_FIELDS):
+            kept = {k: v for k, v in stored.items() if k not in STEP_FIELDS}
+            self.store().set_secondary(stream_id, kept)
+        if failure is not None:
+            self._failures[stream_id] = failure
+
+    async def _run_step(
+        self,
+        stream_id: str,
+        state: str,
+        user: str | None,
+        work: Callable[[dict[str, Any]], Awaitable[None]],
+        *,
+        resume: bool = False,
+    ) -> None:
+        """Run one lifecycle step on the stream's child (FR-000333,
+        FR-000334, FR-000322, FR-000337): begun and recorded (`_begin`),
+        `work` run with its stored record, then settled; one line in this
+        Sump's own log with the user, the host and the outcome (design
+        section 7, br-SUMP-000005). Stopped by this Sump stopping, the step
+        stays recorded, to be finished at its next start. Raises what
+        `work` raised, the child kept as it was."""
+        record = self._begin(stream_id, state, user, resume=resume)
+        what = STEP_NAMES[state]
+        child, host = record.get("id"), record.get("host")
         try:
+            await work(record)
+        except asyncio.CancelledError:
+            logger.info(
+                "sub-Sump %s: %s on %s by %s: interrupted; finished at the next start",
+                child,
+                what,
+                host,
+                user,
+            )
+            raise
+        except Exception as exc:
+            self._settle(stream_id, f"{what} failed: {exc}")
+            logger.warning("sub-Sump %s: %s on %s by %s: failed: %s", child, what, host, user, exc)
+            raise
+        else:
+            self._settle(stream_id)
+            logger.info("sub-Sump %s: %s on %s by %s: done", child, what, host, user)
+        finally:
+            self._busy.pop(stream_id, None)
+
+    async def uninstall_child(
+        self, stream_id: str, user: str | None = None, *, resume: bool = False
+    ) -> None:
+        """Delete the stream's child through this Sump (FR-000322,
+        br-FED-000008, br-SUMP-000004): taken down in its own folder and
+        project, the folder removed; then forgotten, and the stream collected
+        here again. Raises `UninstallError` (the child kept) or
+        `PromoteError` (step "check" or "busy") when it may not start."""
+
+        async def work(record: dict[str, Any]) -> None:
             await uninstall_child(
                 self.transport_for(stream_id),
                 folder=str(record["folder"]),
                 project=str(record["project"]),
             )
-        finally:
-            self._busy.pop(stream_id, None)
-        await self._forget_child(stream_id)
-        logger.info("streams: %s's sub-Sump uninstalled; collected here again", stream_id)
+            await self._forget_child(stream_id)
+            logger.info("streams: %s's sub-Sump uninstalled; collected here again", stream_id)
+
+        await self._run_step(stream_id, UNINSTALLING, user, work, resume=resume)
+
+    async def upgrade_child(
+        self, stream_id: str, user: str | None = None, *, resume: bool = False
+    ) -> None:
+        """Bring the stream's child to this Sump's version (FR-000333,
+        br-FED-000010, br-FED-000008): this Sump's own image got on its host,
+        its compose file written again with it (same folder, project and
+        ports, checked loopback-only), its container recreated with its data
+        volume kept; done once it is healthy and answers this Sump's major
+        and minor version. `upgrading` meanwhile; replication then goes on
+        from its watermarks. Raises `LifecycleError` (the step, and whether
+        its container remains) or `PromoteError` when it may not start."""
+        image = await self.children_image()
+
+        async def work(record: dict[str, Any]) -> None:
+            await upgrade_child(
+                self.transport_for(stream_id),
+                image=image,
+                folder=str(record["folder"]),
+                project=str(record["project"]),
+                port=int(record["sump_port"]),
+                fluent_port=int(record["fluent_port"]),
+            )
+            self._probed.pop(stream_id, None)
+            step = "check its version"
+            client = self.secondary_client(stream_id)
+            if client is None:
+                raise LifecycleError(step, "this Sump cannot reach it", True)
+            try:
+                version = await read_child_info(client, self.child_state(stream_id))
+            except SecondaryError as exc:
+                raise LifecycleError(step, str(exc), True) from exc
+            if version is not None:
+                self._versions[stream_id] = version
+            if versions_match(version, sump_version) is not True:
+                raise LifecycleError(
+                    step, f"it runs {version or 'no known version'}, not {sump_version}", True
+                )
+
+        await self._run_step(stream_id, UPGRADING, user, work, resume=resume)
+
+    async def detach_child(
+        self, stream_id: str, user: str | None = None, *, resume: bool = False
+    ) -> None:
+        """Leave the stream's child running on its own (FR-000334,
+        br-FED-000009, br-FED-000011): this Sump logs out of it, then, in
+        the child's own container through this Sump's SSH, removes its own
+        user and keys there and the parent marker; then stops replicating
+        it, deletes its watermark file and forgets it, and collects the
+        stream itself again from now on. `detaching` meanwhile. Raises
+        `LifecycleError` (the child kept as it was) or `PromoteError` when
+        it may not start."""
+
+        async def work(record: dict[str, Any]) -> None:
+            client = self.secondary_client(stream_id)
+            logout = getattr(client, "logout", None)
+            if logout is not None:
+                # No token of this Sump's left there; one it cannot end expires.
+                with contextlib.suppress(Exception):
+                    async with asyncio.timeout(CHILD_CHECK_S):
+                        await logout()
+            await detach_child(
+                self.transport_for(stream_id),
+                folder=str(record["folder"]),
+                project=str(record["project"]),
+                parent_user=str(record["parent_user"]),
+            )
+            await self._forget_child(stream_id)
+            logger.info("streams: %s's sub-Sump detached; collected here again", stream_id)
+
+        await self._run_step(stream_id, DETACHING, user, work, resume=resume)
+
+    async def finish_steps(self) -> None:
+        """At this Sump's start, run again every lifecycle step a stop
+        interrupted, as recorded in its children's entries (FR-000337,
+        design section 6): each is safe to repeat, so one whose work was
+        done already succeeds. Until then the child shows the step's state;
+        after, its state or, if it failed, why in its `error`. Never raises."""
+        steps = {UPGRADING: self.upgrade_child, DETACHING: self.detach_child}
+        steps[UNINSTALLING] = self.uninstall_child
+        pending = [
+            (sid, str(stored["step"]), stored.get("step_by"))
+            for sid, stored in sorted(self.store().secondaries().items())
+            if stored.get("step") in STEPS
+        ]
+
+        async def finish(stream_id: str, step: str, user: str | None) -> None:
+            logger.info("sub-Sump of %s: its %s was interrupted; run again", stream_id, step)
+            try:
+                await steps[step](stream_id, user, resume=True)
+            except Exception as exc:  # noqa: BLE001 -- said in the child's error, not raised
+                # Settled already unless it could not start (no image, say).
+                self._settle(stream_id, f"{STEP_NAMES[step]} failed: {exc}")
+
+        await asyncio.gather(*(finish(*p) for p in pending))
+
+    async def set_child_followed(self, stream_id: str, wanted: Followed) -> dict[str, list[str]]:
+        """Make the stream's child follow `wanted` on its own host (FR-000336,
+        br-FED-000011, br-STREAM-000008): sent to its `PUT
+        /streams/self/followed` through this Sump's forward, as this Sump's
+        user there; its answer, checked as names, is kept here too (what
+        `GET /streams` shows, and what this Sump collects if the child goes).
+        Raises `SecondaryError` when the child cannot be reached or refuses,
+        `PromoteError` step "busy" while a lifecycle step runs on it."""
+        stored = self.store().secondary(stream_id)
+        if stream_id in self._busy or (stored or {}).get("step"):
+            raise PromoteError("busy", "a step runs on the sub-Sump")
+        client = self.secondary_client(stream_id)
+        if client is None:
+            raise SecondaryError("this Sump cannot reach the sub-Sump")
+        body = {"containers": wanted.containers, "services": wanted.services}
+        response = await client.request("PUT", f"/streams/{SELF_ID}/followed", json=body)
+        if response.status_code != 200:
+            raise SecondaryError(
+                f"the sub-Sump answered {response.status_code}: {response.text[:300]}"
+            )
+        try:
+            got = response.json()
+            followed = Followed(
+                check_names(got.get("containers") or [], "containers"),
+                check_names(got.get("services") or [], "services"),
+            )
+        except (ValueError, AttributeError) as exc:  # StreamError is a ValueError
+            raise SecondaryError(f"the sub-Sump answered no followed set: {exc}") from exc
+        kept = self.store().set_followed(stream_id, followed)
+        logger.info(
+            "streams: %s's sub-Sump follows %d containers, %d services",
+            stream_id,
+            len(kept.containers),
+            len(kept.services),
+        )
+        return {"containers": kept.containers, "services": kept.services}
 
     async def _forget_child(self, stream_id: str) -> None:
-        """Forget an uninstalled child, close its forward, drop what was
-        fetched from it, and collect its stream here again (FR-000322)."""
+        """Forget an uninstalled or detached child (its stored entry, its
+        watermark file, its replicator and any failure), close its forward,
+        drop what was fetched from it, and collect its stream here again
+        (FR-000322, FR-000334)."""
         self.store().forget_secondary(stream_id)
+        self._failures.pop(stream_id, None)
         self._probed.pop(stream_id, None)
         self._versions.pop(stream_id, None)
         held = self._secondaries.pop(stream_id, None)
@@ -602,6 +866,12 @@ class SumpPluginSSH:
             await Replication(lambda: self.replicators(adapter)).run()
 
         manager.add_background_task("replication", replicate)
+
+        async def lifecycle() -> None:
+            # Once at start: the steps a stop interrupted (FR-000337).
+            await self.finish_steps()
+
+        manager.add_background_task("lifecycle", lifecycle)
 
     @hookimpl
     def register_stream_kind(self, manager: Any) -> None:

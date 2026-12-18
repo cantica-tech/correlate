@@ -10,6 +10,21 @@
   (the stream collected here again) and failure (the child kept, and
   whether its container remains).
 
+- TEST-000333-sJpO9KMY (FR-000333, br-FED-000010, br-FED-000008):
+  `POST /children/{id}/upgrade`: the parent's image, the child's own folder
+  and project, the compose file checked loopback-only before it is
+  written, the volume kept; `upgrading` meanwhile; rights; failures (502
+  with the step and whether the container remains); the log line.
+- TEST-000334-sJpO9KMY (FR-000334, br-FED-000009): `DELETE
+  /children/{id}?mode=detach`: the parent's user and marker removed in the
+  child's container, the child forgotten here and the stream collected here
+  again; rights; failures (the child kept as it was); the child an ordinary
+  Sump after.
+- TEST-000336-sJpO9KMY (FR-000336): `PUT /children/{id}/followed` through
+  the parent: rights, names checked first, an unreachable child.
+- TEST-000337-sJpO9KMY (FR-000337): a step recorded at start is run again
+  and reported; one whose work was done succeeds; never two at once.
+
 - TEST-000329-sJpO9KMY (FR-000329): the child's clock offset, measured
   against the middle of the round trip, and its last contact, in the Child.
 - TEST-000330-sJpO9KMY (FR-000330, br-FED-000010): a child of another major
@@ -22,10 +37,11 @@ The host is a fake shell; the child's client a fake, as in `test_routes.py`.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -36,15 +52,20 @@ import pytest
 from fastapi import FastAPI
 from sump_plugin_ssh.collect import Collection
 from sump_plugin_ssh.datasource import DockerHostDataSource
+from sump_plugin_ssh.identity import ensure_identity
 from sump_plugin_ssh.plugin import SumpPluginSSH
 from sump_plugin_ssh.promote import PromoteError
+from sump_plugin_ssh.secondary import SecondaryError
 from sump_plugin_ssh.streams import Followed
 
 from correlate_sump import __version__
 from correlate_sump.app import create_app
+from correlate_sump.federation import read_parent
 from correlate_sump.plugins import PluginManager
 from correlate_sump.stream_routes import add_stream_routes
 from correlate_sump.transport import ExecResult, Transport
+from correlate_sump.users import UserStore
+from correlate_sump.users import main as users_main
 
 SID = "ssh:ops@lab:22"
 CHILD = "ch-" + hashlib.sha256(SID.encode()).hexdigest()[:12]
@@ -63,6 +84,8 @@ class HostShell:
     gate: asyncio.Event = field(default_factory=asyncio.Event)
     reached: asyncio.Event = field(default_factory=asyncio.Event)
     scripts: list[str] = field(default_factory=list)
+    #: Called with each script that succeeds: what it does to a child.
+    effect: Callable[[str], None] | None = None
 
     async def docker_prefix(self) -> list[str]:
         return ["sudo", "-n", "docker"]
@@ -79,6 +102,8 @@ class HostShell:
             await self.gate.wait()
         if self.fail_on and self.fail_on in script:
             return ExecResult(1, "", f"{self.fail_on} went wrong")
+        if self.effect is not None:
+            self.effect(script)
         for text, out in self.outputs.items():
             if text in script:
                 return ExecResult(0, out, "")
@@ -107,6 +132,12 @@ class FakeClient:
     offset_ms: int = 0
     #: How long `/federation/info` takes to answer, in s.
     info_delay: float = 0.0
+    #: Requests other than reads: `(method, path, json)` (FR-000336).
+    sent: list[tuple[str, str, Any]] = field(default_factory=list)
+    #: `PUT /streams/self/followed`'s status on the child (FR-000336).
+    followed_status: int = 200
+    #: Times the parent logged out of it (FR-000334).
+    logouts: int = 0
 
     async def check(self) -> dict[str, Any]:
         await asyncio.sleep(self.delay)
@@ -114,7 +145,22 @@ class FakeClient:
             return {"reachable": False, "error": self.error}
         return {"reachable": True, "error": None}
 
-    async def request(self, method: str, path: str, **_kw: Any) -> httpx.Response:
+    async def logout(self) -> None:
+        self.logouts += 1
+
+    async def request(self, method: str, path: str, **kw: Any) -> httpx.Response:
+        if not self.reachable:
+            raise SecondaryError(self.error)
+        if method != "GET":
+            self.sent.append((method, path, kw.get("json")))
+        if (method, path) == ("PUT", "/streams/self/followed"):
+            if self.followed_status != 200:
+                return httpx.Response(self.followed_status, json={"detail": "refused"})
+            body = kw["json"]
+            return httpx.Response(
+                200,
+                json={k: sorted(set(body[k])) for k in ("containers", "services")},
+            )
         if path == "/federation/info":
             if self.info_status != 200:
                 return httpx.Response(self.info_status, json={"detail": "Not Found"})
@@ -220,6 +266,18 @@ async def _add_stream(env: Env, target: str = "ops@lab", **extra: Any) -> str:
 
 async def _create(env: Env, sid: str = SID) -> httpx.Response:
     return await env.client.post("/children", json={"stream": sid, "owner_key": OWNER_KEY})
+
+
+def _down(folder: str, project: str) -> str:
+    """The uninstall's first script: down in the child's folder and project,
+    or by project name once its compose file is gone (safe to run again)."""
+    docker = "sudo -n docker"
+    return (
+        f"if [ -f {folder}/docker-compose.yml ]; then {docker} compose -f "
+        f"{folder}/docker-compose.yml -p {project} down -v --rmi local; "
+        f'elif [ -n "$({docker} ps -aq --filter label=com.docker.compose.project={project})" ]; '
+        f"then {docker} compose -p {project} down -v --rmi local; fi"
+    )
 
 
 def _applied(env: Env) -> list[tuple[str, Followed]]:
@@ -507,8 +565,7 @@ async def test_TEST_000322_uninstalls_and_collects_the_stream_again(env: Env) ->
     done = await env.client.delete(f"/children/{CHILD}", params={"mode": "uninstall"})
     assert done.status_code == 204, done.text
     folder, project = child["folder"], child["project"]
-    compose = f"sudo -n docker compose -f {folder}/docker-compose.yml -p {project}"
-    assert env.host.scripts == [f"{compose} down -v --rmi local", f"rm -rf {folder}"]
+    assert env.host.scripts == [_down(folder, project), f"rm -rf {folder}"]
     assert env.plugin.store().secondary(sid) is None
     assert forward.closed and sid not in env.plugin._secondaries
     assert list(env.plugin._fetched) == [("self/web", "log")]
@@ -543,8 +600,7 @@ async def test_TEST_000322_a_secondary_from_before_is_uninstalled_in_its_old_pla
     done = await env.client.delete(f"/children/{CHILD}", params={"mode": "uninstall"})
     assert done.status_code == 204
     assert env.host.scripts == [
-        "sudo -n docker compose -f ~/.correlate-sump-secondary/docker-compose.yml "
-        "-p correlate-sump-secondary down -v --rmi local",
+        _down("~/.correlate-sump-secondary", "correlate-sump-secondary"),
         "rm -rf ~/.correlate-sump-secondary",
     ]
 
@@ -597,8 +653,8 @@ async def test_TEST_000322_a_child_being_uninstalled_is_listed_as_uninstalling(e
 
 
 async def test_TEST_000322_rights_and_modes(env: Env) -> None:
-    """TEST-000322-sJpO9KMY: the owner only; 404 unknown; detach comes later
-    (501); a mode missing (422) or unknown (400); nothing runs."""
+    """TEST-000322-sJpO9KMY: the owner only; 404 unknown; a mode missing
+    (422) or unknown (400); nothing runs."""
     sid = await _add_stream(env)
     await _create(env, sid)
     env.caller["user"] = "bob"
@@ -607,9 +663,6 @@ async def test_TEST_000322_rights_and_modes(env: Env) -> None:
     env.caller["user"] = "alice"
     unknown = await env.client.delete("/children/ch-000000000000", params={"mode": "uninstall"})
     assert unknown.status_code == 404
-    detach = await env.client.delete(f"/children/{CHILD}", params={"mode": "detach"})
-    assert detach.status_code == 501
-    assert detach.json()["detail"] == "detaching a sub-Sump comes in a later phase"
     assert (await env.client.delete(f"/children/{CHILD}")).status_code == 422
     other = await env.client.delete(f"/children/{CHILD}", params={"mode": "wipe"})
     assert other.status_code == 400
@@ -687,3 +740,493 @@ async def test_TEST_000330_another_major_or_minor_version_is_a_mismatch(
     env.plugin._probed.clear()
     child = (await env.client.get(f"/children/{CHILD}")).json()
     assert (child["state"], child["version_ok"], child["error"]) == ("active", True, None)
+
+
+# TEST-000333-sJpO9KMY: upgrade through the parent.
+
+
+def _upgradable(env: Env) -> None:
+    """The host answers the socket's group and the upgraded Sump's health."""
+    env.host.outputs["%g"] = "998\n"
+    env.host.outputs["urlopen"] = "True\n"
+
+
+def _compose_written(env: Env) -> str:
+    """The compose file the upgrade wrote, decoded from its script."""
+    [script] = [s for s in env.host.scripts if "docker-compose.yml.new" in s]
+    encoded = script.split("printf %s ", 1)[1].split(" | base64 -d", 1)[0]
+    return base64.b64decode(encoded).decode()
+
+
+def _recorded(env: Env, sid: str = SID) -> Any:
+    """The child's stored entry's recorded step, as `streams.json` keeps it."""
+    saved = json.loads((env.data_dir / "streams.json").read_text())
+    return saved["secondaries"][sid].get("step")
+
+
+async def test_TEST_000333_upgrades_in_its_own_place_with_the_parent_s_image(
+    env: Env, caplog
+) -> None:
+    """TEST-000333-sJpO9KMY: only the child's folder and project, the
+    parent's image, the same ports, a loopback-only compose file written
+    whole, `up -d` (the volume kept: nothing is taken down), health waited
+    for; answers the child active and of the parent's version; its
+    watermarks kept; one log line with user, host and outcome."""
+    caplog.set_level("INFO")
+    sid = await _add_stream(env)
+    child = (await _create(env, sid)).json()["child"]
+    state = env.plugin.child_state(sid)
+    state.watermarks["self/web:log"] = "1765900000000-0"
+    env.plugin.child_states().save(CHILD)
+    _upgradable(env)
+    done = await env.client.post(f"/children/{CHILD}/upgrade")
+    assert done.status_code == 200, done.text
+    answered = done.json()["child"]
+    assert (answered["id"], answered["state"]) == (CHILD, "active")
+    assert (answered["version"], answered["version_ok"]) == (__version__, True)
+    folder, project = child["folder"], child["project"]
+    compose = f"sudo -n docker compose -f {folder}/docker-compose.yml -p {project}"
+    image = "ghcr.io/cantica/correlate-sump:1.2.3"
+    scripts = env.host.scripts
+    assert scripts[0].startswith(f"[ -f {folder}/docker-compose.yml ] ||")
+    assert scripts[1] == (
+        f"sudo -n docker image inspect {image} >/dev/null 2>&1 || sudo -n docker pull {image}"
+    )
+    assert f"{image} -c %g /var/run/docker.sock" in scripts[2]
+    assert scripts[3].endswith(
+        f"> {folder}/docker-compose.yml.new && "
+        f"mv {folder}/docker-compose.yml.new {folder}/docker-compose.yml"
+    )
+    assert scripts[4] == f"{compose} up -d"
+    assert scripts[5].startswith(f"{compose} exec -T sump python -c")
+    assert len(scripts) == 6
+    for script in scripts:
+        assert not any(w in script for w in (" down", "--rmi", "volume", "rm -rf", "rm -f"))
+    written = _compose_written(env)
+    assert f"image: {image}" in written
+    assert '"127.0.0.1:8776:8765"' in written and '"127.0.0.1:5151:5140"' in written
+    assert "sump-data:/var/lib/correlate-sump" in written and '- "998"' in written
+    assert env.plugin.child_state(sid).watermarks == {"self/web:log": "1765900000000-0"}
+    assert _recorded(env) is None
+    lines = [r.getMessage() for r in caplog.records if "upgrade on" in r.getMessage()]
+    assert lines == [f"sub-Sump {CHILD}: upgrade on lab by alice: done"]
+
+
+async def test_TEST_000333_rights_and_a_step_already_running(env: Env) -> None:
+    """TEST-000333-sJpO9KMY: 403 for a user not the owner, 404 for an
+    unknown child, nothing run; `upgrading` while it runs, and 409 for any
+    other step on that child meanwhile."""
+    await _add_stream(env)
+    await _create(env)
+    _upgradable(env)
+    env.caller["user"] = "bob"
+    refused = await env.client.post(f"/children/{CHILD}/upgrade")
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "only the Sump's owner can update a sub-Sump"
+    env.caller["user"] = "alice"
+    assert (await env.client.post("/children/ch-000000000000/upgrade")).status_code == 404
+    assert env.host.scripts == []
+    env.host.wait_on = " up -d"
+    upgrading = asyncio.create_task(env.client.post(f"/children/{CHILD}/upgrade"))
+    await env.host.reached.wait()
+    assert (await env.client.get(f"/children/{CHILD}")).json()["state"] == "upgrading"
+    listed = {s["id"]: s for s in (await env.client.get("/streams")).json()["streams"]}
+    assert listed[SID]["secondary"]["state"] == "upgrading"
+    assert _recorded(env) == "upgrading"
+    for busy in (
+        await env.client.post(f"/children/{CHILD}/upgrade"),
+        await env.client.delete(f"/children/{CHILD}", params={"mode": "detach"}),
+        await env.client.delete(f"/children/{CHILD}", params={"mode": "uninstall"}),
+        await env.client.put(f"/children/{CHILD}/followed", json={"containers": ["web"]}),
+    ):
+        assert busy.status_code == 409, busy.text
+    env.host.gate.set()
+    assert (await upgrading).status_code == 200
+    assert (await env.client.get(f"/children/{CHILD}")).json()["state"] == "active"
+
+
+@pytest.mark.parametrize(
+    ("fail_on", "left", "step", "remains"),
+    [
+        ("docker pull", "4f2a9c\n", "get the Sump's image", True),
+        (" up -d", "", "recreate the Sump", False),
+    ],
+)
+async def test_TEST_000333_a_failed_upgrade_says_the_step_and_what_remains(
+    env: Env, caplog, fail_on: str, left: str, step: str, remains: bool
+) -> None:
+    """TEST-000333-sJpO9KMY: a failed pull or recreate answers 502 with the
+    step and whether the container is still there; nothing after it runs;
+    the child is not said active by the step: its error says the upgrade
+    failed; the step is no longer recorded; logged as failed."""
+    caplog.set_level("INFO")
+    await _add_stream(env)
+    await _create(env)
+    _upgradable(env)
+    env.host.fail_on = fail_on
+    env.host.outputs["ps -a -q sump"] = left
+    failed = await env.client.post(f"/children/{CHILD}/upgrade")
+    assert failed.status_code == 502
+    assert failed.json()["detail"] == {
+        "step": step,
+        "message": f"{fail_on.strip()} went wrong",
+        "container_remains": remains,
+    }
+    assert "ps -a -q sump" in env.host.scripts[-1]
+    assert not any("urlopen" in s for s in env.host.scripts)
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert child["error"].startswith(f"upgrade failed: {step}: ")
+    assert _recorded(env) is None
+    assert any(
+        r.getMessage().startswith(f"sub-Sump {CHILD}: upgrade on lab by alice: failed")
+        for r in caplog.records
+    )
+
+
+async def test_TEST_000333_a_child_still_of_another_version_is_a_failure(env: Env) -> None:
+    """TEST-000333-sJpO9KMY: recreated, healthy, but answering another minor
+    version: 502 "check its version", and the child `version-mismatch`."""
+    await _add_stream(env)
+    await _create(env)
+    _upgradable(env)
+    env.clients[SID].version = "0.2.0"
+    failed = await env.client.post(f"/children/{CHILD}/upgrade")
+    assert failed.status_code == 502
+    assert failed.json()["detail"]["step"] == "check its version"
+    assert "0.2.0" in failed.json()["detail"]["message"]
+    env.plugin._probed.clear()
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert (child["state"], child["version_ok"]) == ("version-mismatch", False)
+
+
+async def test_TEST_000333_the_compose_file_is_checked_before_it_is_written(
+    env: Env, monkeypatch
+) -> None:
+    """TEST-000333-sJpO9KMY (br-SUMP-000009): a compose file publishing a
+    port beyond loopback is refused (502) and never written."""
+    await _add_stream(env)
+    await _create(env)
+    _upgradable(env)
+
+    def wide(image: str, port: int, group: int, fluent: int) -> str:
+        return f'services:\n  sump:\n    image: {image}\n    ports:\n      - "{port}:8765"\n'
+
+    monkeypatch.setattr("sump_plugin_ssh.promote.compose_file", wide)
+    failed = await env.client.post(f"/children/{CHILD}/upgrade")
+    assert failed.status_code == 502
+    assert failed.json()["detail"]["step"] == "check the compose file"
+    assert not any("docker-compose.yml.new" in s or " up -d" in s for s in env.host.scripts)
+
+
+# TEST-000334-sJpO9KMY: detach through the parent.
+
+
+def _child_folder(env: Env, sid: str = SID) -> Path:
+    """A child's data folder as the host's scripts act on it: its users,
+    the parent's included, and its parent marker."""
+    folder = env.data_dir / "child"
+    stored = env.plugin.store().secondary(sid) or {}
+    users = UserStore(folder)
+    users.set_owner("alice", ensure_identity(env.data_dir / "alice").public_key())
+    users.add_key(str(stored["parent_user"]), env.plugin.identity().public_key())
+    marker = {"parent_user": stored["parent_user"], "parent_id": env.plugin.parent_id()}
+    (folder / "parent.json").write_text(json.dumps(marker))
+
+    def effect(script: str) -> None:
+        if " remove-user --user " in script:
+            user = script.rsplit("--user ", 1)[1].strip()
+            assert users_main(["remove-user", "--user", user], {"SUMP_DATA_DIR": str(folder)}) == 0
+        if "rm -f /var/lib/correlate-sump/parent.json" in script:
+            (folder / "parent.json").unlink(missing_ok=True)
+
+    env.host.effect = effect
+    return folder
+
+
+async def test_TEST_000334_detaches_and_collects_the_stream_here_again(env: Env, caplog) -> None:
+    """TEST-000334-sJpO9KMY: in the child's own container, the parent's user
+    removed then its marker; the parent logged out of it first; here, the
+    child forgotten, its forward closed, its watermark file deleted, the
+    stream without a secondary and collected again; on the child, no parent
+    user, no parent, and a sub-Sump of its own allowed; logged."""
+    caplog.set_level("INFO")
+    sid = await _add_stream(env)
+    await env.client.put(f"/streams/{sid}/followed", json={"containers": ["web"]})
+    child = (await _create(env, sid)).json()["child"]
+    env.plugin.child_states().save(CHILD)
+    watermarks = env.data_dir / "children" / f"{CHILD}.json"
+    assert watermarks.exists()
+    forward = FakeForward()
+    env.plugin._secondaries[sid] = (cast(Any, forward), cast(Any, env.clients[sid]))
+    folder = _child_folder(env)
+    done = await env.client.delete(f"/children/{CHILD}", params={"mode": "detach"})
+    assert done.status_code == 204, done.text
+    compose = (
+        f"sudo -n docker compose -f {child['folder']}/docker-compose.yml -p {child['project']}"
+    )
+    assert env.host.scripts == [
+        f"{compose} exec -T sump python -m correlate_sump.users remove-user "
+        f"--user {child['parent_user']}",
+        f"{compose} exec -T sump rm -f /var/lib/correlate-sump/parent.json",
+    ]
+    assert env.clients[sid].logouts == 1
+    assert env.plugin.store().secondary(sid) is None
+    assert forward.closed and not watermarks.exists()
+    assert _applied(env)[-1] == (sid, Followed(["web"], []))
+    assert (await env.client.get("/children")).json() == {"children": []}
+    listed = {s["id"]: s for s in (await env.client.get("/streams")).json()["streams"]}
+    assert "secondary" not in listed[sid]
+    put = await env.client.put(f"/streams/{sid}/followed", json={"containers": ["web", "db"]})
+    assert put.status_code == 200
+    assert UserStore(folder).users() == ["alice"]
+    assert read_parent(folder) is None
+    assert not SumpPluginSSH({"SUMP_DATA_DIR": str(folder)}).is_sub_sump()
+    assert any(
+        r.getMessage() == f"sub-Sump {CHILD}: detach on lab by alice: done" for r in caplog.records
+    )
+
+
+async def test_TEST_000334_rights(env: Env) -> None:
+    """TEST-000334-sJpO9KMY: 403 for a user not the owner, 404 for an
+    unknown child; nothing run, the child kept."""
+    await _add_stream(env)
+    await _create(env)
+    env.caller["user"] = "bob"
+    refused = await env.client.delete(f"/children/{CHILD}", params={"mode": "detach"})
+    assert refused.status_code == 403
+    env.caller["user"] = "alice"
+    unknown = await env.client.delete("/children/ch-000000000000", params={"mode": "detach"})
+    assert unknown.status_code == 404
+    assert env.host.scripts == [] and env.plugin.store().secondary(SID) is not None
+
+
+@pytest.mark.parametrize(
+    ("fail_on", "step"),
+    [("remove-user", "remove the parent's user"), ("rm -f", "remove the parent marker")],
+)
+async def test_TEST_000334_a_failed_detach_keeps_the_child_as_it_was(
+    env: Env, fail_on: str, step: str
+) -> None:
+    """TEST-000334-sJpO9KMY: 502 naming the step; the child kept here as it
+    was (its entry, its watermark file, its stream not collected here)."""
+    sid = await _add_stream(env)
+    await _create(env, sid)
+    env.plugin.child_states().save(CHILD)
+    stored = env.plugin.store().secondary(sid)
+    applied = len(_applied(env))
+    env.host.fail_on = fail_on
+    env.host.outputs["ps -a -q sump"] = "4f2a9c\n"
+    failed = await env.client.delete(f"/children/{CHILD}", params={"mode": "detach"})
+    assert failed.status_code == 502
+    assert failed.json()["detail"] == {
+        "step": step,
+        "message": f"{fail_on} went wrong",
+        "container_remains": True,
+    }
+    assert env.plugin.store().secondary(sid) == stored
+    assert (env.data_dir / "children" / f"{CHILD}.json").exists()
+    assert len(_applied(env)) == applied
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert child["state"] == "active" and child["error"].startswith(f"detach failed: {step}")
+
+
+async def test_TEST_000334_a_child_being_detached_is_listed_as_detaching(env: Env) -> None:
+    """TEST-000334-sJpO9KMY: `detaching` while it runs."""
+    await _add_stream(env)
+    await _create(env)
+    env.host.wait_on = "remove-user"
+    detaching = asyncio.create_task(
+        env.client.delete(f"/children/{CHILD}", params={"mode": "detach"})
+    )
+    await env.host.reached.wait()
+    assert (await env.client.get(f"/children/{CHILD}")).json()["state"] == "detaching"
+    env.host.gate.set()
+    assert (await detaching).status_code == 204
+
+
+# TEST-000336-sJpO9KMY: the child's followed set through the parent.
+
+
+async def test_TEST_000336_the_creator_or_owner_sets_what_the_child_follows(env: Env) -> None:
+    """TEST-000336-sJpO9KMY: bob added the stream: bob and alice (owner) get
+    the child's set back, sent to its `self` as the parent; the parent's
+    stream shows it; carol is refused 403 and nothing is sent."""
+    env.caller["user"] = "bob"
+    sid = await _add_stream(env)
+    env.caller["user"] = "alice"
+    await _create(env, sid)
+    fake = env.clients[sid]
+    env.caller["user"] = "bob"
+    done = await env.client.put(
+        f"/children/{CHILD}/followed", json={"containers": ["web", "db"], "services": []}
+    )
+    assert done.status_code == 200, done.text
+    assert done.json() == {"containers": ["db", "web"], "services": []}
+    assert fake.sent[-1] == (
+        "PUT",
+        "/streams/self/followed",
+        {"containers": ["db", "web"], "services": []},
+    )
+    listed = {s["id"]: s for s in (await env.client.get("/streams")).json()["streams"]}
+    assert listed[sid]["followed"] == {"containers": ["db", "web"], "services": []}
+    env.caller["user"] = "alice"
+    owner = await env.client.put(f"/children/{CHILD}/followed", json={"services": ["api"]})
+    assert owner.json() == {"containers": [], "services": ["api"]}
+    sent = len(fake.sent)
+    env.caller["user"] = "carol"
+    refused = await env.client.put(f"/children/{CHILD}/followed", json={"containers": []})
+    assert refused.status_code == 403
+    assert len(fake.sent) == sent
+
+
+async def test_TEST_000336_names_are_checked_before_anything_is_sent(env: Env) -> None:
+    """TEST-000336-sJpO9KMY: a name Docker does not allow: 422, as the stream
+    route answers, and nothing sent; unknown child 404."""
+    await _add_stream(env)
+    await _create(env)
+    for bad in ({"containers": ["-bad"]}, {"services": ["a b"]}, {"containers": "web"}):
+        answer = await env.client.put(f"/children/{CHILD}/followed", json=bad)
+        assert answer.status_code == 422, bad
+    assert env.clients[SID].sent == []
+    unknown = await env.client.put("/children/ch-000000000000/followed", json={})
+    assert unknown.status_code == 404
+
+
+async def test_TEST_000336_an_unreachable_or_refusing_child_is_a_502(env: Env) -> None:
+    """TEST-000336-sJpO9KMY: the child cannot be reached, or refuses: 502
+    saying why; the parent's followed set unchanged."""
+    await _add_stream(env)
+    await _create(env)
+    fake = env.clients[SID]
+    fake.reachable = False
+    down = await env.client.put(f"/children/{CHILD}/followed", json={"containers": ["web"]})
+    assert down.status_code == 502 and "unreachable" in down.json()["detail"]
+    fake.reachable, fake.followed_status = True, 403
+    refused = await env.client.put(f"/children/{CHILD}/followed", json={"containers": ["web"]})
+    assert refused.status_code == 502 and "403" in refused.json()["detail"]
+    assert env.plugin.store().followed(SID) == Followed()
+
+
+# TEST-000337-sJpO9KMY: a step interrupted, finished at the parent's start.
+
+
+def _record_step(env: Env, step: str, sid: str = SID) -> None:
+    """Record `step` in the child's stored entry, as a stop in its middle leaves it."""
+    stored = env.plugin.store().secondary(sid)
+    assert stored is not None
+    env.plugin.store().set_secondary(sid, {**stored, "step": step, "step_by": "alice"})
+
+
+async def test_TEST_000337_a_recorded_upgrade_is_shown_then_run_again(env: Env) -> None:
+    """TEST-000337-sJpO9KMY: at start, a recorded `upgrading` shows as such,
+    is not replicated, and refuses another step (409); `finish_steps` runs
+    it again: then active, no longer recorded."""
+    await _add_stream(env)
+    await _create(env)
+    _record_step(env, "upgrading")
+    env.plugin._probed.clear()
+    assert (await env.client.get(f"/children/{CHILD}")).json()["state"] == "upgrading"
+    assert env.plugin.replicators(cast(Any, type("A", (), {"redis": None, "ingest": None}))) == []
+    busy = await env.client.delete(f"/children/{CHILD}", params={"mode": "uninstall"})
+    assert busy.status_code == 409 and "upgrading step is to be finished" in busy.json()["detail"]
+    _upgradable(env)
+    await env.plugin.finish_steps()
+    assert any(" up -d" in s for s in env.host.scripts)
+    assert _recorded(env) is None
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert (child["state"], child["error"]) == ("active", None)
+
+
+@pytest.mark.parametrize("step", ["uninstalling", "detaching"])
+async def test_TEST_000337_a_step_whose_work_was_done_succeeds(env: Env, step: str) -> None:
+    """TEST-000337-sJpO9KMY: the host already done (no compose file, no
+    parent user, no marker: every script finds nothing to do), the step run
+    again succeeds and the child is forgotten, its stream collected here."""
+    sid = await _add_stream(env)
+    await _create(env, sid)
+    folder = _child_folder(env)
+    if step == "detaching":
+        users_main(
+            ["remove-user", "--user", f"parent-{env.plugin.parent_id()}"],
+            {"SUMP_DATA_DIR": str(folder)},
+        )
+        (folder / "parent.json").unlink()
+    _record_step(env, step)
+    await env.plugin.finish_steps()
+    assert env.plugin.store().secondary(sid) is None
+    assert (await env.client.get("/children")).json() == {"children": []}
+    assert _applied(env)[-1][0] == sid
+
+
+async def test_TEST_000337_a_step_that_fails_again_is_reported(env: Env) -> None:
+    """TEST-000337-sJpO9KMY: the recorded uninstall fails again: no longer
+    recorded, the child kept, its state as checked and why in its error."""
+    await _add_stream(env)
+    await _create(env)
+    _record_step(env, "uninstalling")
+    env.host.fail_on = "rm -rf"
+    await env.plugin.finish_steps()
+    assert _recorded(env) is None and env.plugin.store().secondary(SID) is not None
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert child["state"] == "active"
+    assert child["error"] == "uninstall failed: remove its folder: rm -rf went wrong"
+
+
+async def test_TEST_000337_a_step_that_cannot_start_is_reported(env: Env, monkeypatch) -> None:
+    """TEST-000337-sJpO9KMY: an upgrade recorded, this Sump's image unknown
+    now: reported in the child's error, not left `upgrading` for ever."""
+    await _add_stream(env)
+    await _create(env)
+    _record_step(env, "upgrading")
+    monkeypatch.delenv("SUMP_IMAGE")
+    env.plugin.self_source = None
+    await env.plugin.finish_steps()
+    assert _recorded(env) is None
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert child["state"] == "active" and "cannot tell its own image" in child["error"]
+
+
+async def test_TEST_000337_a_stop_in_the_middle_leaves_the_step_recorded(env: Env) -> None:
+    """TEST-000337-sJpO9KMY: the parent stopped (its task cancelled) during
+    an upgrade: the step stays in `streams.json`; a parent started on the
+    same data folder shows it, runs it again, and finishes it."""
+    await _add_stream(env)
+    await _create(env)
+    _upgradable(env)
+    env.host.wait_on = " up -d"
+    running = asyncio.create_task(env.plugin.upgrade_child(SID, "alice"))
+    await env.host.reached.wait()
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert _recorded(env) == "upgrading" and SID not in env.plugin._busy
+    env.host.wait_on = ""
+    again = SumpPluginSSH({"SUMP_DATA_DIR": str(env.data_dir)})
+    again.self_source = env.plugin.self_source
+    again.transport_for = env.plugin.transport_for
+    again.secondary_client = env.plugin.secondary_client
+    again.sump_owner = env.plugin.sump_owner
+    shown = await again.child(SID)
+    assert shown is not None and shown["state"] == "upgrading"
+    await again.finish_steps()
+    assert _recorded(env) is None
+    shown = await again.child(SID)
+    assert shown is not None and (shown["state"], shown["error"]) == ("active", None)
+
+
+async def test_TEST_000337_never_two_steps_at_once_for_one_child(env: Env) -> None:
+    """TEST-000337-sJpO9KMY: an upgrade and a detach asked together: one
+    runs, the other is refused 409; another child is not held."""
+    await _add_stream(env)
+    await _create(env)
+    _upgradable(env)
+    env.host.wait_on = " up -d"
+    first = asyncio.create_task(env.client.post(f"/children/{CHILD}/upgrade"))
+    await env.host.reached.wait()
+    second = await env.client.delete(f"/children/{CHILD}", params={"mode": "detach"})
+    assert second.status_code == 409
+    with pytest.raises(PromoteError, match="busy"):
+        await env.plugin.upgrade_child(SID, "alice")
+    env.host.gate.set()
+    assert (await first).status_code == 200
+    assert not any("remove-user" in s for s in env.host.scripts)
