@@ -19,7 +19,13 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 from sump_plugin_events.archive import manifest_hash
-from sump_plugin_events.artifacts import MAX_KEEP_MS, TTL_MS, ArtifactRefused, Artifacts
+from sump_plugin_events.artifacts import (
+    MAX_KEEP_MS,
+    SWEEP_EVERY_MS,
+    TTL_MS,
+    ArtifactRefused,
+    Artifacts,
+)
 from sump_plugin_events.engine import FIRINGS, Engine, EventStore
 from sump_plugin_events.model import InvalidEvent
 from sump_plugin_events.routes import add_event_routes
@@ -203,6 +209,25 @@ async def test_kept_artifacts_last_longer_and_the_sweep_removes_the_expired(sump
     assert await sump.artifacts.sweep(int(sump.now) + 3 * TTL_MS) == [artifact]
     assert not (sump.folder / f"{artifact}.recording").exists()
     assert await sump.artifacts.get(artifact) is None
+
+
+async def test_TEST_000356_the_tick_sweeps_at_its_start_then_hourly(sump: Sump) -> None:
+    """TEST-000356-sJpO9KMY (br-EVENT-000005): the engine's tick sweeps on its
+    first call, then not again before an hour; an artifact that expires
+    between two sweeps stays until the next one."""
+    await sump.event({"kind": "snapshot"})
+    await sump.metric("self/web", 99)
+    [firing] = await sump.engine.tick()
+    artifact = firing["artifact"]
+    start = int(sump.now)
+    assert sump.artifacts.last_sweep == start, "the first tick sweeps"
+    await sump.artifacts.keep(artifact, 1, "ann", start)
+    file = sump.folder / f"{artifact}.recording"
+    await sump.artifacts.tick(start + SWEEP_EVERY_MS - 1)
+    assert await sump.artifacts.get(artifact) is not None and file.exists()
+    await sump.artifacts.tick(start + SWEEP_EVERY_MS)
+    assert await sump.artifacts.get(artifact) is None and not file.exists()
+    assert sump.artifacts.last_sweep == start + SWEEP_EVERY_MS
 
 
 async def test_the_routes_list_download_only_complete_and_keep(sump: Sump) -> None:

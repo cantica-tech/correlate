@@ -1,6 +1,6 @@
 /**
  * Events, their artifacts, the log panels and Ship Logs on a real Sump
- * (TEST-000351-sJpO9KMY, FR-000351-sJpO9KMY; br-EVENT-000004 to
+ * (TEST-000351-sJpO9KMY, FR-000351-sJpO9KMY, TEST-000356-sJpO9KMY; br-EVENT-000004 to
  * br-EVENT-000007, br-LOGV-000001, br-DIAG-000002-sJpO9KMY), run with
  * `SUMP_SMOKE=1` (`task app:smoke`, needs Docker).
  *
@@ -18,6 +18,10 @@
  * with the client's `download`), the log panel's page cache, find and
  * nearest row (`renderer/src/logs`), Export .log (`exportLog`) and Ship Logs
  * (`shipLogs`, `fetchSumpLog`).
+ *
+ * Last, the Sump's own engine loop sweeps an expired artifact, at its
+ * process's first tick and not before the hour (TEST-000356-sJpO9KMY,
+ * br-EVENT-000005).
  *
  * Everything this test made is removed at the end, whatever failed, and only
  * that: things named by this test.
@@ -172,6 +176,22 @@ const REDIS_DELETE = [
   "r = redis.Redis()",
   "keys = [k for k in r.scan_iter(match=sys.argv[1])]",
   "print(r.delete(*keys) if keys else 0)",
+].join("\n");
+
+/**
+ * Stop the Sump's own process in its container (`python -m correlate_sump`),
+ * which supervisord starts again; its Redis, another process, keeps running.
+ */
+const RESTART_SUMP = [
+  "import os, signal",
+  "for pid in filter(str.isdigit, os.listdir('/proc')):",
+  "    try:",
+  "        argv = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\\0')",
+  "    except OSError:",
+  "        continue",
+  "    if argv[1:3] == [b'-m', b'correlate_sump']:",
+  "        os.kill(int(pid), signal.SIGTERM)",
+  "        print(pid)",
 ].join("\n");
 
 describe.runIf(process.env.SUMP_SMOKE === "1")(
@@ -657,6 +677,44 @@ describe.runIf(process.env.SUMP_SMOKE === "1")(
         });
         expect(alone).toMatchObject({ ok: true, local: 0, erased: 0 });
         expect(unzip(path.join(dir, "alone.zip")).trim()).toBe(`${NAME}.log`);
+
+        // 9. br-EVENT-000005's sweep, run by the Sump's own engine loop, with
+        // no call from outside (TEST-000356-sJpO9KMY): at its process's first
+        // tick, then hourly. The snapshot kept for 50 ms has expired, but stays
+        // across ticks, file and record, until the next sweep; the Sump's
+        // process started again (its Redis kept), its first tick sweeps it.
+        // Last, since the restart ends what the steps above used.
+        const expiring = await keepArtifact(asOwner, snapshot, 50 / DAY);
+        expect(expiring.ok, JSON.stringify(expiring)).toBe(true);
+        const artifactFile = `/var/lib/correlate-sump/artifacts/${snapshot.id}.recording`;
+        const listedNow = async (event: SumpEvent) => {
+          const r = await listArtifacts(asOwner, event);
+          if (!r.ok) throw new Error(r.message);
+          return r.value.map((a) => a.id);
+        };
+        await sleep(5_000); // about five ticks
+        expect(await listedNow(snapEvent.value), "expired, not swept before the hour").toContain(
+          snapshot.id,
+        );
+        expect((await docker(["exec", sumpContainer, "test", "-f", artifactFile])).code).toBe(0);
+        const stopped = await must("restart the Sump's process", [
+          "exec",
+          sumpContainer,
+          "python",
+          "-c",
+          RESTART_SUMP,
+        ]);
+        expect(stopped.trim(), "the Sump's process found").toMatch(/^\d+$/);
+        await until("the restarted Sump's first sweep", 90_000, async () =>
+          (await listedNow(snapEvent.value)).includes(snapshot.id) ? undefined : true,
+        );
+        expect(
+          (await docker(["exec", sumpContainer, "test", "-e", artifactFile])).code,
+          "the swept artifact's file",
+        ).not.toBe(0);
+        expect(await listedNow(recEvent.value), "an artifact not expired stays").toContain(
+          completed.id,
+        );
       } catch (error) {
         throw new Error(
           `${(error as Error).message}\n--- the Sump's log ---\n${await sumpLogs()}`,
