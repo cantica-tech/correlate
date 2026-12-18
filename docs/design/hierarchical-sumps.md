@@ -271,6 +271,13 @@ store's `uninstalling` mark is today (`br-SUMP-000004`, ADR-000009).
   out, as for an imported one). Its children are not reachable through it any
   more, so the app lists them as "orphaned sub-Sumps" with Reconnect… (the
   user is their owner) and Remove from Project.
+- **Any Sump that does not answer** is only taken out, whichever delete
+  reaches it (`FR-000344-sJpO9KMY`): Delete Project… takes an unreachable
+  Sump out of the project, and an unreachable parent's sub-Sumps leave with
+  the project, still running on their hosts. A sub-Sump that does not
+  answer, under a parent that does, is taken out instead of offered the
+  choice; its parent is then uninstalled. The confirmation names each Sump
+  taken out, and one that answers by the time the step runs is refused.
 
 ## 5. Aggregation
 

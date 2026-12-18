@@ -317,8 +317,11 @@ export interface PanelSumpView {
   detached?: boolean;
 }
 
-/** What becomes of a sub-Sump when its parent is deleted (FR-000340-sJpO9KMY). */
-export type ChildChoice = "uninstall" | "detach";
+/**
+ * What becomes of a sub-Sump when its parent is deleted (FR-000340-sJpO9KMY);
+ * `takeOut` for one that does not answer (FR-000344-sJpO9KMY).
+ */
+export type ChildChoice = "uninstall" | "detach" | "takeOut";
 
 /** A Sump's data stream or event (Phase 3, REQ-000069-sJpO9KMY). */
 export interface PanelNamedView {
@@ -467,8 +470,15 @@ export interface ShellBridge {
     close(id: string): Promise<StoreAnswer>;
     select(id: string, sump?: string): Promise<StoreAnswer>;
     rename(id: string, name: string): Promise<StoreAnswer>;
-    /** Delete a project; `children`: what becomes of each sub-Sump (FR-000340-sJpO9KMY). */
-    remove(id: string, options?: { children?: Record<string, ChildChoice> }): Promise<StoreAnswer>;
+    /**
+     * Delete a project; `children`: what becomes of each sub-Sump
+     * (FR-000340-sJpO9KMY); `takeOut`: its top Sumps that do not answer, only
+     * taken out (FR-000344-sJpO9KMY).
+     */
+    remove(
+      id: string,
+      options?: { children?: Record<string, ChildChoice>; takeOut?: string[] },
+    ): Promise<StoreAnswer>;
     save(id?: string): Promise<StoreAnswer>;
     refresh(): Promise<StoreAnswer>;
     resolve(id: string, choice: "mine" | "disk"): Promise<StoreAnswer>;

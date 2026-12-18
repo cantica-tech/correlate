@@ -28,8 +28,10 @@
  *   `store:updateChild` (Update… a sub-Sump through its parent),
  *   `store:detachChild` (Keep Running on Its Own…); `store:deleteSump` and
  *   `store:remove` take what becomes of each sub-Sump (`children`, sub-Sump
- *   ID → `uninstall` or `detach`), and `store:deleteSump` `takeOut` for an
- *   unreachable parent, whose sub-Sumps stay orphaned.
+ *   ID → `uninstall`, `detach`, or `takeOut` for one that does not answer),
+ *   `store:deleteSump` `takeOut` for an unreachable parent, whose sub-Sumps
+ *   stay orphaned, and `store:remove` `takeOut`, the top Sumps that do not
+ *   answer (FR-000344-sJpO9KMY).
  * - Phase 4, the metric file explorer (REQ-000073-sJpO9KMY): `store:newFolder`,
  *   `store:renameEntry`, `store:moveEntries` (a name taken there answers
  *   `conflicts` and moves nothing, unless `keepBoth`), `store:duplicate`,
@@ -219,11 +221,23 @@ export function childChoices(value: unknown): Record<string, ChildChoice> {
     throw new Error("What becomes of the sub-Sumps is not understood.");
   const out: Record<string, ChildChoice> = {};
   for (const [id, choice] of Object.entries(value as Record<string, unknown>)) {
-    if (choice !== "uninstall" && choice !== "detach")
-      throw new Error("A sub-Sump is either uninstalled or kept running on its own.");
+    if (choice !== "uninstall" && choice !== "detach" && choice !== "takeOut")
+      throw new Error(
+        "A sub-Sump is either uninstalled, kept running on its own, or taken out of the project.",
+      );
     out[text(id, "A sub-Sump")] = choice;
   }
   return out;
+}
+
+/**
+ * The top Sumps Delete Project… takes out, as they do not answer
+ * (FR-000344-sJpO9KMY): a list of Sump IDs, none when not given.
+ */
+export function sumpIds(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new Error("The Sumps to take out are not understood.");
+  return value.map((id) => text(id, "A Sump"));
 }
 
 /** Answer the channels. */
@@ -381,6 +395,7 @@ export function registerStoreIpc(
       }
       const r = await deleteProject(workspace, id, deps.uninstall, {
         children: childChoices(field(m, "children")),
+        takeOut: sumpIds(field(m, "takeOut")),
       });
       if (r.ok && r.orphan) deps.moved?.(from, r.orphan);
       if (r.ok) return { orphan: r.orphan };

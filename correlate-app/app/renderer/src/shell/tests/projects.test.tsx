@@ -1740,3 +1740,109 @@ describe("Phase 3 of hierarchical Sumps, the user's decisions: Reconnect… afte
     expect(store.deleteSump).toHaveBeenCalledWith("s1", { takeOut: true });
   });
 });
+
+describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only take unreachable Sumps out", () => {
+  const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
+  const menuOf = async (id: string) => {
+    await act(async () =>
+      rowOf(id)?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
+      ),
+    );
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+  const confirmDialog = () => document.querySelector<HTMLDialogElement>("#dlg-confirm-delete");
+  const press = async (dialog: HTMLDialogElement | null, text: string) =>
+    act(async () =>
+      [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === text)?.click(),
+    );
+  /** A sub-Sump of s1; `live` "unreachable" when it does not answer. */
+  const sub = (id: string, live = "active"): PanelSumpView => ({
+    id,
+    label: `${id} (sub-Sump)`,
+    state: "active",
+    selected: false,
+    live,
+    problem: null,
+    recording: false,
+    stale: false,
+    streams: [],
+    events: [],
+    parent: "s1",
+    host: id,
+  });
+  const deleteProject = async (id: string) => {
+    const entry = (await menuOf(`p:${id}`)).find((e) =>
+      e.textContent?.startsWith("Delete Project…"),
+    );
+    await act(async () => entry?.click());
+  };
+
+  it("TEST-000344-sJpO9KMY: an unreachable parent only leaves with the project, its sub-Sumps with it", async () => {
+    store.opts.children = [sub("web1")];
+    store.opts.parentLive = "unreachable";
+    const id = store.seed("Payments", true);
+    await mount();
+    await deleteProject(id);
+    const dialog = confirmDialog();
+    expect(dialog?.textContent).toContain(
+      "deploy@host does not answer, so it only leaves the project: nothing is uninstalled on its host.",
+    );
+    expect(dialog?.textContent).toContain(
+      "Its sub-Sumps leave with the project, each still running on its host: web1 (sub-Sump).",
+    );
+    expect(dialog?.textContent).not.toContain("deploy@host is uninstalled");
+    // Nothing to choose: nothing goes through a parent that does not answer.
+    expect(dialog?.querySelector("fieldset")).toBeNull();
+    await press(dialog, "Delete Payments");
+    await flush();
+    expect(store.remove).toHaveBeenCalledWith(id, { takeOut: ["s1"] });
+  });
+
+  it("TEST-000344-sJpO9KMY: a sub-Sump that does not answer is only taken out; the others keep their choice", async () => {
+    store.opts.children = [sub("web1", "unreachable"), sub("web2")];
+    const id = store.seed("Payments", true);
+    await mount();
+    await deleteProject(id);
+    const dialog = confirmDialog();
+    expect(dialog?.textContent).toContain(
+      "web1 (sub-Sump) does not answer, so it only leaves the project: nothing is uninstalled on its host.",
+    );
+    expect(dialog?.textContent).toContain("deploy@host is uninstalled from its host");
+    const sets = [...(dialog?.querySelectorAll("fieldset") ?? [])];
+    expect(sets.map((f) => f.querySelector("legend")?.textContent)).toEqual([
+      "web2 (sub-Sump), under deploy@host",
+    ]);
+    await press(dialog, "Delete Payments");
+    await flush();
+    expect(store.remove).toHaveBeenCalledWith(id, {
+      children: { web2: "uninstall", web1: "takeOut" },
+    });
+  });
+
+  it("TEST-000344-sJpO9KMY: Delete Log Sump… on a parent takes out its sub-Sumps that do not answer", async () => {
+    store.opts.children = [sub("web1", "unreachable")];
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…");
+    await act(async () => entry?.click());
+    const dialog = confirmDialog();
+    expect(dialog?.textContent).toContain(
+      "web1 (sub-Sump) does not answer, so it only leaves Payments: nothing is uninstalled on its host.",
+    );
+    expect(dialog?.querySelector("fieldset")).toBeNull();
+    await press(dialog, "Delete deploy@host");
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledWith("s1", { children: { web1: "takeOut" } });
+  });
+
+  it("TEST-000344-sJpO9KMY: a project whose Sumps all answer is deleted as before", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await deleteProject(id);
+    expect(confirmDialog()?.textContent).not.toContain("does not answer");
+    await press(confirmDialog(), "Delete Payments");
+    await flush();
+    expect(store.remove).toHaveBeenCalledWith(id);
+  });
+});

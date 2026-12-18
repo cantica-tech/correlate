@@ -800,6 +800,36 @@ export function ProjectsArea({
       .filter((c) => c.parent === parent.id)
       .map((c) => ({ id: c.id, label: c.label, parent: parent.label }));
   /**
+   * A Sump that does not answer, so a delete only takes it out
+   * (FR-000341, FR-000344-sJpO9KMY); not one imported and never connected,
+   * nor an orphan, which only leave anyway.
+   */
+  const lost = (s: PanelSumpView) =>
+    s.live === "unreachable" && s.state !== "needs-reconnect" && s.state !== "orphaned";
+  /**
+   * A parent's sub-Sumps as its delete handles them (FR-000344-sJpO9KMY):
+   * those that answer, offered the choice; those that do not, only taken out.
+   */
+  const splitChildren = (panel: PanelView, parent: PanelSumpView) => {
+    const gone = new Set(panel.sumps.filter(lost).map((c) => c.id));
+    const all = childrenOf(panel, parent);
+    return {
+      choosable: all.filter((c) => !gone.has(c.id)),
+      out: all.filter((c) => gone.has(c.id)),
+    };
+  };
+  /** The choices sent: those chosen, and `takeOut` for each sub-Sump that does not answer. */
+  const withOut = (
+    chosen: Record<string, ChildChoice>,
+    out: readonly { id: string }[],
+  ): Record<string, ChildChoice> => ({
+    ...chosen,
+    ...Object.fromEntries(out.map((c) => [c.id, "takeOut" as const])),
+  });
+  /** A confirmation's line for a sub-Sump that does not answer (FR-000344-sJpO9KMY). */
+  const outLine = (c: { label: string }, where: string) =>
+    `${c.label} does not answer, so it only leaves ${where}: nothing is uninstalled on its host.`;
+  /**
    * Delete Project…: its recording, its Sumps' uninstalls (each parent's
    * sub-Sumps first, as chosen, FR-000340-sJpO9KMY) and its metrics, in
    * order (ADR-000004).
@@ -810,7 +840,12 @@ export function ProjectsArea({
     if (!panel) return;
     const externals = countExternal(panel.metrics);
     const tops = panel.sumps.filter((s) => s.parent === undefined);
-    const children = tops.flatMap((s) => childrenOf(panel, s));
+    // Any Sump that does not answer is only taken out (FR-000344-sJpO9KMY);
+    // an unreachable parent's sub-Sumps leave with the project.
+    const outTops = tops.filter(lost);
+    const answering = tops.filter((s) => !lost(s));
+    const children = answering.flatMap((s) => splitChildren(panel, s).choosable);
+    const outChildren = answering.flatMap((s) => splitChildren(panel, s).out);
     confirm({
       title: `Delete ${panel.name}?`,
       steps: [
@@ -819,16 +854,31 @@ export function ProjectsArea({
           .map(
             (s) => `The recording on ${s.label} stops and is saved into ${panel.name}'s Metrics.`,
           ),
-        ...tops.flatMap((s) => [
-          ...(childrenOf(panel, s).length > 0
-            ? [
-                `${s.label}'s sub-Sumps are handled first, in turn, through ${s.label}, as chosen below; if one fails, nothing after it runs and the project stays.`,
-              ]
-            : []),
-          s.state === "orphaned"
-            ? `${s.label} leaves the project; it keeps running on its host.`
-            : `${s.label} is uninstalled from its host: its containers, image and data are removed.`,
-        ]),
+        ...tops.flatMap((s) => {
+          if (lost(s)) {
+            const kids = childrenOf(panel, s);
+            return [
+              outLine(s, "the project"),
+              ...(kids.length > 0
+                ? [
+                    `Its sub-Sumps leave with the project, each still running on its host: ${kids.map((c) => c.label).join(", ")}.`,
+                  ]
+                : []),
+            ];
+          }
+          const { choosable, out } = splitChildren(panel, s);
+          return [
+            ...(choosable.length > 0
+              ? [
+                  `${s.label}'s sub-Sumps are handled first, in turn, through ${s.label}, as chosen below; if one fails, nothing after it runs and the project stays.`,
+                ]
+              : []),
+            ...out.map((c) => outLine(c, "the project")),
+            s.state === "orphaned"
+              ? `${s.label} leaves the project; it keeps running on its host.`
+              : `${s.label} is uninstalled from its host: its containers, image and data are removed.`,
+          ];
+        }),
         `Its metrics are kept, with its definition, in Orphaned metrics, in a folder named “${panel.name} (deleted …)”.`,
         ...(externals > 0
           ? [
@@ -838,7 +888,12 @@ export function ProjectsArea({
         "The project leaves the project store.",
       ],
       button: `Delete ${panel.name}`,
-      run: (chosen) => remove(panel, children.length > 0 ? chosen : {}),
+      run: (chosen) =>
+        remove(
+          panel,
+          withOut(children.length > 0 ? chosen : {}, outChildren),
+          outTops.map((s) => s.id),
+        ),
       back: `p:${panel.id}`,
       ...(children.length > 0 ? { children } : {}),
     });
@@ -879,6 +934,9 @@ export function ProjectsArea({
         back,
       });
     }
+    const { choosable, out } = imported
+      ? { choosable: children, out: [] }
+      : splitChildren(panel, sump);
     confirm({
       title: `Delete ${sump.label}?`,
       steps: imported
@@ -893,11 +951,12 @@ export function ProjectsArea({
             ...(sump.recording
               ? [`The recording on ${sump.label} stops and is saved into ${panel.name}'s Metrics.`]
               : []),
-            ...(children.length > 0
+            ...(choosable.length > 0
               ? [
                   `Each sub-Sump below is handled first, in turn, through ${sump.label}: uninstalled, or kept running on its own, as chosen.`,
                 ]
               : []),
+            ...out.map((c) => outLine(c, panel.name)),
             `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed${children.length > 0 ? ", only once every sub-Sump is done" : ""}.`,
             `${sump.label} leaves ${panel.name}.`,
           ],
@@ -907,7 +966,9 @@ export function ProjectsArea({
         if (!imported) say(`Uninstalling ${sump.label}…`);
         const answer =
           !imported && children.length > 0
-            ? await store.deleteSump(sump.id, { children: chosen })
+            ? await store.deleteSump(sump.id, {
+                children: withOut(choosable.length > 0 ? chosen : {}, out),
+              })
             : await store.deleteSump(sump.id);
         setView(answer.view);
         if (answer.message) say(answer.message);
@@ -920,7 +981,7 @@ export function ProjectsArea({
         focusRow(answer.ok ? `p:${panel.id}/sumps` : back);
       },
       back,
-      ...(!imported && children.length > 0 ? { children } : {}),
+      ...(!imported && choosable.length > 0 ? { children: choosable } : {}),
     });
   };
   /**
@@ -1115,14 +1176,27 @@ export function ProjectsArea({
     if (answer?.ok) say(`Saved ${name}.`);
     else if (answer?.message) say(`${name} was not saved, its changes are kept: ${answer.message}`);
   };
-  const remove = async (panel: PanelView, children: Record<string, ChildChoice> = {}) => {
+  /**
+   * Delete a project, as confirmed: `children`, what becomes of each
+   * sub-Sump; `takeOut`, its top Sumps that do not answer, only taken out
+   * (FR-000344-sJpO9KMY). A failure shows the steps; the project stays.
+   */
+  const remove = async (
+    panel: PanelView,
+    children: Record<string, ChildChoice> = {},
+    takeOut: string[] = [],
+  ) => {
     if (!store) return;
     const panels = view?.panels ?? [];
     const at = panels.findIndex((p) => p.id === panel.id);
     if (panel.sumps.length > 0) say(`Deleting ${panel.name}: uninstalling its Sumps…`);
+    const options = {
+      ...(Object.keys(children).length > 0 ? { children } : {}),
+      ...(takeOut.length > 0 ? { takeOut } : {}),
+    };
     const answer = take(
-      await (Object.keys(children).length > 0
-        ? store.remove(panel.id, { children })
+      await (Object.keys(options).length > 0
+        ? store.remove(panel.id, options)
         : store.remove(panel.id)),
     );
     if (!answer?.ok) {

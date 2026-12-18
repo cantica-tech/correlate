@@ -246,7 +246,8 @@ function family(
     uninstall?: Record<string, string>;
     detach?: Record<string, string>;
     upgrade?: string;
-    reachable?: boolean;
+    /** Whether every Sump answers, or, per Sump, which do (FR-000344-sJpO9KMY). */
+    reachable?: boolean | Record<string, boolean>;
   } = {},
 ) {
   const store = openStore();
@@ -290,8 +291,10 @@ function family(
       seen[id] = busyOf(id);
       return fail.upgrade ? { ok: false, message: fail.upgrade } : { ok: true, version: "0.9.1" };
     },
-    reachable: () => fail.reachable ?? true,
+    reachable: (id) =>
+      typeof fail.reachable === "object" ? (fail.reachable[id] ?? true) : (fail.reachable ?? true),
     address: (id) => ({ target: `ops@${id}`, sshPort: 22, sumpPort: 8775 }),
+    retireChild: (id) => void log.push(`retire ${id}`),
     changed: () => {},
   };
   const ids = () => store.get(p.id)?.sumps.map((s) => s.id);
@@ -482,7 +485,8 @@ describe("TEST-000341-sJpO9KMY: a lost parent's sub-Sumps are listed as orphaned
       message:
         "web2 (sub-Sump) left Payments; it keeps running on its host, and nothing was uninstalled.",
     });
-    expect(log).toEqual([]);
+    // Nothing uninstalled; its old sub-Sump catalog entry retired.
+    expect(log).toEqual(["retire web2"]);
     expect(ws.importedSump("web1")?.sump.state).toBe("orphaned");
     ws.relinkSump(p.id, "web1", "cat-web1", "ops@web1");
     expect(store.get(p.id)?.sumps).toEqual([
@@ -540,5 +544,74 @@ describe("TEST-000341-sJpO9KMY: any Sump that does not answer is only taken out"
     const up = family([], { reachable: true });
     expect((await deleteSump(up.ws, "gw", up.deps, { takeOut: true })).ok).toBe(false);
     expect(up.ids()).toEqual(["gw"]);
+  });
+});
+
+describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only take unreachable Sumps out", () => {
+  it("TEST-000344-sJpO9KMY: an unreachable parent is taken out and its sub-Sumps leave with the project, nothing uninstalled", async () => {
+    const { ws, deps, log, store, p } = family(["web1", "web2"], { reachable: false });
+    const r = await deleteProject(ws, p.id, deps, { takeOut: ["gw"] });
+    expect(r.ok).toBe(true);
+    expect(r.steps.map((s) => s.what)).toEqual([
+      "Take u@gw out of the project (it does not answer; nothing uninstalled)",
+      "Take web1 (sub-Sump) out of the project",
+      "Take web2 (sub-Sump) out of the project",
+      "Keep its metrics in Orphaned metrics",
+    ]);
+    expect(log.some((l) => l.startsWith("uninstall"))).toBe(false);
+    // Each sub-Sump's catalog entry retired once it left.
+    expect(log.filter((l) => l.startsWith("retire"))).toEqual(["retire web1", "retire web2"]);
+    expect(store.get(p.id)).toBeUndefined();
+  });
+
+  it("TEST-000344-sJpO9KMY: a sub-Sump that does not answer is only taken out; its parent, answering, is uninstalled", async () => {
+    const { ws, deps, log, store, p } = family(["web1", "web2"], { reachable: { web1: false } });
+    const r = await deleteProject(ws, p.id, deps, { children: { web1: "takeOut" } });
+    expect(r.ok).toBe(true);
+    expect(log.filter((l) => !l.startsWith("stop"))).toEqual([
+      "retire web1",
+      "uninstall web2",
+      "uninstall gw",
+    ]);
+    expect(r.steps.map((s) => s.what)).toEqual([
+      "Take web1 (sub-Sump) out of the project (it does not answer; nothing uninstalled)",
+      "Uninstall web2 (sub-Sump) through u@gw",
+      "Uninstall u@gw",
+      "Keep its metrics in Orphaned metrics",
+    ]);
+    expect(store.get(p.id)).toBeUndefined();
+    rmSync(dir, { recursive: true, force: true });
+    // The same on Delete Log Sump… of the parent.
+    const one = family(["web1"], { reachable: { web1: false } });
+    const d = await deleteSump(one.ws, "gw", one.deps, { children: { web1: "takeOut" } });
+    expect(d.ok).toBe(true);
+    expect(one.log.filter((l) => !l.startsWith("stop"))).toEqual(["retire web1", "uninstall gw"]);
+    expect(one.ids()).toEqual([]);
+  });
+
+  it("TEST-000344-sJpO9KMY: a Sump confirmed for taking out that answers by then is refused; nothing more runs and the project stays", async () => {
+    const top = family(["web1"], { reachable: true });
+    const r = await deleteProject(top.ws, top.p.id, top.deps, { takeOut: ["gw"] });
+    expect(r.ok).toBe(false);
+    expect(r.steps).toEqual([
+      expect.objectContaining({ ok: false, message: expect.stringMatching(/u@gw answers/) }),
+    ]);
+    expect(top.log.filter((l) => !l.startsWith("stop"))).toEqual([]);
+    expect(top.ids()).toEqual(["gw", "web1"]);
+    rmSync(dir, { recursive: true, force: true });
+    const child = family(["web1", "web2"], { reachable: true });
+    const c = await deleteProject(child.ws, child.p.id, child.deps, {
+      children: { web1: "takeOut" },
+    });
+    expect(c.ok).toBe(false);
+    expect(c.steps).toEqual([
+      {
+        what: "Take web1 (sub-Sump) out of the project (it does not answer; nothing uninstalled)",
+        ok: false,
+        message: "web1 (sub-Sump) answers now: delete again to uninstall it",
+      },
+    ]);
+    expect(child.log.filter((l) => !l.startsWith("stop"))).toEqual([]);
+    expect(child.ids()).toEqual(["gw", "web1", "web2"]);
   });
 });

@@ -26,6 +26,7 @@ import {
   STORE_CHANNELS,
   STORE_SHOWN_EVENT,
   type StoreAnswer,
+  sumpIds,
 } from "../ipc.js";
 import { migrate } from "../migrate.js";
 import { ProjectStore } from "../store.js";
@@ -687,7 +688,12 @@ describe("TEST-000340-sJpO9KMY: what becomes of each sub-Sump, as the renderer s
       web1: "uninstall",
       web2: "detach",
     });
-    expect(() => childChoices({ web1: "keep" })).toThrow(/uninstalled or kept running/);
+    expect(() => childChoices({ web1: "keep" })).toThrow(/uninstalled, kept running/);
+    // TEST-000344-sJpO9KMY: one that does not answer is only taken out.
+    expect(childChoices({ web1: "takeOut" })).toEqual({ web1: "takeOut" });
+    expect(sumpIds(undefined)).toEqual([]);
+    expect(sumpIds(["s1"])).toEqual(["s1"]);
+    expect(() => sumpIds("s1")).toThrow(/not understood/);
     expect(() => childChoices(["web1"])).toThrow(/not understood/);
   });
 });

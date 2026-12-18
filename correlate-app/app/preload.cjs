@@ -303,6 +303,7 @@ contextBridge.exposeInMainWorld("correlate", {
       ipcRenderer.invoke(STORE_CHANNELS.remove, {
         id,
         ...(options?.children ? { children: options.children } : {}),
+        ...(options?.takeOut ? { takeOut: options.takeOut } : {}),
       }),
     /** Save a project, or every one. */
     save: (id) => ipcRenderer.invoke(STORE_CHANNELS.save, { id }),
