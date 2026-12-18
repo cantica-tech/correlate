@@ -21,29 +21,41 @@
  * from before the child existed (phase 2; br-FED-000002, br-FED-000007,
  * br-FED-000010); the child's stream trimmed while the parent is paused, a
  * trim of what it copied is no gap and one past it is a gap, the trimmed
- * records never copied (br-FED-000007); logged in with the parent's key, the parent may read and
- * pause "self" but nothing else, sets what the child follows through the
- * parent, updates it with its data kept, and detaches it, the child running on
- * without its parent's user (phase 3; br-FED-000009 to br-FED-000011); and,
- * made again, deleting it removes its containers, volume and folder while the parent, an
- * ordinary Sump on the same Docker host, keeps running (scenario 3).
+ * records never copied (br-FED-000007), the child meanwhile collecting on its
+ * own and answering its owner directly (br-FED-000003); logged in with the
+ * parent's key, the parent may read and pause "self" but nothing else, sets
+ * what the child follows through the parent, updates it with its data kept,
+ * and detaches it, the child running on without its parent's user (phase 3;
+ * br-FED-000009 to br-FED-000011); and, made again, the app's own Delete Log
+ * Sump… on the parent (br-FED-000009): with the host's SSH stopped, the
+ * child's uninstall fails and the parent stays; with it back, the child is
+ * uninstalled through the parent, its containers, volume and folder removed
+ * while the parent, an ordinary Sump on the same Docker host, still runs
+ * with its data (scenario 3), and only then the parent.
  *
  * Everything this test made is removed at the end, whatever failed, and only
  * that: things named by this test, and the child's project, named after this
  * parent's own key.
  */
 import { createHash, createPrivateKey, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { Catalog } from "../../main/src/catalog/catalog.js";
 import { Lifecycle } from "../../main/src/catalog/lifecycle.js";
 import { ensureIdentity, identityPublicKey } from "../../main/src/identity/identity.js";
 import { provisionLocal } from "../../main/src/provision/local.js";
+import { uninstallFailure, uninstallSump } from "../../main/src/provision/manage.js";
+import type { PendingSump, RemoteContext } from "../../main/src/provision/remote.js";
 import { runCommand } from "../../main/src/provision/runner.js";
+import { ProjectStore } from "../../main/src/store/store.js";
+import { deleteSump, type UninstallDeps } from "../../main/src/store/uninstall.js";
+import { Workspace } from "../../main/src/store/workspace.js";
 import { request } from "../../main/src/sump/client.js";
 import { type Sump, SumpHttpError } from "../../main/src/sump/errors.js";
+import { handleSumpRequest } from "../../main/src/sump/ipc.js";
 import { login } from "../../main/src/sump/login.js";
 import { SessionTokens } from "../../main/src/sump/tokens.js";
 import { Vault } from "../../main/src/vault/vault.js";
@@ -297,7 +309,7 @@ interface Child {
 }
 
 describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host", () => {
-  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY, TEST-000343-sJpO9KMY, TEST-000347-sJpO9KMY: a real parent creates a real child over SSH, loopback only, one level deep, replicates its records once each, says a gap only for what a trim took before it copied it, is reached narrowly, updated and detached, and deletes it", {
+  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY, TEST-000343-sJpO9KMY, TEST-000347-sJpO9KMY, TEST-000348-sJpO9KMY: a real parent creates a real child over SSH, loopback only, one level deep, replicates its records once each, says a gap only for what a trim took before it copied it, collects on its own while its parent is down, is reached narrowly, updated and detached, and is deleted by the app before its parent, the parent kept when that fails", {
     timeout: 900_000,
   }, async () => {
     const vault = new Vault(path.join(dir, "vault"), undefined, {
@@ -610,6 +622,21 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
       await whilePaused(async () => {
         await send(2);
         await inChild();
+        // br-FED-000003 (TEST-000348): its parent down, the child collects on
+        // its own and answers its owner directly with every record sent to
+        // it, the one from before the cut (never copied) included.
+        const direct = await call<{ records: { message?: string }[] }>(asOwner, "GET", "/records", {
+          query: {
+            source: "self/__host__",
+            kind: "log",
+            q: marker,
+            from: new Date(Date.now() - 7_200_000).toISOString(),
+          },
+        });
+        expect(
+          direct.records.map((r) => r.message ?? "").sort(),
+          "the child's records, asked directly while its parent is down",
+        ).toEqual([...sent, before].sort());
         expect(Number((await trim(2)).trim()), "entries trimmed").toBeGreaterThanOrEqual(6);
       });
       await until("the parent answers after its pause", 120_000, () =>
@@ -795,36 +822,173 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
         return true;
       });
 
-      // 8. Delete (scenario 3): the child's containers, volume and folder
-      // gone, the parent no longer lists it, and the parent, an ordinary Sump
-      // on the same Docker host, still running with its data.
-      await call(parent, "DELETE", `/children/${again.child.id}`, {
-        query: { mode: "uninstall" },
-        timeoutMs: 300_000,
-      });
-      expect(await inProject("container", childProject)).toEqual([]);
-      expect(await inProject("volume", childProject)).toEqual([]);
-      expect((await onHost(`test -e ${folder}`)).code, `${folder} is still there`).not.toBe(0);
-      expect(await call(parent, "GET", "/children")).toEqual({ children: [] });
-      const parentState = await must("inspect the parent", [
-        "inspect",
-        "--format",
-        "{{.State.Status}}",
-        parentContainer,
-      ]);
-      expect(parentState.trim()).toBe("running");
-      expect(await call<{ redis: boolean }>(parent, "GET", "/health")).toMatchObject({
-        redis: true,
-      });
-      expect(await call(parent, "GET", "/users")).toMatchObject({ owner: USER });
-      const { streams } = await call<{ streams: { id: string; secondary?: unknown }[] }>(
-        parent,
-        "GET",
-        "/streams",
-      );
-      const kept = streams.find((s) => s.id === stream.id);
-      expect(kept, JSON.stringify(streams)).toBeDefined();
-      expect(kept?.secondary).toBeUndefined();
+      // 8. Delete (TEST-000348; br-FED-000009, scenarios 9 "uninstall" and 3):
+      // the app's own Delete Log Sump… on the parent (`deleteSump`), each
+      // uninstall its real one (`uninstallSump`): the sub-Sump's through the
+      // parent's session, the parent's by its compose project here.
+      const catalog = Catalog.open(path.join(dir, "catalog.db"));
+      try {
+        const lifecycle = new Lifecycle(catalog, undefined, { info: () => {} });
+        const parentEntry = catalog.recordConnect({ kind: "local", sumpPort: PARENT_PORT });
+        const childEntry = catalog.recordChild({
+          parentId: parentEntry.id,
+          childId: again.child.id,
+          host: gateway,
+          sumpPort: again.child.sump_port,
+        });
+        lifecycle.reachable(parentEntry.id, "it answers");
+        lifecycle.reachable(childEntry.id, "its parent reports it active");
+        const ctx: RemoteContext = {
+          run: runCommand,
+          lifecycle,
+          tokens,
+          vault,
+          env: { CORRELATE_USER: USER, CORRELATE_SUMP_IMAGE: IMAGE },
+          appVersion: "0.1.0",
+          catalog,
+          localDir,
+          localProject: PARENT_PROJECT,
+          pending: new Map<string, PendingSump>(),
+          logger: { info: () => {}, warn: () => {} },
+          sumpCall: (message) =>
+            handleSumpRequest(
+              message,
+              (name) =>
+                name === parentEntry.id ? { ...parent, token: tokens.get("local") } : undefined,
+              tokens,
+            ),
+        };
+        const storeDir = path.join(dir, "store");
+        mkdirSync(storeDir, { recursive: true });
+        const store = new ProjectStore({ dir: storeDir });
+        store.open();
+        const workspace = new Workspace(store);
+        const project = workspace.create("Smoke");
+        store.addSump(project.id, {
+          id: parentEntry.id,
+          label: "parent",
+          state: "active",
+          streams: [],
+          events: [],
+        });
+        store.addSump(project.id, {
+          id: childEntry.id,
+          label: "child",
+          state: "active",
+          streams: [],
+          events: [],
+          parent: parentEntry.id,
+          child: again.child.id,
+        });
+        store.save(project.id);
+        const inStore = () =>
+          (store.get(project.id)?.sumps ?? []).map((s) => `${s.label} ${s.state}`);
+
+        // Just before the parent's own uninstall: its sub-Sump's containers,
+        // volume and folder gone, the parent no longer listing it, and the
+        // parent, an ordinary Sump on the same Docker host, still running
+        // with its data (scenario 3). A failed check fails the uninstall,
+        // and is thrown below.
+        const order: string[] = [];
+        let checkFailed: unknown;
+        const childOf = childProject ?? "";
+        const beforeParent = async () => {
+          expect(await inProject("container", childOf)).toEqual([]);
+          expect(await inProject("volume", childOf)).toEqual([]);
+          expect((await onHost(`test -e ${folder}`)).code, `${folder} is still there`).not.toBe(0);
+          expect(await call(parent, "GET", "/children")).toEqual({ children: [] });
+          const parentState = await must("inspect the parent", [
+            "inspect",
+            "--format",
+            "{{.State.Status}}",
+            parentContainer,
+          ]);
+          expect(parentState.trim()).toBe("running");
+          expect(await call<{ redis: boolean }>(parent, "GET", "/health")).toMatchObject({
+            redis: true,
+          });
+          expect(await call(parent, "GET", "/users")).toMatchObject({ owner: USER });
+          const { streams } = await call<{ streams: { id: string; secondary?: unknown }[] }>(
+            parent,
+            "GET",
+            "/streams",
+          );
+          const kept = streams.find((s) => s.id === stream.id);
+          expect(kept, JSON.stringify(streams)).toBeDefined();
+          expect(kept?.secondary).toBeUndefined();
+        };
+        const deps: UninstallDeps = {
+          stopRecording: async () => ({ ok: true }),
+          changed: () => {},
+          uninstall: async (sump) => {
+            const isParent = sump === parentEntry.id;
+            order.push(isParent ? "parent" : "child");
+            if (isParent) {
+              try {
+                await beforeParent();
+              } catch (error) {
+                checkFailed = error;
+                return { ok: false, message: `a check failed: ${(error as Error).message}` };
+              }
+            }
+            const r = await uninstallSump(ctx, sump, { confirmed: true });
+            return r.ok ? { ok: true } : { ok: false, message: uninstallFailure(r) || "it failed" };
+          },
+        };
+
+        // Its sub-Sump's uninstall made to fail for real: the host's SSH
+        // stopped, the parent cannot reach it. The parent stays, both stay in
+        // the project, and the child keeps running.
+        await must("stop the tracked host's SSH", ["stop", SSHD]);
+        let refused: Awaited<ReturnType<typeof deleteSump>>;
+        try {
+          refused = await deleteSump(workspace, parentEntry.id, deps);
+        } finally {
+          await must("start the tracked host's SSH again", ["start", SSHD]);
+        }
+        expect(refused, JSON.stringify(refused)).toMatchObject({
+          ok: false,
+          steps: [{ what: "Uninstall child through parent", ok: false }],
+        });
+        expect(order).toEqual(["child"]);
+        expect(inStore()).toEqual(["parent active", "child active"]);
+        expect(catalog.get(childEntry.id)?.retiredAt).toBeUndefined();
+        expect(await inProject("container", childProject)).toHaveLength(1);
+        expect(await call<{ redis: boolean }>(parent, "GET", "/health")).toMatchObject({
+          redis: true,
+        });
+        const sshPortHex = SSHD_PORT.toString(16).toUpperCase().padStart(4, "0");
+        await until("the tracked host's SSH listens again", 60_000, async () => {
+          const tcp = await onHost("cat /proc/net/tcp /proc/net/tcp6 2>/dev/null");
+          return tcp.stdout
+            .split("\n")
+            .map((line) => line.trim().split(/\s+/))
+            .some((f) => f[3] === "0A" && f[1]?.endsWith(`:${sshPortHex}`))
+            ? true
+            : undefined;
+        });
+
+        // Again, the host back: the sub-Sump uninstalled through its parent
+        // first, then the parent itself, both out of the project.
+        order.length = 0;
+        const done = await deleteSump(workspace, parentEntry.id, deps);
+        if (checkFailed) throw checkFailed;
+        expect(done, JSON.stringify(done)).toMatchObject({
+          ok: true,
+          steps: [
+            { what: "Uninstall child through parent", ok: true },
+            { what: "Uninstall parent", ok: true },
+          ],
+        });
+        expect(order).toEqual(["child", "parent"]);
+        expect(inStore()).toEqual([]);
+        expect(catalog.get(childEntry.id)?.retiredAt).toBeDefined();
+        expect(catalog.get(parentEntry.id)?.retiredAt).toBeDefined();
+        expect(await inProject("container", PARENT_PROJECT)).toEqual([]);
+        expect(await inProject("volume", PARENT_PROJECT)).toEqual([]);
+      } finally {
+        catalog.close();
+      }
     } catch (error) {
       throw new Error(
         `${(error as Error).message}\n--- the parent's log ---\n${await parentLogs()}`,
