@@ -72,9 +72,10 @@ class _Server(paramiko.ServerInterface):
     ) -> int:
         """A port forward, refused as OpenSSH refuses it: connect-failed when
         the destination port refuses the connection (br-SUMP-000005's "port
-        refused"); no forward is relayed otherwise."""
+        refused"); no forward is relayed otherwise. Windows retries a refused
+        connect for about 2 s before saying so: the wait is longer."""
         try:
-            socket.create_connection(destination, timeout=2).close()
+            socket.create_connection(destination, timeout=10).close()
         except ConnectionRefusedError:
             return paramiko.OPEN_FAILED_CONNECT_FAILED
         except OSError:
