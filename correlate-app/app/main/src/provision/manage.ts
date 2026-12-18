@@ -18,6 +18,34 @@ import { abandonIfLive, confirmNeeded, LOCAL_PROJECT } from "./local.js";
 import { composeOf, findInstall, type RemoteContext, sshKeyIdFor } from "./remote.js";
 import { connectSsh, type SshTarget } from "./ssh.js";
 
+/**
+ * A Sump's "self" stream reads its host in a container of its own, named
+ * this and its Sump's container (its hostname, the ID's first 12
+ * characters), which outlives the Sump (BUG-000100-sJpO9KMY).
+ */
+export const HOST_READER_PREFIX = "correlate-sump-host-";
+
+/** The host reader containers of the Sump containers `ids` (`compose ps -aq`'s lines). */
+export function hostReaders(ids: string): string[] {
+  return ids
+    .split(/\s+/)
+    .filter((id) => /^[0-9a-f]{12,64}$/.test(id))
+    .map((id) => `${HOST_READER_PREFIX}${id.slice(0, 12)}`);
+}
+
+/**
+ * Shell, for a remote install's `compose` command: its Sump stopped, then
+ * its host reader containers removed, so `down --rmi all` finds the image
+ * unused and nothing is left running (BUG-000100-sJpO9KMY). Never fails.
+ */
+export function hostReadersRemoval(compose: string): string {
+  return (
+    `ids=$(${compose} ps -aq 2>/dev/null); ${compose} stop >/dev/null 2>&1; ` +
+    `for i in $ids; do docker rm -f "${HOST_READER_PREFIX}$(printf %s "$i" | cut -c1-12)" ` +
+    ">/dev/null 2>&1; done"
+  );
+}
+
 /** What every management call answers; never an exception. */
 export type ManageResult =
   | { ok: true; [key: string]: unknown }
@@ -149,6 +177,14 @@ async function uninstallInstall(
         "-p",
         ctx.localProject ?? LOCAL_PROJECT,
       ];
+      // Its host reader containers first, its Sump stopped so it starts none
+      // again (BUG-000100-sJpO9KMY).
+      const ids = await ctx.run("docker", [...compose, "ps", "-aq"], { timeoutMs: 30_000 });
+      const readers = hostReaders(ids.code === 0 ? ids.stdout : "");
+      if (readers.length > 0) {
+        await ctx.run("docker", [...compose, "stop"], { timeoutMs: 2 * 60_000 });
+        await ctx.run("docker", ["rm", "-f", ...readers], { timeoutMs: 60_000 });
+      }
       const down = await ctx.run("docker", [...compose, "down", "-v", "--rmi", "all"], {
         timeoutMs: 5 * 60_000,
       });
@@ -186,9 +222,10 @@ async function uninstallInstall(
           };
         }
         const compose = composeOf(install);
-        const down = await shell.exec(`${compose} down -v --rmi all && rm -rf ${install.dir}`, {
-          timeoutMs: 5 * 60_000,
-        });
+        const down = await shell.exec(
+          `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ${install.dir}`,
+          { timeoutMs: 5 * 60_000 },
+        );
         if (down.code !== 0) {
           const ps = await shell.exec(`${compose} ps -q`, { timeoutMs: 30_000 });
           return {

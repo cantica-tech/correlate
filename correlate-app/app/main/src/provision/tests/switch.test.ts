@@ -9,7 +9,7 @@ import { neverAnswers, serve, type TestServer } from "../../sump/tests/servers.j
 import { SessionTokens } from "../../sump/tokens.js";
 import { Vault } from "../../vault/vault.js";
 import { LOCAL_PROJECT, provisionLocal } from "../local.js";
-import { switchSump, uninstallSump } from "../manage.js";
+import { hostReadersRemoval, switchSump, uninstallSump } from "../manage.js";
 import { type PendingSump, type RemoteContext, sshKeyIdFor } from "../remote.js";
 import type { CommandResult } from "../runner.js";
 import type { RemoteShell, SshTarget } from "../ssh.js";
@@ -180,24 +180,50 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     ctx.tokens.set("local", "t");
     const result = await uninstallSump(ctx, "local", { confirmed: true });
     expect(result).toEqual({ ok: true, id: "local", movedTo: a.id });
+    const compose = [
+      "docker",
+      "compose",
+      "-f",
+      path.join(dir, "local", "docker-compose.yml"),
+      "-p",
+      LOCAL_PROJECT,
+    ];
+    // No container: no host reader to remove.
     expect(ctx.commands).toEqual([
-      [
-        "docker",
-        "compose",
-        "-f",
-        path.join(dir, "local", "docker-compose.yml"),
-        "-p",
-        LOCAL_PROJECT,
-        "down",
-        "-v",
-        "--rmi",
-        "all",
-      ],
+      [...compose, "ps", "-aq"],
+      [...compose, "down", "-v", "--rmi", "all"],
     ]);
     expect(catalog.get("local")?.retiredAt).toBeDefined();
     expect(ctx.lifecycle.get("local")?.state).toBe("retired");
     expect(ctx.tokens.get("local")).toBeUndefined();
     expect([ctx.active?.get(1), ctx.active?.get(2)]).toEqual([a.id, a.id]);
+  });
+
+  it("BUG-000100-sJpO9KMY: stops a local Sump and removes its host reader container before its images", async () => {
+    catalog.recordConnect({ kind: "local", sumpPort: 8765 });
+    const id = "0123456789ab".padEnd(64, "f");
+    const ctx = context();
+    const run = ctx.run;
+    ctx.run = async (command, args, options) => {
+      const answer = await run(command, args, options);
+      return args.at(-1) === "-aq" ? { ...answer, stdout: `${id}\n` } : answer;
+    };
+    const result = await uninstallSump(ctx, "local", { confirmed: true });
+    expect(result).toMatchObject({ ok: true, id: "local" });
+    const compose = [
+      "docker",
+      "compose",
+      "-f",
+      path.join(dir, "local", "docker-compose.yml"),
+      "-p",
+      LOCAL_PROJECT,
+    ];
+    expect(ctx.commands).toEqual([
+      [...compose, "ps", "-aq"],
+      [...compose, "stop"],
+      ["docker", "rm", "-f", "correlate-sump-host-0123456789ab"],
+      [...compose, "down", "-v", "--rmi", "all"],
+    ]);
   });
 
   it("puts windows on no Sump when none other is active", async () => {
@@ -235,9 +261,10 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
       username: "ops",
       knownHostKey: "SHA256:host",
     });
+    const compose = "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump";
     expect(h.commands).toEqual([
       "cat ~/.correlate-sump/docker-compose.yml",
-      "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump down -v --rmi all && rm -rf ~/.correlate-sump",
+      `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ~/.correlate-sump`,
     ]);
     expect(ctx.vault?.has(sshKeyIdFor(a.id))).toBe(false);
     expect(ctx.vault?.has("identity")).toBe(true);
@@ -289,8 +316,10 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     const result = await uninstallSump(ctx, secondary.id, { confirmed: true });
     expect(result).toMatchObject({ ok: true, id: secondary.id });
     const acting = h.commands.filter((c) => !c.startsWith("cat "));
+    const compose =
+      "docker compose -f ~/.correlate-sump-secondary/docker-compose.yml -p correlate-sump-secondary";
     expect(acting).toEqual([
-      "docker compose -f ~/.correlate-sump-secondary/docker-compose.yml -p correlate-sump-secondary down -v --rmi all && rm -rf ~/.correlate-sump-secondary",
+      `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ~/.correlate-sump-secondary`,
     ]);
     expect(h.commands.join("\n")).not.toMatch(
       /-p correlate-sump (down|ps)|rm -rf ~\/\.correlate-sump$/m,

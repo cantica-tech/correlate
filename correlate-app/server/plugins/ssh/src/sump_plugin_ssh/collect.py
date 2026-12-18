@@ -29,12 +29,16 @@ import logging
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 from correlate_sump.transport import Transport
 from sump_plugin_ssh.host import BEGIN, END, host_record, parse_sample
 from sump_plugin_ssh.streams import Followed
 
 logger = logging.getLogger(__name__)
+
+#: The longest a host reader's cleanup may take.
+CLEANUP_TIMEOUT_S = 15
 
 #: How often stats are read, and how long before a lost follower retries:
 #: cttc's 5 s.
@@ -45,9 +49,22 @@ RETRY_AFTER_S = 5.0
 Sink = Callable[[bytes], Awaitable[bool]]
 #: The transport of a stream, or None while it cannot be reached.
 TransportFor = Callable[[str], Transport | None]
+
+
 #: How to read a stream's host: its transport, the reader's command, and the
 #: host's name for the records; None when it cannot be read now.
-HostReaderFor = Callable[[str], Awaitable[tuple[Transport, list[str], str] | None]]
+class HostReader(NamedTuple):
+    """How to read a stream's host: the command on a transport, the host's
+    name, and the command removing what it leaves running once it stops."""
+
+    transport: Transport
+    args: list[str]
+    host: str
+    #: Run once the reader stops, ended or cancelled (BUG-000100-sJpO9KMY).
+    cleanup: list[str] | None = None
+
+
+HostReaderFor = Callable[[str], Awaitable[HostReader | None]]
 
 _TS = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d) ?(.*)$", re.S)
 _SIZE = re.compile(r"^\s*([\d.]+)\s*([A-Za-z]*)\s*$")
@@ -250,31 +267,46 @@ class Collection:
         again after a while, its CPU % starting over."""
         assert self._host_reader is not None
         while True:
-            previous = None
             try:
                 reader = await self._host_reader(stream_id)
                 if reader is not None:
-                    transport, args, host = reader
-                    async with transport.stream_lines(args) as lines:
-                        block: list[str] | None = None
-                        async for line in lines:
-                            text = line.text.strip()
-                            if line.stream == "stderr":
-                                logger.warning("collection: host of %s: %s", stream_id, text[:200])
-                            elif text == BEGIN:
-                                block = []
-                            elif text == END and block is not None:
-                                sample = parse_sample(block)
-                                ts = self._now().isoformat()
-                                await self._store(
-                                    host_record(stream_id, host, sample, previous, ts)
-                                )
-                                previous, block = sample, None
-                            elif block is not None:
-                                block.append(text)
+                    try:
+                        await self._read_host(stream_id, reader)
+                    finally:
+                        await self._clean_up(stream_id, reader)
                     logger.warning("collection: host reader of %s ended", stream_id)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 -- the host never stops the others
                 logger.warning("collection: host of %s failed: %s", stream_id, exc)
             await asyncio.sleep(self._retry_after)
+
+    async def _clean_up(self, stream_id: str, reader: HostReader) -> None:
+        """Run the reader's cleanup, if any, for at most 15 s; never raises."""
+        if not reader.cleanup:
+            return
+        try:
+            async with asyncio.timeout(CLEANUP_TIMEOUT_S):
+                await reader.transport.run(reader.cleanup)
+        except Exception as exc:  # noqa: BLE001 -- best effort, said
+            logger.warning("collection: host reader of %s left behind: %s", stream_id, exc)
+
+    async def _read_host(self, stream_id: str, reader: HostReader) -> None:
+        """Store the reader's samples until its command ends, its CPU % from
+        the second sample on."""
+        previous = None
+        async with reader.transport.stream_lines(reader.args) as lines:
+            block: list[str] | None = None
+            async for line in lines:
+                text = line.text.strip()
+                if line.stream == "stderr":
+                    logger.warning("collection: host of %s: %s", stream_id, text[:200])
+                elif text == BEGIN:
+                    block = []
+                elif text == END and block is not None:
+                    sample = parse_sample(block)
+                    ts = self._now().isoformat()
+                    await self._store(host_record(stream_id, reader.host, sample, previous, ts))
+                    previous, block = sample, None
+                elif block is not None:
+                    block.append(text)

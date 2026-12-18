@@ -52,9 +52,9 @@ from sump_plugin_ssh.children import (
     child_view,
     stored_record,
 )
-from sump_plugin_ssh.collect import Collection
+from sump_plugin_ssh.collect import Collection, HostReader
 from sump_plugin_ssh.datasource import DockerHostDataSource
-from sump_plugin_ssh.host import SCRIPT, helper_name, self_reader_args
+from sump_plugin_ssh.host import SCRIPT, helper_name, helper_removal, self_reader_args
 from sump_plugin_ssh.identity import SumpIdentity, ensure_identity
 from sump_plugin_ssh.kind import SSHStreamKind
 from sump_plugin_ssh.promote import (
@@ -775,7 +775,7 @@ class SumpPluginSSH:
             self._ssh[stream_id] = self.ssh_transport(stream)
         return self._ssh[stream_id]
 
-    async def host_reader(self, stream_id: str) -> tuple[Transport, list[str], str] | None:
+    async def host_reader(self, stream_id: str) -> HostReader | None:
         """How to read a stream's host (REQ-000032-sJpO9KMY): over SSH, the loop
         as a shell command; for "self", in a container of the Sump's own image
         on the host's network. None when it cannot be read now."""
@@ -784,11 +784,18 @@ class SumpPluginSSH:
             return None
         if stream_id != SELF_ID:
             stream = self.store().get(stream_id)
-            return transport, transport.shell_args(SCRIPT), stream.host if stream else stream_id
+            return HostReader(
+                transport, transport.shell_args(SCRIPT), stream.host if stream else stream_id
+            )
         image = await self._own_image(transport)
         if image is None:
             return None
-        return transport, self_reader_args(image, helper_name(self._own_container())), "localhost"
+        # Its container outlives the killed `docker run`: removed once it stops
+        # (BUG-000100-sJpO9KMY).
+        name = helper_name(self._own_container())
+        return HostReader(
+            transport, self_reader_args(image, name), "localhost", helper_removal(name)
+        )
 
     @staticmethod
     def _own_container() -> str:

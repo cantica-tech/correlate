@@ -9,9 +9,9 @@
  * - a Sump, provisioned with the app's own code (`provisionLocal`) in its own
  *   compose project, ports and image tag, owned by this test's throwaway
  *   identity;
- * - three containers (the Sump's image, `tail -f` of a file), followed by the
- *   Sump's own "self" stream: their lines, written into that file, are their
- *   real logs, and `docker stats` gives their real metrics; one of them is
+ * - three containers (the Sump's image, idle), followed by the Sump's own
+ *   "self" stream: lines written to their output are their real logs, and
+ *   `docker stats` gives their real metrics; one of them is
  *   never shown; the "self" stream reads the host too, in a helper container
  *   of the Sump's;
  * - a second stream's records under a shown container's name, fed through the
@@ -21,7 +21,8 @@
  * `snapshotToText`) and its save (`saveSnapshot`), the capture (`capture`,
  * fetching the segment as the main process does), the analysis view opening
  * the capture (`openFiles`, `fileRequest`), and the metrics export
- * (`exportMetrics`).
+ * (`exportMetrics`). Then BUG-000100-sJpO9KMY: the Sump's host reader
+ * container goes when nothing is followed, and with the app's uninstall.
  *
  * Everything this test made is removed at the end, whatever failed, and only
  * that: things named by this test.
@@ -34,11 +35,14 @@ import { afterAll, describe, expect, it } from "vitest";
 import { type FileData, readCttcArchive } from "../../main/src/analysis/archive.js";
 import { fileRequest, OpenFiles, openFiles } from "../../main/src/analysis/ipc.js";
 import { readZip } from "../../main/src/analysis/zip.js";
+import { Catalog } from "../../main/src/catalog/catalog.js";
 import { Lifecycle } from "../../main/src/catalog/lifecycle.js";
 import { type CaptureDeps, type CaptureRequest, capture } from "../../main/src/exports/capture.js";
 import { type ExportDeps, saveSnapshot } from "../../main/src/exports/ipc.js";
 import { exportMetrics, type MetricsExport } from "../../main/src/exports/metrics.js";
 import { provisionLocal } from "../../main/src/provision/local.js";
+import { uninstallSump } from "../../main/src/provision/manage.js";
+import type { PendingSump, RemoteContext } from "../../main/src/provision/remote.js";
 import { runCommand } from "../../main/src/provision/runner.js";
 import type { Sump } from "../../main/src/sump/errors.js";
 import { handleSumpRequest } from "../../main/src/sump/ipc.js";
@@ -127,11 +131,15 @@ async function startContainer(name: string): Promise<void> {
   ]);
 }
 
-/** Append `lines` to a container's output, one per line. */
+/**
+ * Write `lines` to a container's output, one per line: straight to its main
+ * process's stdout, so Docker stamps each when it is written (`tail -f`
+ * relays lines in bursts, stamped within the same millisecond).
+ */
 async function say(name: string, lines: string[]): Promise<void> {
   await must(
     `write to ${name}`,
-    ["exec", "-i", name, "sh", "-c", "cat >> /tmp/out"],
+    ["exec", "-i", name, "sh", "-c", "cat > /proc/1/fd/1"],
     `${lines.join("\n")}\n`,
   );
 }
@@ -542,6 +550,60 @@ describe.runIf(process.env.SUMP_SMOKE === "1")(
         // Nothing of the analysis view went to the Sump.
         expect(sumpAsked).toEqual([]);
         expect(fetched).toEqual([]);
+
+        // 6. BUG-000100-sJpO9KMY: the "self" stream reads the host in a
+        // container named after the Sump's; the Sump removes it once nothing
+        // is followed, and the app's uninstall leaves none behind.
+        const reader = `correlate-sump-host-${sumpContainer.slice(0, 12)}`;
+        const readerUp = async () =>
+          (await must("look for the host reader", ["ps", "-aq", "--filter", `name=^${reader}$`]))
+            .trim()
+            .split("\n")
+            .some((l) => l.trim() !== "");
+        expect(await readerUp(), "the Sump reads its host in its reader container").toBe(true);
+        const follow = (containers: string[]) =>
+          live({
+            method: "PUT",
+            path: "/streams/self/followed",
+            body: { containers, services: [] },
+          });
+        expect((await follow([])).ok).toBe(true);
+        await until("the host reader is removed once nothing is followed", 30_000, async () =>
+          (await readerUp()) ? undefined : true,
+        );
+        expect((await follow([SHOWN])).ok).toBe(true);
+        await until("a host reader again once a container is followed", 60_000, async () =>
+          (await readerUp()) ? true : undefined,
+        );
+        const catalog = Catalog.open(path.join(dir, "catalog.db"));
+        try {
+          catalog.recordConnect({ kind: "local", sumpPort: PORT });
+          const ctx: RemoteContext = {
+            run: runCommand,
+            lifecycle: new Lifecycle(catalog, undefined, { info: () => {} }),
+            tokens,
+            vault,
+            env: { CORRELATE_USER: USER, CORRELATE_SUMP_IMAGE: IMAGE },
+            appVersion: "0.1.0",
+            catalog,
+            localDir,
+            localProject: PROJECT,
+            pending: new Map<string, PendingSump>(),
+            logger: { info: () => {}, warn: () => {} },
+          };
+          const removed = await uninstallSump(ctx, "local", { confirmed: true });
+          expect(removed, JSON.stringify(removed)).toMatchObject({ ok: true });
+        } finally {
+          catalog.close();
+        }
+        expect(await readerUp(), "no host reader outlives the Sump").toBe(false);
+        const left = await must("look for the Sump's containers", [
+          "ps",
+          "-aq",
+          "--filter",
+          `label=${PROJECT_LABEL}=${PROJECT}`,
+        ]);
+        expect(left.trim()).toBe("");
       } catch (error) {
         throw new Error(
           `${(error as Error).message}\n--- the Sump's log ---\n${await sumpLogs()}`,
