@@ -554,11 +554,47 @@ async def upgrade_child(
         raise LifecycleError(exc.step, exc.message, remains) from exc
 
 
+#: Run in a child's container whose users CLI predates `remove-user`
+#: (FR-000345-sJpO9KMY): argv data folder, user. Removes the user's keys
+#: file as `UserStore.remove_user` does, refusing the owner; a user already
+#: gone is no error, so a detach run again finds its work done.
+REMOVE_USER_FALLBACK = (
+    "import os,sys\n"
+    "d,u=sys.argv[1],sys.argv[2]\n"
+    "o=os.path.join(d,'owner')\n"
+    "if os.path.exists(o) and open(o,encoding='utf-8').read().strip()==u:\n"
+    "    sys.exit('error: the owner cannot be removed')\n"
+    "p=os.path.join(d,'keys',u+'.authorized_keys')\n"
+    "if os.path.exists(p):\n"
+    "    os.unlink(p)\n"
+)
+
+
+def remove_user_script(compose: str, parent_user: str) -> str:
+    """The host script removing `parent_user` in a child's container
+    (FR-000334, FR-000345-sJpO9KMY): the users CLI's `remove-user`; when
+    the child's image predates it (argparse answers "invalid choice"), its
+    keys file removed directly by `REMOVE_USER_FALLBACK`. Any other failure
+    is said on standard error and fails the script."""
+    users = f"{compose} exec -T sump python -m correlate_sump.users"
+    fallback = (
+        f"{compose} exec -T sump python -c {shlex.quote(REMOVE_USER_FALLBACK)} "
+        f"{DATA_DIR} {parent_user}"
+    )
+    return (
+        f"out=$({users} remove-user --user {parent_user} 2>&1) && exit 0; "
+        'case "$out" in *"invalid choice"*) ;; '
+        "*) printf '%s\\n' \"$out\" >&2; exit 1 ;; esac; "
+        f"{fallback}"
+    )
+
+
 async def detach_child(shell: ShellLike, *, folder: str, project: str, parent_user: str) -> None:
     """Leave a child running on its own (FR-000334, br-FED-000009,
     br-FED-000011): in its own container, through the parent's SSH, in its
     own folder and project only (br-FED-000008), the parent's user and its
-    keys removed (`users remove-user`, which refuses the owner), then its
+    keys removed (`users remove-user`, which refuses the owner, or, on a
+    child created before it, its keys file directly, FR-000345), then its
     parent marker deleted, so it is an ordinary Sump owned by its user. The
     user goes first: stopped between the two, the child has no parent user
     left rather than a parent user with ordinary rights. Run again, both
@@ -567,9 +603,8 @@ async def detach_child(shell: ShellLike, *, folder: str, project: str, parent_us
     if not _USER.match(parent_user) or parent_user in {".", ".."}:
         raise LifecycleError("check", f"parent {parent_user!r} is not a user name", True)
     _docker, compose = await _compose(shell, folder, project)
-    users = f"{compose} exec -T sump python -m correlate_sump.users"
     try:
-        await _must(shell, "remove the parent's user", f"{users} remove-user --user {parent_user}")
+        await _must(shell, "remove the parent's user", remove_user_script(compose, parent_user))
         await _must(
             shell,
             "remove the parent marker",

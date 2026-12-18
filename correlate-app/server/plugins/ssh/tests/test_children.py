@@ -54,7 +54,7 @@ from sump_plugin_ssh.collect import Collection
 from sump_plugin_ssh.datasource import DockerHostDataSource
 from sump_plugin_ssh.identity import ensure_identity
 from sump_plugin_ssh.plugin import SumpPluginSSH
-from sump_plugin_ssh.promote import PromoteError
+from sump_plugin_ssh.promote import PromoteError, remove_user_script
 from sump_plugin_ssh.secondary import SecondaryError
 from sump_plugin_ssh.streams import Followed
 
@@ -934,7 +934,7 @@ def _child_folder(env: Env, sid: str = SID) -> Path:
 
     def effect(script: str) -> None:
         if " remove-user --user " in script:
-            user = script.rsplit("--user ", 1)[1].strip()
+            user = script.split("remove-user --user ", 1)[1].split()[0]
             assert users_main(["remove-user", "--user", user], {"SUMP_DATA_DIR": str(folder)}) == 0
         if "rm -f /var/lib/correlate-sump/parent.json" in script:
             (folder / "parent.json").unlink(missing_ok=True)
@@ -965,8 +965,7 @@ async def test_TEST_000334_detaches_and_collects_the_stream_here_again(env: Env,
         f"sudo -n docker compose -f {child['folder']}/docker-compose.yml -p {child['project']}"
     )
     assert env.host.scripts == [
-        f"{compose} exec -T sump python -m correlate_sump.users remove-user "
-        f"--user {child['parent_user']}",
+        remove_user_script(compose, child["parent_user"]),
         f"{compose} exec -T sump rm -f /var/lib/correlate-sump/parent.json",
     ]
     assert env.clients[sid].logouts == 1

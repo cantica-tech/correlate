@@ -252,7 +252,10 @@ store's `uninstalling` mark is today (`br-SUMP-000004`, ADR-000009).
   `parent-<id>` from the child, deletes `parent.json`, stops replicating, and
   resumes collecting the stream itself from now on. The child keeps running
   as a standalone Sump, owned by the user. The app removes it from the
-  project and offers Reconnect… to add it as an ordinary Sump.
+  project and offers Reconnect… to add it as an ordinary Sump. A child
+  created before Phase 3 has no `users remove-user`: the parent then removes
+  its own user's keys file directly, refusing the owner, so it needs no
+  update first (`FR-000345-sJpO9KMY`).
 - **Delete Sub-Sump.** `DELETE /children/{id}?mode=uninstall`: the parent
   runs `down -v --rmi local` in the child's own folder and project, removes
   the folder, then resumes collecting the stream itself. The app marks the
