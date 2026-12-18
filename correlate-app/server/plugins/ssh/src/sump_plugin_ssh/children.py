@@ -74,13 +74,17 @@ def child_view(
     version: str | None = None,
     version_ok: bool | None = None,
     replication: dict[str, Any] | None = None,
+    port_refused: bool = False,
 ) -> dict[str, Any]:
     """The `Child` JSON of `GET /children` (FR-000321, design section 9.1),
     with replication's fields (FR-000327 to FR-000330): `clock_offset_ms`
     and `last_contact_at` (epoch ms) null until the child answered,
     `replicated_until` (`self/<name>:<kind>` to the last stored record's
     time, ms), `gaps` (`{source, kind, from, to}`, ms), `dropped` (a count)
-    and `version_ok` (null while the version is unknown)."""
+    and `version_ok` (null while the version is unknown). `port_refused` is
+    true only when the parent's SSH host answered and the child's port
+    refused its forward: the app's audit reads it as "absent" once the child
+    was confirmed (br-SUMP-000005, design section 7)."""
     known = replication or {}
     return {
         "id": record.get("id") or child_id(stream_id),
@@ -105,4 +109,5 @@ def child_view(
         "replicated_until": dict(known.get("replicated_until") or {}),
         "gaps": list(known.get("gaps") or []),
         "dropped": int(known.get("dropped") or 0),
+        "port_refused": port_refused,
     }

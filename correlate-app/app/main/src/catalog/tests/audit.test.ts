@@ -9,7 +9,7 @@ import { Forwards } from "../../sump/forward.js";
 import { neverAnswers, serve, type TestServer } from "../../sump/tests/servers.js";
 import { type SshHost, sshHost } from "../../sump/tests/sshhost.js";
 import { Vault } from "../../vault/vault.js";
-import { auditSumps, interpret } from "../audit.js";
+import { auditSumps, type ChildReply, childProbe, interpret } from "../audit.js";
 import { Catalog } from "../catalog.js";
 import { Lifecycle } from "../lifecycle.js";
 import { ActiveSumps } from "../windows.js";
@@ -228,6 +228,90 @@ describe("br-SUMP-000005-sJpO9KMY: probing remote Sumps through SSH", () => {
       return rest;
     };
     expect(strip(catalog.get(a.id))).toEqual(strip(a));
+  });
+});
+
+describe("TEST-000355-sJpO9KMY: a sub-Sump is audited through its parent", () => {
+  /** A parent and one sub-Sump of it on host `lab`, port 8800. */
+  function family() {
+    const parent = catalog.recordConnect({ kind: "remote", sumpPort: 1, sshTarget: "ops@gw" });
+    const child = catalog.recordChild({
+      parentId: parent.id,
+      childId: "ch-0123456789ab",
+      host: "lab",
+      sumpPort: 8800,
+    });
+    return { parent, child };
+  }
+
+  it.each<[string, ChildReply, boolean, boolean]>([
+    ["active", { ok: true, value: { state: "active", port_refused: false } }, true, false],
+    ["version-mismatch", { ok: true, value: { state: "version-mismatch" } }, true, false],
+    [
+      "port refused",
+      { ok: true, value: { state: "unreachable", port_refused: true } },
+      false,
+      true,
+    ],
+    [
+      "unreachable",
+      { ok: true, value: { state: "unreachable", port_refused: false } },
+      false,
+      false,
+    ],
+    ["provisioning", { ok: true, value: { state: "provisioning" } }, false, false],
+    ["not listed (404)", { ok: false, error: { kind: "http", status: 404 } }, false, false],
+    ["parent silent", { ok: false, error: { kind: "network" } }, false, false],
+    ["malformed", { ok: true, value: null }, false, false],
+  ])("reads the parent's answer %s", (_name, reply, healthOk, portRefused) => {
+    expect(childProbe(reply)).toEqual({ healthOk, portRefused });
+  });
+
+  it("asks the parent only, and follows the truth table across audits", async () => {
+    const { parent, child } = family();
+    const asked: string[] = [];
+    let reply: ChildReply = { ok: true, value: { state: "unreachable", port_refused: true } };
+    const askChild = async (parentId: string, childId: string) => {
+      asked.push(`${parentId}/${childId}`);
+      return reply;
+    };
+    const audit = async () =>
+      (await auditSumps({ catalog, askChild }, { timeoutMs: 1_000 })).find(
+        (r) => r.id === child.id,
+      );
+    // Never confirmed: a refused port says nothing yet.
+    expect((await audit())?.existence).toBe("unknown");
+    reply = { ok: true, value: { state: "active", port_refused: false } };
+    expect(await audit()).toMatchObject({ existence: "existing", lastContactResult: "ok" });
+    reply = { ok: true, value: { state: "unreachable", port_refused: true } };
+    expect(await audit()).toMatchObject({ existence: "absent", lastContactResult: "failed" });
+    expect(catalog.get(child.id)?.existence).toBe("absent");
+    reply = { ok: false, error: { kind: "network" } };
+    expect((await audit())?.existence).toBe("unknown");
+    expect(asked).toEqual(Array(4).fill(`${parent.id}/ch-0123456789ab`));
+  });
+
+  it("is unknown without a way to ask its parent, and changes nothing but the audit fields", async () => {
+    const { child } = family();
+    const lifecycle = new Lifecycle(catalog, undefined, { info: () => {} });
+    const before = { states: lifecycle.states(), entries: catalog.list({ retired: true }).length };
+    const results = await auditSumps({ catalog }, { timeoutMs: 1_000 });
+    expect(results.find((r) => r.id === child.id)?.existence).toBe("unknown");
+    await auditSumps(
+      { catalog, askChild: async () => ({ ok: true, value: { state: "active" } }) },
+      { timeoutMs: 1_000 },
+    );
+    expect(catalog.get(child.id)?.existence).toBe("existing");
+    expect(lifecycle.states()).toEqual(before.states);
+    expect(catalog.list({ retired: true })).toHaveLength(before.entries);
+    const {
+      existence: _e,
+      lastContactAt: _l,
+      lastContactResult: _r,
+      ...rest
+    } = catalog.get(child.id) ?? ({} as Record<string, unknown>);
+    const { existence: _e2, lastContactAt: _l2, lastContactResult: _r2, ...was } = child;
+    expect(rest).toEqual(was);
   });
 });
 

@@ -15,6 +15,17 @@
  * - Anything else (a time-out, a host not answering SSH, a port open but
  *   silent): `unknown`.
  *
+ * A sub-Sump is audited through its parent (design
+ * `docs/design/hierarchical-sumps.md` section 7, REQ-000105-sJpO9KMY): the app
+ * asks the parent `GET /children/{id}` and never reaches the sub-Sump.
+ * - The parent answers it `active` (or `version-mismatch`: it answered, of
+ *   another version): `existing`.
+ * - The parent answers it with `port_refused` (its SSH host answered, the
+ *   child's port refused the forward): `absent` if confirmed before, else
+ *   `unknown`.
+ * - Anything else, the parent not answering or not listing it included:
+ *   `unknown`.
+ *
  * No shell and no OS tool: probes use Node and `ssh2`, and hosts and ports
  * reach them as plain values. cttc pasted a peer's host into PowerShell
  * (cttc BUG-000001-uKKrzikI) and read open ports as closed through telnet
@@ -53,9 +64,19 @@ export function interpret(probe: ProbeResult, previous: Existence | undefined): 
   return "unknown";
 }
 
+/** A parent's answer to `GET /children/{id}`, as `handleSumpRequest` gives it. */
+export type ChildReply =
+  | { ok: true; value: unknown }
+  | { ok: false; error: { kind: string; status?: number } };
+
 /** What the audit works with. */
 export interface AuditContext {
   catalog: Catalog;
+  /**
+   * Ask a sub-Sump's parent `GET /children/{childId}` through the parent's
+   * session; without it, sub-Sumps are found `unknown`.
+   */
+  askChild?: (parentId: string, childId: string) => Promise<ChildReply>;
   vault?: Vault;
   forwards?: Forwards;
   connect?: SshConnect;
@@ -69,6 +90,18 @@ export interface AuditOptions {
 }
 
 const PROBE_SILENT: ProbeResult = { healthOk: false, portRefused: false };
+
+/** The child states that mean it answered its parent. */
+const ANSWERING = new Set(["active", "version-mismatch"]);
+
+/** What a parent's `GET /children/{id}` says of its sub-Sump, by the truth table. */
+export function childProbe(reply: ChildReply): ProbeResult {
+  if (!reply.ok) return PROBE_SILENT;
+  const child = (reply.value ?? {}) as { state?: unknown; port_refused?: unknown };
+  if (typeof child.state === "string" && ANSWERING.has(child.state))
+    return { healthOk: true, portRefused: false };
+  return { healthOk: false, portRefused: child.port_refused === true };
+}
 
 /** `/health` at `baseUrl`: answered, refused, or neither. */
 async function healthAt(name: string, baseUrl: string, timeoutMs: number): Promise<ProbeResult> {
@@ -90,7 +123,10 @@ export async function probe(
 ): Promise<ProbeResult> {
   // A sub-Sump is audited through its parent (br-SUMP-000005 as narrowed for
   // sub-Sumps): the app never reaches it, over SSH or otherwise.
-  if (entry.kind === "child") return PROBE_SILENT;
+  if (entry.kind === "child") {
+    if (!ctx.askChild || !entry.parentId || !entry.childId) return PROBE_SILENT;
+    return childProbe(await ctx.askChild(entry.parentId, entry.childId));
+  }
   if (entry.kind === "local")
     return healthAt(entry.id, `http://127.0.0.1:${entry.sumpPort}`, timeoutMs);
   const url = ctx.forwards?.urlOf(entry.id);
@@ -129,8 +165,8 @@ export async function auditSumps(
   ctx: AuditContext,
   options: AuditOptions = {},
 ): Promise<AuditResult[]> {
-  // Sub-Sumps are not audited here: their parents report them (FR-000324-sJpO9KMY).
-  const entries = ctx.catalog.list().filter((e) => e.kind !== "child");
+  // Sub-Sumps too, each through its parent (`probe`).
+  const entries = ctx.catalog.list();
   const timeoutMs = options.timeoutMs ?? 10_000;
   const results: AuditResult[] = new Array(entries.length);
   let next = 0;

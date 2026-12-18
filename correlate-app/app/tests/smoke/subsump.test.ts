@@ -33,7 +33,10 @@
  * child's uninstall fails and the parent stays; with it back, the child is
  * uninstalled through the parent, its containers, volume and folder removed
  * while the parent, an ordinary Sump on the same Docker host, still runs
- * with its data (scenario 3), and only then the parent.
+ * with its data (scenario 3), and only then the parent. Before that delete,
+ * the app's catalog audit finds the second child existing through its
+ * parent, then, its container stopped, absent: the parent reports its port
+ * refused through the host's SSH (br-SUMP-000005, TEST-000355).
  *
  * Everything this test made is removed at the end, whatever failed, and only
  * that: things named by this test, and the child's project, named after this
@@ -45,6 +48,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { auditSumps, type ChildReply } from "../../main/src/catalog/audit.js";
 import { Catalog } from "../../main/src/catalog/catalog.js";
 import { Lifecycle } from "../../main/src/catalog/lifecycle.js";
 import { ensureIdentity, identityPublicKey } from "../../main/src/identity/identity.js";
@@ -127,6 +131,29 @@ async function removeProject(project: string): Promise<void> {
   if (networks.length > 0) await docker(["network", "rm", ...networks]);
 }
 
+/**
+ * The host readers this test's Sumps started (BUG-000100-sJpO9KMY): each
+ * Sump's "self" reads host telemetry in a `correlate-sump-host-…` container,
+ * which `compose down` does not remove. The parent and every child it made,
+ * recreated ones included, run this test's own image tag, and so do their
+ * readers: those are this test's, and only those.
+ */
+async function hostReaders(): Promise<string[]> {
+  const named = await docker([
+    "ps",
+    "-a",
+    "--filter",
+    "name=^correlate-sump-host-",
+    "--format",
+    "{{.Names}}\t{{.Image}}",
+  ]);
+  return named.stdout
+    .split("\n")
+    .map((line) => line.trim().split("\t"))
+    .filter(([name, image]) => name && image === IMAGE)
+    .map(([name]) => name as string);
+}
+
 afterAll(async () => {
   // Each step on its own: one failing never keeps the others from running.
   const steps: (() => Promise<unknown>)[] = [
@@ -136,6 +163,10 @@ afterAll(async () => {
     async () =>
       existsSync(compose) && docker(["compose", "-f", compose, "-p", PARENT_PROJECT, "down", "-v"]),
     () => removeProject(PARENT_PROJECT),
+    async () => {
+      const readers = await hostReaders();
+      if (readers.length > 0) await docker(["rm", "-f", ...readers]);
+    },
     // Only this test's tag: the image it names stays.
     () => docker(["image", "rm", IMAGE]),
   ];
@@ -311,7 +342,7 @@ interface Child {
 }
 
 describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host", () => {
-  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY, TEST-000343-sJpO9KMY, TEST-000347-sJpO9KMY, TEST-000348-sJpO9KMY, TEST-000349-sJpO9KMY: a real parent leaves nothing of a failed creation, creates a real child over SSH, loopback only, one level deep, replicates its records once each, says a gap only for what a trim took before it copied it, collects on its own while its parent is down, is reached narrowly, updated and detached, and is deleted by the app before its parent, the parent kept when that fails", {
+  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY, TEST-000343-sJpO9KMY, TEST-000347-sJpO9KMY, TEST-000348-sJpO9KMY, TEST-000349-sJpO9KMY, TEST-000355-sJpO9KMY: a real parent leaves nothing of a failed creation, creates a real child over SSH, loopback only, one level deep, replicates its records once each, says a gap only for what a trim took before it copied it, collects on its own while its parent is down, is audited through its parent, is reached narrowly, updated and detached, and is deleted by the app before its parent, the parent kept when that fails", {
     timeout: 900_000,
   }, async () => {
     const vault = new Vault(path.join(dir, "vault"), undefined, {
@@ -856,6 +887,75 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
           throw new Error(`last seen: ${JSON.stringify(children)}`);
         return true;
       });
+
+      // 7b. The audit (TEST-000355-sJpO9KMY; br-SUMP-000005, design section
+      // 7), on this second child, made only to be deleted: stopping it loses
+      // its records (a Sump's Redis keeps none on disk). The app's audit asks
+      // the parent, never the child. Existing while it answers; its container
+      // stopped, the host's SSH answers but the child's port refuses the
+      // parent's forward: absent, once confirmed.
+      {
+        const againContainer = (await inProject("container", childProject))[0] ?? "";
+        expect(againContainer, "the second child's container").not.toBe("");
+        const auditDir = mkdtempSync(path.join(tmpdir(), "subsump-audit-"));
+        const auditCatalog = Catalog.open(path.join(auditDir, "catalog.db"));
+        try {
+          const parentEntry = auditCatalog.recordConnect({ kind: "local", sumpPort: PARENT_PORT });
+          const childEntry = auditCatalog.recordChild({
+            parentId: parentEntry.id,
+            childId: again.child.id,
+            host: gateway,
+            sumpPort: again.child.sump_port,
+          });
+          const asked: string[] = [];
+          const askChild = async (parentId: string, childId: string): Promise<ChildReply> => {
+            asked.push(parentId);
+            try {
+              return {
+                ok: true,
+                value: await request(parent, "GET", `/children/${encodeURIComponent(childId)}`),
+              };
+            } catch (error) {
+              return error instanceof SumpHttpError
+                ? { ok: false, error: { kind: "http", status: error.status } }
+                : { ok: false, error: { kind: "network" } };
+            }
+          };
+          const audited = async () =>
+            (await auditSumps({ catalog: auditCatalog, askChild }, { timeoutMs: 20_000 })).find(
+              (r) => r.id === childEntry.id,
+            )?.existence;
+          expect(await audited(), "the child, answering").toBe("existing");
+          await must("stop the child", ["stop", againContainer]);
+          try {
+            const refused = await until(
+              "the parent reports the child's port refused",
+              120_000,
+              async () => {
+                const said = await call<Child & { port_refused?: boolean }>(
+                  parent,
+                  "GET",
+                  `/children/${again.child.id}`,
+                );
+                return said.port_refused ? said : undefined;
+              },
+            );
+            expect(refused.state).toBe("unreachable");
+            expect(await audited(), "the child, its port refused").toBe("absent");
+            expect(auditCatalog.get(childEntry.id)?.existence).toBe("absent");
+            expect(new Set(asked), "only the parent is asked").toEqual(new Set([parentEntry.id]));
+          } finally {
+            await must("start the child again", ["start", againContainer]);
+          }
+          await until("the child answers its parent again", 120_000, async () => {
+            const said = await call<Child>(parent, "GET", `/children/${again.child.id}`);
+            return said.state === "active" ? said : undefined;
+          });
+        } finally {
+          auditCatalog.close();
+          rmSync(auditDir, { recursive: true, force: true });
+        }
+      }
 
       // 8. Delete (TEST-000348; br-FED-000009, scenarios 9 "uninstall" and 3):
       // the app's own Delete Log Sump… on the parent (`deleteSump`), each

@@ -372,8 +372,18 @@ app.whenReady().then(() => {
   });
   // After each successful connect, the other Sumps are audited in the
   // background; nothing is switched or added (br-SUMP-000005).
+  // A sub-Sump is audited through its parent's GET /children/{id}, never
+  // reached itself (REQ-000105). `askSump` is defined below; the audit first
+  // runs after a connect, once this setup is done.
   const auditor = catalog
-    ? new Auditor({ catalog, vault, forwards, connect: connectSsh })
+    ? new Auditor({
+        catalog,
+        vault,
+        forwards,
+        connect: connectSsh,
+        askChild: (parentId, childId) =>
+          askSump(parentId, `/children/${encodeURIComponent(childId)}`),
+      })
     : undefined;
   const afterConnect = () => auditor?.soon();
   const relogin = reloginWith(vault, sumps, tokens, process.env, catalog, lifecycle, afterConnect);

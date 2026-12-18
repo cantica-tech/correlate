@@ -67,6 +67,11 @@ export interface Child {
   version_ok?: boolean;
   /** Records the parent's checks refused. */
   dropped?: number;
+  /**
+   * Its port refused the parent's forward, the SSH host having answered: the
+   * audit's "absent" once confirmed (br-SUMP-000005, REQ-000105-sJpO9KMY).
+   */
+  port_refused?: boolean;
 }
 
 /** A range of a source's records the child trimmed before its parent copied them (design 5.5). */

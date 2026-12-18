@@ -15,6 +15,7 @@ from sump_plugin_ssh.identity import ensure_identity
 from sump_plugin_ssh.plugin import SumpPluginSSH
 from sump_plugin_ssh.secondary import Forward, SecondaryClient, ssh_channel_opener
 from sump_plugin_ssh.streams import StreamDef
+from sump_plugin_ssh.transport import SSHTransport
 
 from correlate_sump.app import create_app
 from correlate_sump.ingest import stream_key
@@ -90,6 +91,50 @@ async def test_the_forward_relays_and_says_why_it_could_not() -> None:
     server.close()
 
 
+def _closed_port() -> int:
+    """A local port nothing listens on."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+async def test_TEST_000355_a_port_refused_through_an_answering_host_is_told_apart(
+    identity, ssh_server
+) -> None:
+    """TEST-000355-sJpO9KMY (br-SUMP-000005, design section 7): through a real
+    SSH session, the child's port refusing the forward is `refused`, and the
+    client's check says so; a host that does not answer SSH is not."""
+    server = ssh_server(lambda command: ([], [], 0))
+    port = _closed_port()
+    host = SSHTransport("127.0.0.1", "ops", port=server.port, identity=identity)
+    forward = Forward(ssh_channel_opener(host.connect, port), label="ssh:ops@lab:22")
+
+    async def via_forward() -> str:
+        return f"http://127.0.0.1:{await forward.port()}"
+
+    client = SecondaryClient(
+        "parent-sump", identity.private_key, via_forward, refused=lambda: forward.refused
+    )
+    status = await client.check()
+    assert status["reachable"] is False and status["refused"] is True
+    assert forward.refused and forward.error is not None
+
+    gone = SSHTransport("127.0.0.1", "ops", port=_closed_port(), identity=identity)
+    silent = Forward(ssh_channel_opener(gone.connect, port), label="ssh:ops@gone:22")
+
+    async def via_silent() -> str:
+        return f"http://127.0.0.1:{await silent.port()}"
+
+    other = SecondaryClient(
+        "parent-sump", identity.private_key, via_silent, refused=lambda: silent.refused
+    )
+    status = await other.check()
+    assert status["reachable"] is False and status["refused"] is False
+    assert silent.refused is False and silent.error is not None
+    await forward.close()
+    await silent.close()
+
+
 def test_the_opener_keeps_one_ssh_session_and_reconnects_after_a_drop() -> None:
     class Transport:
         def __init__(self) -> None:
@@ -158,7 +203,7 @@ async def _url() -> str:
 async def test_logs_in_as_the_parent_and_again_when_its_token_is_refused(secondary) -> None:
     parent, transport = secondary
     client = SecondaryClient("parent-sump", parent.private_key, _url, transport=transport)
-    assert await client.check() == {"reachable": True, "error": None}
+    assert await client.check() == {"reachable": True, "error": None, "refused": False}
     client._token = "expired"
     assert (await client.request("GET", "/plugins")).status_code == 200
     assert client._token != "expired"

@@ -124,6 +124,8 @@ class FakeClient:
 
     reachable: bool = True
     error: str = "the secondary is unreachable: refused"
+    #: Its port refused the forward, the SSH host having answered (br-SUMP-000005).
+    refused: bool = False
     #: `/federation/info`'s status (404 on a child from before it).
     info_status: int = 200
     version: str = "0.1.2"
@@ -142,8 +144,8 @@ class FakeClient:
     async def check(self) -> dict[str, Any]:
         await asyncio.sleep(self.delay)
         if not self.reachable:
-            return {"reachable": False, "error": self.error}
-        return {"reachable": True, "error": None}
+            return {"reachable": False, "error": self.error, "refused": self.refused}
+        return {"reachable": True, "error": None, "refused": False}
 
     async def logout(self) -> None:
         self.logouts += 1
@@ -377,6 +379,7 @@ async def test_TEST_000321_creates_a_child_and_answers_it(env: Env) -> None:
         "replicated_until": {},
         "gaps": [],
         "dropped": 0,
+        "port_refused": False,
     }
     assert abs(child["clock_offset_ms"]) < 1000
     assert before <= child["last_contact_at"] <= int(time.time() * 1000)
@@ -482,6 +485,28 @@ async def test_TEST_000321_states_active_and_unreachable(env: Env, monkeypatch) 
     assert child["state"] == "unreachable" and "no answer" in child["error"]
 
 
+async def test_TEST_000355_the_child_says_when_its_port_refused(env: Env, monkeypatch) -> None:
+    """TEST-000355-sJpO9KMY (br-SUMP-000005, design section 7): `port_refused`
+    is true only while the child is unreachable because its port refused the
+    forward through an SSH host that answered; the app's audit reads it."""
+    await _add_stream(env)
+    await _create(env)
+    fake = env.clients[SID]
+    monkeypatch.setattr("sump_plugin_ssh.plugin.CHILD_CACHE_S", 0.0)
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert (child["state"], child["port_refused"]) == ("active", False)
+    fake.reachable, fake.refused = False, True
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert (child["state"], child["port_refused"]) == ("unreachable", True)
+    listed = (await env.client.get("/children")).json()["children"][0]
+    assert listed["port_refused"] is True
+    fake.refused = False  # the host did not answer SSH: nothing can be said
+    child = (await env.client.get(f"/children/{CHILD}")).json()
+    assert (child["state"], child["port_refused"]) == ("unreachable", False)
+    fake.reachable = True
+    assert (await env.client.get(f"/children/{CHILD}")).json()["port_refused"] is False
+
+
 async def test_TEST_000321_a_child_being_made_is_listed_as_provisioning(env: Env) -> None:
     """TEST-000321-sJpO9KMY: while `POST /children` runs, the child is listed
     with what is known, its ports not yet."""
@@ -542,6 +567,7 @@ async def test_TEST_000321_a_secondary_from_before_reads_with_its_old_place(env:
         "replicated_until": {},
         "gaps": [],
         "dropped": 0,
+        "port_refused": False,
     }
     via = {s["id"]: s for s in (await env.client.get("/streams")).json()["streams"]}[sid]
     assert (via["secondary"]["id"], via["secondary"]["host"]) == (CHILD, "lab")

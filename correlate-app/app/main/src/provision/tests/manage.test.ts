@@ -18,7 +18,13 @@ import {
   upgradeChild,
 } from "../manage.js";
 import { checkRemoteDetails } from "../plan.js";
-import { type PendingSump, provisionRemote, type RemoteContext, sshKeyIdFor } from "../remote.js";
+import {
+  type PendingSump,
+  provisionRemote,
+  REMOTE_DIR,
+  type RemoteContext,
+  sshKeyIdFor,
+} from "../remote.js";
 import type { RemoteShell, SshTarget } from "../ssh.js";
 
 // br-SUMP-000002-sJpO9KMY and Edit (REQ-000015-sJpO9KMY Requirements 1 and 2).
@@ -115,6 +121,43 @@ describe("br-SUMP-000002-sJpO9KMY: New refuses only hosts with a live Sump", () 
     const again = await provisionRemote(ctx, checkRemoteDetails({ sshTarget: "box" }));
     expect(again.ok).toBe(true);
     expect(again.ok && again.id).not.toBe(old.id);
+  });
+
+  it("TEST-000355-sJpO9KMY: allows New Sump beside a sub-Sump, in its own folder, and refuses its port", async () => {
+    const parent = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@gw" });
+    const child = catalog.recordChild({
+      parentId: parent.id,
+      childId: "ch-0123456789ab",
+      host: "box",
+      sumpPort: 8800,
+      name: "box (sub-Sump)",
+    });
+    const commands: string[] = [];
+    const { connect } = host();
+    const ctx = context(async (target) => {
+      const shell = await connect(target);
+      return {
+        ...shell,
+        exec: async (command, ...rest) => {
+          commands.push(command);
+          return shell.exec(command, ...rest);
+        },
+      };
+    });
+    const taken = await provisionRemote(
+      ctx,
+      checkRemoteDetails({ sshTarget: "ops@Box", sumpPort: 8800 }),
+    );
+    expect(taken).toMatchObject({ ok: false, step: "check" });
+    expect(!taken.ok && taken.message).toContain(`"${child.name}"`);
+    expect(commands).toEqual([]);
+
+    const beside = await provisionRemote(ctx, checkRemoteDetails({ sshTarget: "ops@box" }));
+    expect(beside.ok).toBe(true);
+    // In New Sump's own folder, never the sub-Sump's.
+    expect(commands.some((c) => c.includes(REMOTE_DIR))).toBe(true);
+    expect(commands.some((c) => c.includes(".correlate-sump-child-"))).toBe(false);
+    expect(catalog.get(child.id)?.retiredAt).toBeUndefined();
   });
 });
 

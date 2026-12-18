@@ -23,6 +23,8 @@ from typing import Any, Protocol
 
 import httpx
 from cryptography.hazmat.primitives import serialization
+from paramiko.common import OPEN_FAILED_CONNECT_FAILED
+from paramiko.ssh_exception import ChannelException
 
 from correlate_sump.sshsig import LOGIN_NAMESPACE, sign
 
@@ -61,6 +63,9 @@ class Forward:
         self._port: int | None = None
         #: Why the last connection could not be relayed, or None.
         self.error: str | None = None
+        #: The last channel was refused by the secondary's port, the SSH host
+        #: having answered (br-SUMP-000005's "port refused", design section 7).
+        self.refused = False
 
     async def port(self) -> int:
         """The local port that reaches the secondary, listening from the first call."""
@@ -83,10 +88,12 @@ class Forward:
             channel = await asyncio.to_thread(self._open_channel)
         except Exception as exc:  # noqa: BLE001 -- kept, said on the stream
             self.error = f"no SSH forward to the secondary: {exc}"
+            self.refused = port_refused(exc)
             logger.warning("secondary %s: %s", self._label, self.error)
             writer.close()
             return
         self.error = None
+        self.refused = False
 
         async def up() -> None:
             while data := await reader.read(CHUNK):
@@ -132,6 +139,12 @@ def ssh_channel_opener(connect: Callable[[], Any], remote_port: int) -> Callable
     return open_channel
 
 
+def port_refused(exc: BaseException) -> bool:
+    """Whether a channel open failed because the port on the host refused it:
+    the SSH host answered, and its `direct-tcpip` reported connect-failed."""
+    return isinstance(exc, ChannelException) and exc.code == OPEN_FAILED_CONNECT_FAILED
+
+
 class SecondaryError(Exception):
     """The secondary could not be reached or refused the parent."""
 
@@ -146,8 +159,12 @@ class SecondaryClient:
         base_url: Callable[[], Awaitable[str]],
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        refused: Callable[[], bool] | None = None,
     ) -> None:
         self._user = user
+        #: Whether the forward's last channel was refused by the secondary's
+        #: port (`Forward.refused`); never, without a forward.
+        self._refused = refused or (lambda: False)
         self._private_key = private_key
         self._base_url = base_url
         self._transport = transport
@@ -216,15 +233,17 @@ class SecondaryClient:
             raise SecondaryError(f"the secondary is unreachable: {exc}") from exc
 
     async def check(self) -> dict[str, Any]:
-        """Whether the secondary answers the parent now: `reachable`, `error`."""
+        """Whether the secondary answers the parent now: `reachable`, `error`,
+        and `refused`: not reached because its port refused the forward, the
+        SSH host having answered (the audit's "absent", br-SUMP-000005)."""
         try:
             response = await self.request("GET", "/plugins")
         except SecondaryError as exc:
-            return {"reachable": False, "error": str(exc)}
+            return {"reachable": False, "error": str(exc), "refused": self._refused()}
         if response.status_code != 200:
             self.error = f"the secondary answered {response.status_code}"
-            return {"reachable": False, "error": self.error}
-        return {"reachable": True, "error": None}
+            return {"reachable": False, "error": self.error, "refused": False}
+        return {"reachable": True, "error": None, "refused": False}
 
     async def records(self, source: str, kind: str, start: datetime) -> list[dict[str, Any]]:
         """Every record of the secondary's `source` and `kind` from `start` on,

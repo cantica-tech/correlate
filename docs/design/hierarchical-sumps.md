@@ -546,12 +546,17 @@ already reserved, so they start at `br-FED-000006`):**
   "gaps": [
     {"source": "self/api", "kind": "log",
      "from": 1765850000000, "to": 1765856000000}
-  ]
+  ],
+  "port_refused": false
 }
 ```
 
 `state` is one of `provisioning`, `active`, `unreachable`,
 `version-mismatch`, `upgrading`, `uninstalling`, `detaching`.
+
+`port_refused` is true only while the child is `unreachable` because its
+port refused the parent's forward, the SSH host having answered; the app's
+audit reads it as "absent" once the child was confirmed (section 7).
 
 `GET /streams` keeps a promoted stream's `secondary` field (the app's "via"),
 now `{id, host, state}`.

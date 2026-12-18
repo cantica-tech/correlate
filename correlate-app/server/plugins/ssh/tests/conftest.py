@@ -67,6 +67,20 @@ class _Server(paramiko.ServerInterface):
         self.exec_ready.set()
         return True
 
+    def check_channel_direct_tcpip_request(
+        self, chanid: int, origin: tuple[str, int], destination: tuple[str, int]
+    ) -> int:
+        """A port forward, refused as OpenSSH refuses it: connect-failed when
+        the destination port refuses the connection (br-SUMP-000005's "port
+        refused"); no forward is relayed otherwise."""
+        try:
+            socket.create_connection(destination, timeout=2).close()
+        except ConnectionRefusedError:
+            return paramiko.OPEN_FAILED_CONNECT_FAILED
+        except OSError:
+            pass
+        return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+
 
 def start_ssh_server(
     allowed: paramiko.PKey,

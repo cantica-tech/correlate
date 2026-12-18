@@ -144,6 +144,9 @@ class SumpPluginSSH:
         self._busy: dict[str, tuple[str, dict[str, Any]]] = {}
         #: Children's last checks, by stream: when, and (state, error, version).
         self._probed: dict[str, tuple[float, tuple[str, str | None, str | None]]] = {}
+        #: Per child, whether its last check found its port refused through an
+        #: SSH host that answered (`port_refused`, br-SUMP-000005's audit).
+        self._port_refused: dict[str, bool] = {}
         #: Children's versions, as last read.
         self._versions: dict[str, str] = {}
         #: Children's replication state (`SUMP_DATA_DIR/children/`), made on first use.
@@ -402,6 +405,7 @@ class SumpPluginSSH:
             version=version,
             version_ok=version_ok,
             replication=self.child_state(stream_id).to_json(),
+            port_refused=state == UNREACHABLE and self._port_refused.get(stream_id, False),
         )
 
     async def children(self, user: str | None) -> list[dict[str, Any]]:
@@ -427,6 +431,7 @@ class SumpPluginSSH:
         if cached is not None and time.monotonic() - cached[0] < CHILD_CACHE_S:
             return cached[1]
         state, error = UNREACHABLE, "this Sump cannot reach it"
+        refused = False
         try:
             client = self.secondary_client(stream_id)
         except Exception as exc:  # noqa: BLE001 -- said as the child's error
@@ -437,6 +442,7 @@ class SumpPluginSSH:
                     checked = await client.check()
                     state = ACTIVE if checked.get("reachable") else UNREACHABLE
                     error = None if state == ACTIVE else checked.get("error")
+                    refused = state == UNREACHABLE and checked.get("refused") is True
                     if state == ACTIVE:
                         version = await self._child_version(stream_id, client)
                         if version is not None:
@@ -445,6 +451,7 @@ class SumpPluginSSH:
                 state, error = UNREACHABLE, f"no answer in {CHILD_CHECK_S:.0f} s"
         found = (state, error, self._versions.get(stream_id))
         self._probed[stream_id] = (time.monotonic(), found)
+        self._port_refused[stream_id] = refused
         return found
 
     async def _child_version(self, stream_id: str, client: Any) -> str | None:
@@ -753,7 +760,10 @@ class SumpPluginSSH:
                 return f"http://127.0.0.1:{await forward.port()}"
 
             client = SecondaryClient(
-                str(secondary["parent_user"]), self.identity().private_key, base_url
+                str(secondary["parent_user"]),
+                self.identity().private_key,
+                base_url,
+                refused=lambda: forward.refused,
             )
             self._secondaries[stream_id] = (forward, client)
         return self._secondaries[stream_id][1]
