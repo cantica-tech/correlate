@@ -1,5 +1,5 @@
 /**
- * A real sub-Sump on a real Docker host (hierarchical-sumps design, phases 1 and 2;
+ * A real sub-Sump on a real Docker host (hierarchical-sumps design, phases 1 to 3;
  * section 10 "Real hosts"; acceptance scenarios 1, 3, 8 and 12), run with
  * `SUMP_SMOKE=1` (`task app:smoke`, needs Docker).
  *
@@ -19,14 +19,18 @@
  * parent copies the records sent to the child's log input into its own store,
  * once each even when its Sump process is killed and starts again, and none
  * from before the child existed (phase 2; br-FED-000002, br-FED-000007,
- * br-FED-000010); and deleting it removes its containers, volume and folder while the parent, an
+ * br-FED-000010); logged in with the parent's key, the parent may read and
+ * pause "self" but nothing else, sets what the child follows through the
+ * parent, updates it with its data kept, and detaches it, the child running on
+ * without its parent's user (phase 3; br-FED-000009 to br-FED-000011); and,
+ * made again, deleting it removes its containers, volume and folder while the parent, an
  * ordinary Sump on the same Docker host, keeps running (scenario 3).
  *
  * Everything this test made is removed at the end, whatever failed, and only
  * that: things named by this test, and the child's project, named after this
  * parent's own key.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createPrivateKey, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -132,7 +136,7 @@ afterAll(async () => {
 /** A call to a Sump whose failure says the Sump's own detail, objects too. */
 async function call<T>(
   sump: Sump,
-  method: "GET" | "POST" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   apiPath: string,
   options: { body?: unknown; query?: Record<string, string>; timeoutMs?: number } = {},
 ): Promise<T> {
@@ -211,6 +215,33 @@ const READ_STORE = [
   "print(json.dumps(out))",
 ].join("\n");
 
+/**
+ * Run in the parent's container: its SSH key (`SUMP_DATA_DIR/ssh/id_ed25519`,
+ * OpenSSH format) as PKCS#8 PEM, which Node reads. This test's own throwaway
+ * parent only: to log in to its child as the parent's user.
+ */
+const PARENT_KEY_PEM = [
+  "from cryptography.hazmat.primitives import serialization as s",
+  "key = s.load_ssh_private_key(open('/var/lib/correlate-sump/ssh/id_ed25519', 'rb').read(), None)",
+  "print(key.private_bytes(s.Encoding.PEM, s.PrivateFormat.PKCS8, s.NoEncryption()).decode())",
+].join("\n");
+
+/** The HTTP status `sump` answers a request with: 2xx as 200. */
+async function statusOf(
+  sump: Sump,
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  apiPath: string,
+  body?: unknown,
+): Promise<number> {
+  try {
+    await request(sump, method, apiPath, body === undefined ? {} : { body });
+    return 200;
+  } catch (error) {
+    if (error instanceof SumpHttpError) return error.status;
+    throw error;
+  }
+}
+
 /** One log record of the child's host, as its log input takes it: a JSON line. */
 function markerRecord(message: string, at: Date): string {
   return `${JSON.stringify({ kind: "log", source: "self/__host__", ts: at.toISOString(), message })}\n`;
@@ -255,7 +286,7 @@ interface Child {
 }
 
 describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host", () => {
-  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY: a real parent creates a real child over SSH, loopback only, one level deep, replicates its records once each, and deletes it", {
+  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY, TEST-000343-sJpO9KMY: a real parent creates a real child over SSH, loopback only, one level deep, replicates its records once each, is reached narrowly, updated and detached, and deletes it", {
     timeout: 900_000,
   }, async () => {
     const vault = new Vault(path.join(dir, "vault"), undefined, {
@@ -529,10 +560,162 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
       });
       expect(queried.records.map((r) => r.message)).toEqual(sent);
 
-      // 7. Delete (scenario 3): the child's containers, volume and folder
+      // 7. Lifecycle (TEST-000343; br-FED-000009, br-FED-000010,
+      // br-FED-000011). The parent's narrow rights on its child, logged in
+      // with the parent's own key (this test's throwaway parent's, read in its
+      // container): reads, and "self"'s pause, but nothing else.
+      const parentUser = `parent-${pid}`;
+      const parentPem = await must("read the parent's key", [
+        "exec",
+        parentContainer,
+        "python",
+        "-c",
+        PARENT_KEY_PEM,
+      ]);
+      const asParentTokens = new SessionTokens();
+      await login(childSump, parentUser, createPrivateKey(parentPem), asParentTokens, {
+        warn: () => {},
+      });
+      const asParent: Sump = { ...childSump, token: asParentTokens.get("child") };
+      const seen = await call<{ streams: { id: string }[] }>(asParent, "GET", "/streams");
+      expect(seen.streams.map((s) => s.id)).toContain("self");
+      expect(
+        await call(asParent, "PUT", "/streams/self/paused", { body: { paused: false } }),
+      ).toEqual({
+        paused: false,
+      });
+      for (const [method, apiPath, body] of [
+        ["POST", "/streams", { kind: "ssh", target: "nobody@example.invalid" }],
+        ["DELETE", "/streams/self", undefined],
+        ["PUT", "/streams/self/private", { private: true }],
+        ["GET", "/users", undefined],
+      ] as const) {
+        expect(
+          await statusOf(asParent, method, apiPath, body),
+          `${method} ${apiPath} as the parent`,
+        ).toBe(403);
+      }
+
+      // What the child follows, set through the parent (FR-000336).
+      const following = await call<{ containers: string[] }>(
+        parent,
+        "PUT",
+        `/children/${child.id}/followed`,
+        {
+          body: { containers: [SSHD], services: [] },
+        },
+      );
+      expect(following.containers).toEqual([SSHD]);
+      const selfOf = async () =>
+        (
+          await call<{ streams: { id: string; followed: { containers: string[] } }[] }>(
+            asOwner,
+            "GET",
+            "/streams",
+          )
+        ).streams.find((s) => s.id === "self");
+      expect((await selfOf())?.followed.containers).toEqual([SSHD]);
+      await call(parent, "PUT", `/children/${child.id}/followed`, {
+        body: { containers: [], services: [] },
+      });
+
+      // Update (FR-000333, scenario 10): the parent recreates it with its own
+      // image, its data kept; it answers of the parent's version.
+      const upgraded = await call<{ child: Child }>(
+        parent,
+        "POST",
+        `/children/${child.id}/upgrade`,
+        {
+          timeoutMs: 600_000,
+        },
+      );
+      expect(upgraded.child).toMatchObject({ id: child.id, state: "active", version_ok: true });
+      expect(await inProject("volume", childProject)).toHaveLength(1);
+      const childTokensAfter = new SessionTokens();
+      await until("logging in to the updated child", 60_000, () =>
+        login(childSump, USER, ensureIdentity(vault), childTokensAfter, { warn: () => {} }),
+      );
+      const asOwnerAfter: Sump = { ...childSump, token: childTokensAfter.get("child") };
+      const childRecords = await call<{ records: { message?: string }[] }>(
+        asOwnerAfter,
+        "GET",
+        "/records",
+        {
+          query: {
+            source: "self/__host__",
+            kind: "log",
+            q: marker,
+            from: new Date(Date.now() - 7_200_000).toISOString(),
+          },
+        },
+      );
+      expect(
+        childRecords.records.map((r) => r.message),
+        "the child's own records, kept",
+      ).toEqual(expect.arrayContaining(sent));
+
+      // Detach (FR-000334, scenario 9 "keep it"): the child keeps running,
+      // owned by the user, without its parent's user or marker; the parent
+      // forgets it and collects the stream again.
+      await call(parent, "DELETE", `/children/${child.id}`, {
+        query: { mode: "detach" },
+        timeoutMs: 300_000,
+      });
+      const detachedState = await must("inspect the detached child", [
+        "inspect",
+        "--format",
+        "{{.State.Status}}",
+        ...(await inProject("container", childProject)),
+      ]);
+      expect(detachedState.trim()).toBe("running");
+      expect(await call(asOwnerAfter, "GET", "/federation/info")).toMatchObject({ parent: null });
+      const childUsers = await call<{ owner: string; users: { user: string }[] }>(
+        asOwnerAfter,
+        "GET",
+        "/users",
+      );
+      expect(childUsers.owner).toBe(USER);
+      expect(childUsers.users.map((u) => u.user)).not.toContain(parentUser);
+      const parentLogin = await login(
+        childSump,
+        parentUser,
+        createPrivateKey(parentPem),
+        new SessionTokens(),
+        {
+          warn: () => {},
+        },
+      ).then(
+        () => "logged in",
+        () => "refused",
+      );
+      expect(parentLogin, "the parent's user on the detached child").toBe("refused");
+      expect(await call(parent, "GET", "/children")).toEqual({ children: [] });
+      const afterDetach = await call<{ streams: { id: string; secondary?: unknown }[] }>(
+        parent,
+        "GET",
+        "/streams",
+      );
+      expect(afterDetach.streams.find((s) => s.id === stream.id)?.secondary).toBeUndefined();
+
+      // The detached Sump is this test's own: taken down by hand, so the
+      // parent can make a child there again for the delete below.
+      await removeProject(childProject);
+      expect((await onHost(`D='${folder}' && rm -rf "\${D:?}"`)).code).toBe(0);
+      const again = await call<{ child: Child }>(parent, "POST", "/children", {
+        body: { stream: stream.id, owner_key: identityPublicKey(vault) },
+        timeoutMs: 600_000,
+      });
+      await until("GET /children shows the new child active", 120_000, async () => {
+        const { children } = await call<{ children: Child[] }>(parent, "GET", "/children");
+        if (children.find((c) => c.id === again.child.id)?.state !== "active")
+          throw new Error(`last seen: ${JSON.stringify(children)}`);
+        return true;
+      });
+
+      // 8. Delete (scenario 3): the child's containers, volume and folder
       // gone, the parent no longer lists it, and the parent, an ordinary Sump
       // on the same Docker host, still running with its data.
-      await call(parent, "DELETE", `/children/${child.id}`, {
+      await call(parent, "DELETE", `/children/${again.child.id}`, {
         query: { mode: "uninstall" },
         timeoutMs: 300_000,
       });
