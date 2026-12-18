@@ -27,6 +27,7 @@ import asyncio
 import json
 import os
 import stat
+import sys
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -240,8 +241,9 @@ async def test_TEST_000327_pulls_self_renamed_with_its_time_then_moves_the_water
         "self/__host__:metric": host,
     }
     assert saved["replicated_until"]["self/web:log"] == CUT_MS + 2000
-    mode = stat.S_IMODE(os.stat(world.data_dir / "children" / f"{CHILD}.json").st_mode)
-    assert mode == 0o600
+    if sys.platform != "win32":  # POSIX file modes; the Sump runs on Linux
+        mode = stat.S_IMODE(os.stat(world.data_dir / "children" / f"{CHILD}.json").st_mode)
+        assert mode == 0o600
     await rep.cycle()
     assert len(await world.stored("web")) == 3
     later = await world.add("web", "log", CUT_MS + 9000, text="line 9")
