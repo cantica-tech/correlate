@@ -7,8 +7,9 @@ build from the commit to be tagged. Windows and Linux rely on CI.
 ## Against a real Sump
 
 1. With Docker running, run `task app:smoke` from `correlate-app/`. It
-   provisions its own Sump, drives the app against it, and removes
-   everything it made. It must pass.
+   provisions its own Sumps, drives the app against them, has one create a
+   sub-Sump over SSH on a throwaway sshd container, and removes everything
+   it made. It must pass.
 
 ## With VoiceOver
 
