@@ -9,11 +9,11 @@ build from the commit to be tagged. Windows and Linux rely on CI.
 1. With Docker running, run `task app:smoke` from `correlate-app/`. It
    provisions its own Sumps, drives the app against them, has one create a
    sub-Sump over SSH on a throwaway sshd container (a failed creation first,
-   which must leave nothing), copy its records (a gap
-   said only for what the sub-Sump trimmed before they were copied), update
-   and detach it, delete the parent with the app's own flow (the sub-Sump
-   first, the parent kept when that fails), and removes everything it made.
-   It must pass.
+   which must leave nothing), copy its records (a gap said only for what the
+   sub-Sump trimmed before they were copied), update and detach it, delete
+   the parent with the app's own flow (the sub-Sump first, the parent kept
+   when that fails), runs events, their artifacts, the log panels and Ship
+   Logs against a real Sump, and removes everything it made. It must pass.
 
 ## With VoiceOver
 

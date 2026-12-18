@@ -63,7 +63,8 @@ jobs:
   # was copied), updates and detaches, and
   # the app deletes before the parent, keeping the parent when that fails
   # (TEST-000325, TEST-000332, TEST-000343, TEST-000347, TEST-000348,
-  # TEST-000349-sJpO9KMY):
+  # TEST-000349-sJpO9KMY); and events, their artifacts, the log panels and
+  # Ship Logs against a real Sump (TEST-000351-sJpO9KMY):
   # on pushes to main only, since building the Sump image takes a few
   # minutes.
   smoke:
