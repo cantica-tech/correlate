@@ -58,10 +58,12 @@ jobs:
 
   # The app against a real Sump it provisions with Docker (REQ-000081,
   # REQ-000082-sJpO9KMY), and a real sub-Sump its parent creates over SSH on
-  # an sshd container with the runner's Docker, replicates (a gap said only
-  # for what a trim took before it was copied), updates and detaches, and
+  # an sshd container with the runner's Docker (nothing left of a creation
+  # that fails), replicates (a gap said only for what a trim took before it
+  # was copied), updates and detaches, and
   # the app deletes before the parent, keeping the parent when that fails
-  # (TEST-000325, TEST-000332, TEST-000343, TEST-000347, TEST-000348-sJpO9KMY):
+  # (TEST-000325, TEST-000332, TEST-000343, TEST-000347, TEST-000348,
+  # TEST-000349-sJpO9KMY):
   # on pushes to main only, since building the Sump image takes a few
   # minutes.
   smoke:

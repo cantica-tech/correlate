@@ -13,8 +13,10 @@
  *   Docker host's loopback, where a child publishes its ports;
  * - the child the parent creates there over SSH, through its API.
  *
- * Then, on the host and through the APIs: the child runs in its parent's own
- * compose project with every port on 127.0.0.1 only (scenarios 1 and 12); it
+ * Then, on the host and through the APIs: a creation that fails once the
+ * child has started (an owner key that is no key) leaves nothing on the host
+ * and the stream with the parent (scenario 2, br-FED-000001); the child runs
+ * in its parent's own compose project with every port on 127.0.0.1 only (scenarios 1 and 12); it
  * knows its parent and refuses to make a child of its own (scenario 8); the
  * parent copies the records sent to the child's log input into its own store,
  * once each even when its Sump process is killed and starts again, and none
@@ -309,7 +311,7 @@ interface Child {
 }
 
 describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host", () => {
-  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY, TEST-000343-sJpO9KMY, TEST-000347-sJpO9KMY, TEST-000348-sJpO9KMY: a real parent creates a real child over SSH, loopback only, one level deep, replicates its records once each, says a gap only for what a trim took before it copied it, collects on its own while its parent is down, is reached narrowly, updated and detached, and is deleted by the app before its parent, the parent kept when that fails", {
+  it("TEST-000325-sJpO9KMY, TEST-000332-sJpO9KMY, TEST-000343-sJpO9KMY, TEST-000347-sJpO9KMY, TEST-000348-sJpO9KMY, TEST-000349-sJpO9KMY: a real parent leaves nothing of a failed creation, creates a real child over SSH, loopback only, one level deep, replicates its records once each, says a gap only for what a trim took before it copied it, collects on its own while its parent is down, is reached narrowly, updated and detached, and is deleted by the app before its parent, the parent kept when that fails", {
     timeout: 900_000,
   }, async () => {
     const vault = new Vault(path.join(dir, "vault"), undefined, {
@@ -414,6 +416,39 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
         }),
       );
       expect(stream.id).toBe(`ssh:root@${gateway}:${SSHD_PORT}`);
+      // A creation that fails once the child has started (scenario 2;
+      // br-FED-000001, TEST-000349): an owner key that is no key passes the
+      // parent and is refused by the child at "make you its owner". Nothing
+      // of it is left on the host, the parent keeps the stream without a
+      // child, and the creation below succeeds in the same place.
+      const failedCreate = await request(parent, "POST", "/children", {
+        body: { stream: stream.id, owner_key: "not a key" },
+        timeoutMs: 600_000,
+      }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(failedCreate, String(failedCreate)).toBeInstanceOf(SumpHttpError);
+      expect((failedCreate as SumpHttpError).status).toBe(502);
+      expect(JSON.stringify((failedCreate as SumpHttpError).detail)).toContain(
+        "make you its owner",
+      );
+      for (const kind of ["container", "volume", "network"] as const) {
+        expect(await inProject(kind, childProject), `${kind}s left of ${childProject}`).toEqual([]);
+      }
+      expect(
+        (await onHost(`test -e /root/.correlate-sump-child-${pid}`)).code,
+        "the child's folder is still there",
+      ).not.toBe(0);
+      expect(await call(parent, "GET", "/children")).toEqual({ children: [] });
+      const afterFailure = await call<{ streams: { id: string; secondary?: unknown }[] }>(
+        parent,
+        "GET",
+        "/streams",
+      );
+      const stillHere = afterFailure.streams.find((s) => s.id === stream.id);
+      expect(stillHere, JSON.stringify(afterFailure.streams)).toBeDefined();
+      expect(stillHere?.secondary).toBeUndefined();
       const created = await call<{ child: Child }>(parent, "POST", "/children", {
         body: { stream: stream.id, owner_key: identityPublicKey(vault) },
         timeoutMs: 600_000,
