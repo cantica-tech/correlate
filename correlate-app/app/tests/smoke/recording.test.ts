@@ -233,7 +233,16 @@ describe.runIf(process.env.SUMP_SMOKE === "1")(
       let { app, main } = await launch();
       try {
         await opsTab(main);
-        await press(main, "#btn-start-recording");
+        // Start is enabled before the live chart has read the stream's followed
+        // containers; until it has, Start says "Nothing to record": pressed again.
+        const text = main.locator("#status-bar-recording-text");
+        started: for (let i = 0; i < 30; i += 1) {
+          await press(main, "#btn-start-recording");
+          for (let j = 0; j < 8; j += 1) {
+            if ((await text.textContent()) === "recording") break started;
+            await pause(500);
+          }
+        }
         await says(main, "recording");
         await pause(4_000);
         await press(main, "#btn-pause-recording");
