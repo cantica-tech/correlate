@@ -37,6 +37,7 @@ import {
   cttcSwatchScript,
   cttcTransport,
 } from "./cttcCharts.js";
+import { CTTC_DIALOGS } from "./cttcDialogs.js";
 import { cttcLivePrefs } from "./cttcLive.js";
 import { cttcLanesHead, cttcPanels, cttcRowsScript } from "./cttcLogs.js";
 import { cttcMenuBar } from "./cttcMenuBar.js";
@@ -46,6 +47,7 @@ import { cttcPillMenu, cttcStatusBar } from "./cttcStatusBar.js";
 import { cttcRemoveDialog, cttcStreamsDialog } from "./cttcStreams.js";
 import { ARTIFACT_FIXTURE } from "./eventsFixture.js";
 import { LOG_ROWS } from "./logsData.js";
+import { DIALOG_CASES } from "./page/dialogs-cases.js";
 import { SIDEBAR_CASES } from "./page/sidebar-cases.js";
 import { ARRIVING, HISTORY, STATUSBAR_CASES } from "./page/statusbar-data.js";
 
@@ -73,7 +75,20 @@ const FIXTURES = [
  * (`dist/cttc-departures.css`, written by `buildOurs`), so every fixture
  * compares cttc's rules drawn in the app's colors, strictly.
  */
+const STEPS_REASON =
+  "the list of steps (.pn-steps) is new to correlate-app: cttc never said what a delete or an uninstall does step by step; drawn from page/dialogs.css on cttc's side as from shell.css on ours, so the rest is held to cttc strictly";
 const INTENDED: Partial<Record<string, { masks?: Mask[]; limit?: number; reason: string }>> = {
+  "dialog-confirm-delete": {
+    reason: `${STEPS_REASON}; a sub-Sump's choice (.pn-child-choice, FR-000340-sJpO9KMY) is new too, a fieldset of two radios`,
+  },
+  "dialog-delete-steps": { reason: STEPS_REASON },
+  "dialog-export-missing": { reason: `${STEPS_REASON}; here the missing files` },
+  "dialog-delete-entry": { reason: STEPS_REASON },
+  "dialog-uninstall": { reason: STEPS_REASON },
+  "dialog-move-to": {
+    reason:
+      "Move to… (REQ-000073-sJpO9KMY) is new to correlate-app: its list box (.pn-choices) fills the dialog's width in the dialog's own type; drawn from page/dialogs.css on cttc's side as from shell.css on ours",
+  },
   "live-prefs-window": {
     reason:
       "cttc's Time window help points to its toolbar's Frequency field, which the app does not have; ours says the charts are read every 5 s (REQ-000031-sJpO9KMY); the rest of the fieldset is held to cttc by live-prefs-tracking's strict check of the same markup",
@@ -105,6 +120,7 @@ async function buildOurs(): Promise<void> {
       path.join(here, "page/ours-newsump.tsx"),
       path.join(here, "page/ours-charts.tsx"),
       path.join(here, "page/ours-logs.tsx"),
+      path.join(here, "page/ours-dialogs.tsx"),
     ],
     outdir: path.join(here, "dist"),
     bundle: true,
@@ -611,6 +627,33 @@ async function captureLogs(side: "cttc" | "ours", pictures: Map<string, Buffer>)
   }
 }
 
+/**
+ * The dialogs new to correlate-app (TEST-000367-sJpO9KMY, br-STYLE-000001-sJpO9KMY): on cttc's
+ * page, the dialog's words in cttc's markup (`cttcDialogs.ts`); on ours, our
+ * dialog on fixed data (`page/ours-dialogs.tsx`). Each alone, opened, with
+ * nothing focused.
+ */
+async function captureDialogs(side: "cttc" | "ours", pictures: Map<string, Buffer>): Promise<void> {
+  for (const theme of THEMES) {
+    await page.emulateMedia({ colorScheme: theme });
+    for (const [name, c] of Object.entries(DIALOG_CASES)) {
+      const url = pathToFileURL(path.join(here, `page/${side}-dialogs.html`));
+      if (side === "ours") url.searchParams.set("d", name);
+      await page.goto(url.href);
+      if (side === "cttc") {
+        await page.evaluate(
+          `(() => { document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(CTTC_DIALOGS[name])}); document.getElementById(${JSON.stringify(c.id)}).showModal(); })()`,
+        );
+      }
+      await page.waitForSelector(`#${c.id}[open] ${c.ready}`, { state: "attached" });
+      await page.evaluate("document.activeElement?.blur()");
+      await page.mouse.move(1, 1);
+      await page.evaluate("document.fonts.ready.then(() => true)");
+      pictures.set(`dialog-${name}-${theme}`, await shoot(`#${c.id}`));
+    }
+  }
+}
+
 let cttc: Map<string, Buffer>;
 let ours: Map<string, Buffer>;
 
@@ -646,7 +689,9 @@ describe.skipIf(process.platform !== "darwin")(
       await captureCharts("ours", ours);
       await captureLogs("cttc", cttc);
       await captureLogs("ours", ours);
-    }, 120_000);
+      await captureDialogs("cttc", cttc);
+      await captureDialogs("ours", ours);
+    }, 240_000);
 
     afterAll(async () => {
       await app?.close();
@@ -686,6 +731,7 @@ describe.skipIf(process.platform !== "darwin")(
       "live-prefs-tracking",
       "logs-panel",
       "logs-lanes-head",
+      ...Object.keys(DIALOG_CASES).map((d) => `dialog-${d}`),
     ].flatMap((n) => THEMES.map((t) => `${n}-${t}`));
 
     it.each(names)("%s looks as in cttc", (name) => {
@@ -760,6 +806,16 @@ describe.skipIf(process.platform !== "darwin")(
  */
 const reference = path.join(here, "reference");
 const OWN_CASES = ["tabs", "empty"] as const;
+/**
+ * Why each of the redesign's pictures differs from cttc, recorded here as
+ * br-STYLE-000001-sJpO9KMY asks: its CSS is an `ours:` block of `shell.css`,
+ * and the light theme's two token departures are `departures.ts`'s.
+ */
+const OWN_DIFFERENCES: Record<(typeof OWN_CASES)[number], string> = {
+  tabs: "the project panels, their trees and toolbar, and the tab strip are new to correlate-app (correlate-sidebar, FEAT-000062-sJpO9KMY): cttc has no projects and one view, so they have no cttc counterpart; their CSS keeps cttc's tokens, type and spacing",
+  empty:
+    "the view with no tab open is new to correlate-app (correlate-sidebar Phase 5, REQ-000077-sJpO9KMY): cttc always shows its one view",
+};
 /** The share of pixels a reference may differ by across Macs (see the test). */
 const OWN_LIMIT = 0.03;
 
@@ -825,7 +881,15 @@ describe.skipIf(process.platform !== "darwin")(
           writeFileSync(path.join(out, `${name}-ours.png`), actual);
           if (result.diff) writeFileSync(path.join(out, `${name}-diff.png`), writePng(result.diff));
         }
-        expect(result.ok, `${name}: ${result.reason}; pictures in tests/parity/out/`).toBe(true);
+        const why =
+          OWN_DIFFERENCES[
+            name.replace(/^projects-|-(light|dark)$/g, "") as (typeof OWN_CASES)[number]
+          ];
+        expect(why, `${name}: no recorded reason for differing from cttc`).toBeTruthy();
+        expect(
+          result.ok,
+          `${name} (differs from cttc: ${why}): ${result.reason}; pictures in tests/parity/out/`,
+        ).toBe(true);
       },
     );
   },

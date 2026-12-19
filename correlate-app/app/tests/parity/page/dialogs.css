@@ -1,0 +1,34 @@
+/*
+ * What correlate-app adds to cttc's dialogs for what cttc never had, drawn
+ * on cttc's side of the dialogs' parity check as on ours (the same rules as
+ * renderer/src/shell/shell.css's), so the rest is held to cttc strictly.
+ * Each is recorded with its reason in parity.test.ts's INTENDED.
+ */
+
+/* A list of steps (what a delete does, what did not complete). */
+.pn-steps {
+  padding-left: 18px;
+}
+/* A sub-Sump's choice when its parent is deleted (FR-000340-sJpO9KMY). */
+.pn-child-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 6px 0;
+  padding: 4px 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.pn-child-choice legend {
+  padding: 0 4px;
+}
+/* Move to…'s list box (REQ-000073-sJpO9KMY). */
+.pn-choices {
+  width: 100%;
+  min-width: 260px;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}

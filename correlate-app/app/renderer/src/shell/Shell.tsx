@@ -14,7 +14,7 @@ import {
 } from "react";
 import { ChartBlock } from "../charts/ChartBlock.js";
 import type { ViewState } from "../charts/viewState.js";
-import { Button, ContextMenu, Dialog } from "../components/index.js";
+import { ContextMenu } from "../components/index.js";
 import type { Artifact, SumpEvent } from "../events/api.js";
 import { EventFormDialog } from "../events/EventFormDialog.js";
 import { EventListDialog } from "../events/EventListDialog.js";
@@ -49,6 +49,7 @@ import type {
 import { DelayDialog } from "./DelayDialog.js";
 import { NewSumpDialog } from "./NewSumpDialog.js";
 import { PreferencesDialog } from "./PreferencesDialog.js";
+import { UninstallSumpDialog } from "./projects/ProjectDialogs.js";
 import { type NodeAction, ProjectsArea } from "./projects/ProjectsArea.js";
 import { UpdateSumpDialog } from "./projects/UpdateSumpDialog.js";
 import { Sidebar } from "./Sidebar.js";
@@ -1047,35 +1048,15 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         onClose={() => setPromoting(false)}
         onPromoted={streamsChanged}
       />
-      <Dialog
-        id="dlg-uninstall-sump"
-        open={uninstalling !== null}
-        onClose={() => setUninstalling(null)}
-        title={uninstalling ? `Uninstall ${uninstalling.name}?` : ""}
-        actions={
-          <>
-            <Button autoFocus onClick={() => setUninstalling(null)}>
-              Cancel
-            </Button>
-            <Button
-              kind="danger"
-              onClick={() => {
-                const sump = uninstalling;
-                setUninstalling(null);
-                if (sump) void uninstall(sump);
-              }}
-            >
-              {`Uninstall ${uninstalling?.name ?? ""}`}
-            </Button>
-          </>
-        }
-      >
-        <ol className="dlg-intro pn-steps">
-          <li>{`A recording on ${uninstalling?.name ?? ""} is abandoned first: what it captured is not saved.`}</li>
-          <li>{`${uninstalling?.name ?? ""} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed.`}</li>
-          <li>{`If a project holds ${uninstalling?.name ?? ""}, it leaves the project.`}</li>
-        </ol>
-      </Dialog>
+      <UninstallSumpDialog
+        name={uninstalling?.name ?? null}
+        onCancel={() => setUninstalling(null)}
+        onUninstall={() => {
+          const sump = uninstalling;
+          setUninstalling(null);
+          if (sump) void uninstall(sump);
+        }}
+      />
       <StatusBar
         bridge={bridge}
         onSumpAction={(name, sump) => {

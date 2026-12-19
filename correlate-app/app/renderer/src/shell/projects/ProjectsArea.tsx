@@ -28,7 +28,7 @@
  * Remove from Project.
  */
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, ContextMenu, Dialog, type MenuEntry } from "../../components/index.js";
+import { ContextMenu, type MenuEntry } from "../../components/index.js";
 import { deleteEvent, type SumpEvent } from "../../events/api.js";
 import { Icon, type IconName } from "../../icons/Icon.js";
 import { clock } from "../../logs/api.js";
@@ -48,6 +48,13 @@ import type {
 import { explorerRow, treeOf, useExplorer } from "./Explorer.js";
 import { NameEditor } from "./NameEditor.js";
 import { fileIcon } from "./nodeIcons.js";
+import {
+  ConfirmDeleteDialog,
+  DeleteStepsDialog,
+  ExportMissingDialog,
+  type FailedSteps,
+  StoreConflictDialog,
+} from "./ProjectDialogs.js";
 import { ReconnectDialog } from "./ReconnectDialog.js";
 import { SaveTemplateDialog } from "./SaveTemplateDialog.js";
 import { Tree, type TreeItem } from "./Tree.js";
@@ -119,14 +126,6 @@ interface Confirming {
   children?: { id: string; label: string; parent: string }[];
   /** The confirming button's look: red for what removes, blue otherwise (Update…). */
   kind?: "danger" | "primary";
-}
-
-/** A deletion's steps that did not all succeed, and what stays. */
-interface FailedSteps {
-  name: string;
-  steps: NonNullable<StoreAnswer["steps"]>;
-  /** What is said under the steps: what stays. */
-  note: string;
 }
 
 /**
@@ -1899,73 +1898,21 @@ export function ProjectsArea({
           }}
         />
       ) : null}
-      <Dialog
-        id="dlg-confirm-delete"
-        open={confirming !== null}
-        onClose={() => {
+      <ConfirmDeleteDialog
+        asked={confirming}
+        choices={choices}
+        onChoose={(child, choice) => setChoices((x) => ({ ...x, [child]: choice }))}
+        onCancel={() => {
           const was = confirming;
           setConfirming(null);
           if (was) focusRow(was.back);
         }}
-        title={confirming?.title ?? ""}
-        actions={
-          <>
-            <Button
-              autoFocus
-              onClick={() => {
-                const was = confirming;
-                setConfirming(null);
-                if (was) focusRow(was.back);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              kind={confirming?.kind ?? "danger"}
-              onClick={() => {
-                const was = confirming;
-                setConfirming(null);
-                if (was) void was.run(choices);
-              }}
-            >
-              {confirming?.button}
-            </Button>
-          </>
-        }
-      >
-        <ol className="dlg-intro pn-steps">
-          {(confirming?.steps ?? []).map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-        {(confirming?.children ?? []).map((c) => (
-          <fieldset key={c.id} className="pn-child-choice">
-            <legend>
-              {c.label}, under {c.parent}
-            </legend>
-            <label className="ctl">
-              <input
-                type="radio"
-                name={`child-${c.id}`}
-                value="uninstall"
-                checked={(choices[c.id] ?? "uninstall") === "uninstall"}
-                onChange={() => setChoices((x) => ({ ...x, [c.id]: "uninstall" }))}
-              />
-              Uninstall it too
-            </label>
-            <label className="ctl">
-              <input
-                type="radio"
-                name={`child-${c.id}`}
-                value="detach"
-                checked={choices[c.id] === "detach"}
-                onChange={() => setChoices((x) => ({ ...x, [c.id]: "detach" }))}
-              />
-              Keep it running on its own
-            </label>
-          </fieldset>
-        ))}
-      </Dialog>
+        onConfirm={() => {
+          const was = confirming;
+          setConfirming(null);
+          if (was) void was.run(choices);
+        }}
+      />
       <SaveTemplateDialog
         bridge={bridge}
         sump={templating}
@@ -1979,92 +1926,24 @@ export function ProjectsArea({
         say={say}
       />
       {explorer.dialogs}
-      <Dialog
-        id="dlg-export-missing"
-        open={exportMissing !== null}
-        onClose={() => {
+      <ExportMissingDialog
+        missing={exportMissing}
+        onCancel={() => {
           setExportMissing(null);
           setTimeout(() => focusTool("export"), 0);
         }}
-        title={`${exportMissing?.missing.length ?? 0} file(s) of ${exportMissing?.name ?? "the project"} are missing`}
-        actions={
-          <>
-            <Button
-              autoFocus
-              onClick={() => {
-                setExportMissing(null);
-                setTimeout(() => focusTool("export"), 0);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              kind="primary"
-              onClick={() => {
-                setExportMissing(null);
-                void exportProject(true);
-              }}
-            >
-              Export without them
-            </Button>
-          </>
-        }
-      >
-        <p className="dlg-intro">
-          These files are gone; the archive lists them as missing, so an import says so.
-        </p>
-        <ul className="dlg-intro pn-steps">
-          {(exportMissing?.missing ?? []).map((file) => (
-            <li key={file}>{file}</li>
-          ))}
-        </ul>
-      </Dialog>
-      <Dialog
-        id="dlg-delete-steps"
-        open={failedSteps !== null}
-        onClose={() => setFailedSteps(null)}
-        title={`${failedSteps?.name ?? "The project"} was not deleted`}
-        actions={
-          <Button autoFocus kind="primary" onClick={() => setFailedSteps(null)}>
-            OK
-          </Button>
-        }
-      >
-        <ol className="dlg-intro pn-steps">
-          {(failedSteps?.steps ?? []).map((step) => (
-            <li key={step.what} data-ok={String(step.ok)}>
-              {step.ok ? "✓" : "✗"} {step.what}
-              {step.message ? `: ${step.message}` : ""}
-            </li>
-          ))}
-        </ol>
-        <p className="dlg-intro">{failedSteps?.note}</p>
-      </Dialog>
-      <Dialog
-        id="dlg-store-conflict"
-        open={conflicts.length > 0}
-        onClose={() => setConflicts([])}
-        title={`${conflicts[0]?.name ?? "A project"} changed on disk`}
-        actions={
-          <>
-            <Button autoFocus onClick={() => setConflicts((c) => c.slice(1))}>
-              Cancel
-            </Button>
-            <Button kind="danger" onClick={() => void resolve("disk")}>
-              Take the disk's
-            </Button>
-            <Button kind="primary" onClick={() => void resolve("mine")}>
-              Keep mine
-            </Button>
-          </>
-        }
-      >
-        <p className="dlg-intro">
-          {conflicts[0]?.name} changed on disk while it has unsaved changes here. Keep mine saves
-          your changes over the disk's; Take the disk's drops your unsaved changes. Cancel leaves
-          both as they are.
-        </p>
-      </Dialog>
+        onExport={() => {
+          setExportMissing(null);
+          void exportProject(true);
+        }}
+      />
+      <DeleteStepsDialog failed={failedSteps} onClose={() => setFailedSteps(null)} />
+      <StoreConflictDialog
+        name={conflicts[0]?.name ?? null}
+        onCancel={() => setConflicts((c) => c.slice(1))}
+        onDisk={() => void resolve("disk")}
+        onMine={() => void resolve("mine")}
+      />
     </div>
   );
 }

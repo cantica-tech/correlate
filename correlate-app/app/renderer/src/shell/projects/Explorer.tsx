@@ -8,9 +8,10 @@
  * to the trash. The main process judges every name and does every change.
  */
 import { type ReactNode, useState } from "react";
-import { Button, Dialog, type MenuEntry } from "../../components/index.js";
+import type { MenuEntry } from "../../components/index.js";
 import type { ShellBridge, StoreAnswer, WorkspaceView } from "../bridge.js";
 import { NameEditor } from "./NameEditor.js";
+import { DeleteEntryDialog, KeepBothDialog, MoveToDialog } from "./ProjectDialogs.js";
 import type { TreeItem } from "./Tree.js";
 
 /** A name edited in place in the explorer. */
@@ -295,121 +296,39 @@ export function useExplorer(o: ExplorerOptions) {
 
   const dialogs: ReactNode = (
     <>
-      <Dialog
-        id="dlg-keep-both"
-        open={taken !== null}
-        onClose={() => setTaken(null)}
-        title={
-          taken
-            ? `${taken.names.length === 1 ? taken.names[0] : `${taken.names.length} names`} already ${taken.names.length === 1 ? "is" : "are"} there`
-            : ""
-        }
-        actions={
-          <>
-            <Button autoFocus onClick={() => setTaken(null)}>
-              Cancel
-            </Button>
-            <Button
-              kind="primary"
-              onClick={() => {
-                const was = taken;
-                setTaken(null);
-                if (was) void move(was.rows, was.target, true);
-              }}
-            >
-              Keep both
-            </Button>
-          </>
-        }
-      >
-        <p className="dlg-intro">
-          Keep both moves it in with a number added, such as “run (2)”. Nothing is replaced.
-        </p>
-      </Dialog>
-      <Dialog
-        id="dlg-move-to"
-        open={choosing !== null}
-        onClose={() => setChoosing(null)}
-        title={choosing?.title ?? ""}
-        actions={
-          <>
-            <Button onClick={() => setChoosing(null)}>Cancel</Button>
-            <Button
-              kind="primary"
-              disabled={!choice}
-              onClick={() => {
-                const was = choosing;
-                setChoosing(null);
-                if (was && choice) void move(was.rows, choice);
-              }}
-            >
-              Move
-            </Button>
-          </>
-        }
-      >
-        <select
-          className="pn-choices"
-          aria-label={choosing?.title ?? "Where to"}
-          size={Math.min(8, Math.max(3, choosing?.choices.length ?? 3))}
-          value={choice}
-          // biome-ignore lint/a11y/noAutofocus: the dialog's one choice gets the focus, as a list box.
-          autoFocus
-          onChange={(event) => setChoice(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || !choice || !choosing) return;
-            event.preventDefault();
-            const was = choosing;
-            setChoosing(null);
-            void move(was.rows, choice);
-          }}
-        >
-          {(choosing?.choices ?? []).map((c) => (
-            <option key={c.row} value={c.row}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-      </Dialog>
-      <Dialog
-        id="dlg-delete-entry"
-        open={deleting !== null}
-        onClose={() => {
+      <KeepBothDialog
+        names={taken?.names ?? null}
+        onCancel={() => setTaken(null)}
+        onKeepBoth={() => {
+          const was = taken;
+          setTaken(null);
+          if (was) void move(was.rows, was.target, true);
+        }}
+      />
+      <MoveToDialog
+        choosing={choosing}
+        choice={choice}
+        onChoice={setChoice}
+        onCancel={() => setChoosing(null)}
+        onMove={() => {
+          const was = choosing;
+          setChoosing(null);
+          if (was && choice) void move(was.rows, choice);
+        }}
+      />
+      <DeleteEntryDialog
+        deleting={deleting}
+        onCancel={() => {
           const was = deleting;
           setDeleting(null);
           if (was) focusRow(was.row);
         }}
-        title={deleting ? `Delete ${deleting.name}?` : ""}
-        actions={
-          <>
-            <Button
-              autoFocus
-              onClick={() => {
-                const was = deleting;
-                setDeleting(null);
-                if (was) focusRow(was.row);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              kind="danger"
-              onClick={() => {
-                const was = deleting;
-                setDeleting(null);
-                if (was) void doDelete(was.row, was.name);
-              }}
-            >
-              {`Delete ${deleting?.name ?? ""}`}
-            </Button>
-          </>
-        }
-      >
-        <ol className="dlg-intro pn-steps">
-          {deleting?.open ? <li>{`Its view closes: ${deleting.name} is open.`}</li> : null}
-          <li>{`${deleting?.name ?? ""} goes to the system trash, where it can be restored.`}</li>
-        </ol>
-      </Dialog>
+        onDelete={() => {
+          const was = deleting;
+          setDeleting(null);
+          if (was) void doDelete(was.row, was.name);
+        }}
+      />
     </>
   );
 

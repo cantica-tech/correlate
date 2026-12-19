@@ -1,0 +1,19 @@
+<!doctype html>
+<!--
+  cttc's side of the dialogs' parity check (br-STYLE-000001-sJpO9KMY): the
+  test writes a dialog's markup (cttcDialogs.ts) into the page, under cttc's
+  own style.css, and opens it. dialogs.css holds the few rules correlate-app
+  adds for what cttc never had (lists of steps and choices), each recorded
+  in the parity test's INTENDED with its reason.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'" />
+    <title>cttc dialogs</title>
+    <link rel="stylesheet" href="../cttc/style.reference.css" />
+    <link rel="stylesheet" href="../dist/cttc-departures.css" />
+    <link rel="stylesheet" href="dialogs.css" />
+  </head>
+  <body></body>
+</html>
