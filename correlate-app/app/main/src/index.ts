@@ -37,6 +37,12 @@ export { APPEARANCE_CHANGED_EVENT, registerAppearanceIpc } from "./appearance.js
 export { writeAtomic } from "./atomic.js";
 export { Auditor, probe as probeSump } from "./catalog/audit.js";
 export { ChildReports, childAddress, childHostState, childrenOf } from "./catalog/children.js";
+export {
+  IdentityCheck,
+  identityOf,
+  SUMP_IDS_FILE,
+  SumpIds,
+} from "./catalog/identity.js";
 export { FiringsFollower } from "./events/firings.js";
 export { EVENTS_FIRED_EVENT, registerEventsIpc } from "./events/ipc.js";
 export { registerExportIpc } from "./exports/ipc.js";

@@ -13,6 +13,7 @@ import pytest
 
 from correlate_sump import __version__
 from correlate_sump.app import create_app
+from correlate_sump.identity import IDENTITY
 from correlate_sump.plugins import PluginManager, hookimpl
 
 T0 = datetime(2026, 11, 21, 10, 0, tzinfo=UTC)
@@ -48,7 +49,13 @@ async def test_health_reports_version_and_redis(redis_client) -> None:
     async with running(make_app(redis_client)) as client:
         response = await client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": __version__, "redis": True}
+    body = response.json()
+    assert {k: body[k] for k in ("status", "version", "redis")} == {
+        "status": "ok",
+        "version": __version__,
+        "redis": True,
+    }
+    assert IDENTITY.match(body["id"])
 
 
 async def test_health_reports_redis_down() -> None:

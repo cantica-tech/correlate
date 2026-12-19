@@ -63,6 +63,11 @@ export interface ProvisionIpcExtras {
    * (REQ-000114-sJpO9KMY): when New Log Sump… sends `template`.
    */
   applyTemplate?: (sumpId: string, templateId: string) => Promise<void>;
+  /**
+   * Keep a new Sump's identity from its `/health` (br-PROJ-000008-sJpO9KMY):
+   * at provisioning, whatever was kept for that catalog ID before.
+   */
+  learnIdentity?: (sumpId: string) => Promise<void>;
 }
 
 /** An SSH key file's contents, read here (the window never reads files). */
@@ -89,6 +94,7 @@ export function registerProvisionIpc(
       const id = (result as { id?: unknown }).id;
       if (typeof id === "string") {
         extras.projects?.chosen(id);
+        void extras.learnIdentity?.(id);
         // A template's streams and events: set up after the answer, said in the feed.
         if (typeof template === "string" && template) void extras.applyTemplate?.(id, template);
       }

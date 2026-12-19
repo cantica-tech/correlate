@@ -350,6 +350,11 @@ export interface PanelSumpView {
   /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
   remote?: { target: string; sshPort: number; sumpPort: number };
   /**
+   * It answers as another Sump (br-PROJ-000008-sJpO9KMY): disabled, with
+   * Revalidate and Use This Sump…; `problem` says why.
+   */
+  mismatch?: true;
+  /**
    * A sub-Sump's parent (FR-000324-sJpO9KMY): drawn in the parent's
    * Sub-Sumps group; `live` is then the parent's report (`provisioning`,
    * `active`, `unreachable`, `uninstalling`) or `unknown`.
@@ -545,6 +550,8 @@ export interface ShellBridge {
     adopt(paths: string[]): Promise<StoreAnswer>;
     /** Ask a Sump (or every Sump of the panels) for its streams and events now. */
     revalidate?(sump?: string): Promise<StoreAnswer>;
+    /** Use This Sump… (br-PROJ-000008-sJpO9KMY): keep the identity a Sump answered with. */
+    acceptSump?(sump: string): Promise<StoreAnswer>;
     /** Take a disabled stream or event out of its project. */
     removeNamed?(sump: string, kind: "stream" | "event", id: string): Promise<StoreAnswer>;
     /** Take a file gone from disk out of its project. */

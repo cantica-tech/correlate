@@ -51,6 +51,8 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     deleteFails: false,
     /** A recording runs on s1 (br-REC-000001-sJpO9KMY). */
     recording: false,
+    /** s1 answers as another Sump (br-PROJ-000008-sJpO9KMY). */
+    mismatch: false,
   };
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
@@ -77,7 +79,12 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
             : {}),
           selected: true,
           live: opts.parentLive,
-          problem: opts.parentLive === "unreachable" ? "Not answering: timed out" : null,
+          problem: opts.mismatch
+            ? "Answers as another Sump (sump-bbbbbbbb…, not sump-aaaaaaaa…)"
+            : opts.parentLive === "unreachable"
+              ? "Not answering: timed out"
+              : null,
+          ...(opts.mismatch ? { mismatch: true as const } : {}),
           recording: opts.recording,
           stale: false,
           streams: [
@@ -200,6 +207,10 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     ),
     removeNamed: vi.fn(async () => answer()),
     revalidate: vi.fn(async () => answer()),
+    acceptSump: vi.fn(async () => {
+      opts.mismatch = false;
+      return answer();
+    }),
     addPaths: vi.fn(),
     importCttc: vi.fn(async () => ({
       ok: true,
@@ -718,6 +729,32 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     await act(async () => (confirm as HTMLButtonElement | undefined)?.click());
     await flush();
     expect(store.removeNamed).toHaveBeenCalledWith("s1", "stream", "str-api");
+  });
+
+  it("TEST-000368-sJpO9KMY: a Sump answering as another one is disabled, with Revalidate and Use This Sump…", async () => {
+    store.opts.mismatch = true;
+    const id = store.seed("Payments", true);
+    await mount();
+    const row = host.querySelector(`[data-id="s:${id}:s1"]`);
+    expect(row?.getAttribute("aria-label")).toMatch(/Answers as another Sump/);
+    let entries = await menuOf(`s:${id}:s1`);
+    expect(entries.slice(0, 2).map((e) => e.textContent)).toEqual(["Revalidate", "Use This Sump…"]);
+    await act(async () => entries[0]?.click());
+    await flush();
+    expect(store.revalidate).toHaveBeenCalledWith("s1");
+    entries = await menuOf(`s:${id}:s1`);
+    await act(async () => entries[1]?.click());
+    const dialog = document.querySelector("#dlg-use-sump");
+    expect(dialog?.textContent).toMatch(/Nothing in the project is deleted/);
+    const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
+    expect(buttons.slice(-2).map((b) => b.textContent)).toEqual(["Cancel", "Use This Sump"]);
+    await act(async () => buttons.slice(-1)[0]?.click());
+    await flush();
+    expect(store.acceptSump).toHaveBeenCalledWith("s1");
+    expect(said.slice(-1)[0]).toBe("deploy@host is now the Sump answering at its address.");
+    store.opts.mismatch = false;
+    entries = await menuOf(`s:${id}:s1`);
+    expect(entries.map((e) => e.textContent)).not.toContain("Use This Sump…");
   });
 
   it("TEST-000264-sJpO9KMY: the Data Streams, stream, Events and event menus run on their Sump and item", async () => {

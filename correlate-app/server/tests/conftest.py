@@ -24,6 +24,17 @@ def no_installed_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def default_data_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A Sump given no `SUMP_DATA_DIR` keeps its files (its identity, made on
+    `/health`) in a test directory, never in the user's `~/.correlate-sump`."""
+    monkeypatch.setattr(
+        "correlate_sump.users.DEFAULT_DATA_DIR", tmp_path_factory.mktemp("sump-data")
+    )
+
+
 @pytest.fixture(scope="session")
 def otel_test_exporters() -> tuple[InMemorySpanExporter, InMemoryMetricReader]:
     """Install the global providers once, with in-memory span and metric exporters."""

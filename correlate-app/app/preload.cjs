@@ -105,6 +105,7 @@ const STORE_CHANNELS = {
   setTrack: "store:setTrack",
   adopt: "store:adopt",
   revalidate: "store:revalidate",
+  acceptSump: "store:acceptSump",
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
@@ -332,6 +333,8 @@ contextBridge.exposeInMainWorld("correlate", {
     adopt: (paths) => ipcRenderer.invoke(STORE_CHANNELS.adopt, paths),
     /** Ask a Sump (`sump`), or every Sump of the panels, for its streams and events now. */
     revalidate: (sump) => ipcRenderer.invoke(STORE_CHANNELS.revalidate, { sump }),
+    /** Use This Sump… (br-PROJ-000008): keep the identity `sump` answered with. */
+    acceptSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.acceptSump, { sump }),
     /** Take a disabled stream or event (`kind`) out of its project. */
     removeNamed: (sump, kind, id) =>
       ipcRenderer.invoke(STORE_CHANNELS.removeNamed, { sump, kind, id }),

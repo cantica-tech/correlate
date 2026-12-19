@@ -12,6 +12,7 @@ export const DIALOG_CASES = {
   "move-to": { id: "dlg-move-to", ready: "option" },
   "delete-entry": { id: "dlg-delete-entry", ready: "li" },
   uninstall: { id: "dlg-uninstall-sump", ready: "li" },
+  "use-sump": { id: "dlg-use-sump", ready: "li" },
   "track-delay": { id: "dlg-track-delay", ready: "input" },
   reconnect: { id: "dlg-reconnect-sump", ready: "input" },
   update: { id: "dlg-update-sump", ready: "input" },

@@ -54,6 +54,7 @@ import {
   ExportMissingDialog,
   type FailedSteps,
   StoreConflictDialog,
+  UseSumpDialog,
 } from "./ProjectDialogs.js";
 import { ReconnectDialog } from "./ReconnectDialog.js";
 import { SaveTemplateDialog } from "./SaveTemplateDialog.js";
@@ -501,6 +502,8 @@ export function ProjectsArea({
   const [reconnecting, setReconnecting] = useState<PanelSumpView | null>(null);
   /** Save as Template…'s Sump (REQ-000113-sJpO9KMY). */
   const [templating, setTemplating] = useState<{ id: string; label: string } | null>(null);
+  /** Use This Sump…'s Sump, answering as another one (br-PROJ-000008-sJpO9KMY). */
+  const [using, setUsing] = useState<{ id: string; label: string } | null>(null);
   /** Export Project…: the files the project lists that are gone, before going on. */
   const [exportMissing, setExportMissing] = useState<{
     id: string;
@@ -1171,6 +1174,13 @@ export function ProjectsArea({
     const answer = take(await store.revalidate(sump.id));
     if (answer?.ok) say(`Asked ${sump.label} again for its data streams and events.`);
   };
+  /** Use This Sump…, confirmed: the identity it answered with is kept. */
+  const acceptSump = async (sump: { id: string; label: string }) => {
+    if (!store?.acceptSump) return;
+    const answer = take(await store.acceptSump(sump.id));
+    if (answer?.ok) say(`${sump.label} is now the Sump answering at its address.`);
+    else if (answer?.message) say(`${sump.label} was not changed: ${answer.message}`);
+  };
   const save = async (id: string) => {
     if (!store) return;
     if (!writable) return say(why);
@@ -1361,6 +1371,23 @@ export function ProjectsArea({
     const target = { sump: sump.id };
     const imported = sump.state === "needs-reconnect";
     return [
+      // It answers as another Sump (br-PROJ-000008-sJpO9KMY): ask again, or take it.
+      ...(sump.mismatch
+        ? ([
+            {
+              label: "Revalidate",
+              title: `Ask ${sump.label}'s address again which Sump answers`,
+              onSelect: () => void revalidate(sump),
+            },
+            {
+              label: "Use This Sump…",
+              disabled: !store?.acceptSump,
+              title: `Keep the Sump answering at ${sump.label}'s address as ${sump.label}; you are asked first`,
+              onSelect: () => setUsing({ id: sump.id, label: sump.label }),
+            },
+            "separator",
+          ] satisfies MenuEntry[])
+        : []),
       ...(imported
         ? [
             {
@@ -1911,6 +1938,15 @@ export function ProjectsArea({
           const was = confirming;
           setConfirming(null);
           if (was) void was.run(choices);
+        }}
+      />
+      <UseSumpDialog
+        name={using?.label ?? null}
+        onCancel={() => setUsing(null)}
+        onUse={() => {
+          const was = using;
+          setUsing(null);
+          if (was) void acceptSump(was);
         }}
       />
       <SaveTemplateDialog

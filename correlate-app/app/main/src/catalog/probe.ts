@@ -9,6 +9,9 @@
  * A sub-Sump is never probed (br-SUMP-000011 as narrowed for sub-Sumps): when
  * the probe reads a Sump, it also reads its `GET /children`, and hands the
  * answer (or the silence) to `children` (FR-000324-sJpO9KMY, `children.ts`).
+ *
+ * Each `/health` answer goes to `identity`, which checks that the Sump
+ * answers as the one kept (br-PROJ-000008-sJpO9KMY, `identity.ts`).
  */
 import { request } from "../sump/client.js";
 import { SumpHttpError } from "../sump/errors.js";
@@ -55,6 +58,8 @@ export class HealthProbe {
       now?: () => number;
       /** Sub-Sumps: skipped, their parents' `GET /children` read and reported. */
       children?: ChildrenSink;
+      /** Each `/health` answer, to check who answers (FR-000367-sJpO9KMY). */
+      identity?: (id: string, health: unknown) => void;
     } = {},
   ) {}
 
@@ -101,6 +106,11 @@ export class HealthProbe {
     this.timer = undefined;
   }
 
+  /** Probe the Sump `id` now (Revalidate); resolves once it answered or timed out. */
+  async recheck(id: string): Promise<void> {
+    await this.probe(id);
+  }
+
   private async probe(id: string): Promise<void> {
     if (this.running.has(id)) return;
     const children = this.options.children;
@@ -116,9 +126,13 @@ export class HealthProbe {
     const timeoutMs = this.options.timeoutMs ?? PROBE_TIMEOUT_MS;
     let answered = false;
     try {
-      await request(sump, "GET", "/health", { timeoutMs, logger: { warn: () => {} } });
+      const health = await request(sump, "GET", "/health", {
+        timeoutMs,
+        logger: { warn: () => {} },
+      });
       answered = true;
       this.lifecycle.reachable(id, "answered /health");
+      this.options.identity?.(id, health);
     } catch (error) {
       if (error instanceof SumpHttpError) {
         // Any answer, even an error status, means the Sump is there.

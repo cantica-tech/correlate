@@ -305,6 +305,29 @@ describe("REQ-000069 to REQ-000071-sJpO9KMY: the tree's Sump channels", () => {
     expect(await call(STORE_CHANNELS.revalidate, { sump: 3 })).toMatchObject({ ok: false });
   });
 
+  it("TEST-000368-sJpO9KMY: Revalidate asks who answers first; Use This Sump keeps it and asks again", async () => {
+    const steps: string[] = [];
+    const monitor = { pass: async (only?: string[]) => void steps.push(`pass ${only}`) };
+    let accepts: { ok: true } | { ok: false; message: string } = { ok: true };
+    const identity = {
+      recheck: async (id: string) => void steps.push(`recheck ${id}`),
+      accept: (id: string) => {
+        steps.push(`accept ${id}`);
+        return accepts;
+      },
+    };
+    const { call } = setup({}, { monitor: monitor as never, identity });
+    expect((await call(STORE_CHANNELS.revalidate, { sump: "s1" })).ok).toBe(true);
+    expect((await call(STORE_CHANNELS.acceptSump, { sump: "s1" })).ok).toBe(true);
+    expect(steps).toEqual(["recheck s1", "pass s1", "accept s1", "pass s1"]);
+    accepts = { ok: false, message: "nothing to accept" };
+    expect(await call(STORE_CHANNELS.acceptSump, { sump: "s1" })).toMatchObject({
+      ok: false,
+      message: "nothing to accept",
+    });
+    expect(await call(STORE_CHANNELS.acceptSump, {})).toMatchObject({ ok: false });
+  });
+
   it("refuses to take out a stream the Sump still has, and anything not a stream or event", async () => {
     const { call, workspace, store } = setup();
     const p = workspace.create("Payments");

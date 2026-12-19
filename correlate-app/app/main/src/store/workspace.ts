@@ -91,6 +91,11 @@ export interface PanelSump {
   /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
   remote?: { target: string; sshPort: number; sumpPort: number };
   /**
+   * It answers as another Sump (br-PROJ-000008-sJpO9KMY): disabled, with
+   * Revalidate and Use This Sump…; `problem` says why.
+   */
+  mismatch?: true;
+  /**
    * A sub-Sump's parent (FR-000324-sJpO9KMY): drawn under it, in its
    * Sub-Sumps group; never selected, with no children of its own.
    */
@@ -185,6 +190,11 @@ export interface WorkspaceDeps {
   recordingSump?: () => string | null;
   /** A Sump's lifecycle state and its reason (br-SUMP-000011); a sub-Sump's, its parent's report. */
   sumpState?: (id: string) => SumpShownState | undefined;
+  /**
+   * Why a Sump's node is disabled because it answers as another Sump
+   * (br-PROJ-000008-sJpO9KMY, `catalog/identity.ts`); null when it does not.
+   */
+  sumpMismatch?: (id: string) => string | null;
   /** The main window's Sump, if it has one (REQ-000086-sJpO9KMY). */
   windowSump?: () => string | null;
   /** A Sump's name, as the catalog has it. */
@@ -673,7 +683,9 @@ export class Workspace {
     }
     const live = this.deps.sumpState?.(s.id);
     const answered = this.answered.get(s.id);
+    const mismatch = this.deps.sumpMismatch?.(s.id) ?? null;
     const problem =
+      mismatch ??
       this.problems.get(s.id) ??
       (live?.state === "unreachable" ? `Not answering: ${live.reason}` : null) ??
       (live?.state === "retired" ? "Uninstalled: it is not in the Sump list any more." : null);
@@ -709,6 +721,7 @@ export class Workspace {
       }),
       events: rows(s.events, answered?.events, "event"),
       ...(s.remote ? { remote: { ...s.remote } } : {}),
+      ...(mismatch ? { mismatch: true } : {}),
     };
   }
 

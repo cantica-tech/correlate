@@ -24,6 +24,7 @@ import {
   MoveToDialog,
   StoreConflictDialog,
   UninstallSumpDialog,
+  UseSumpDialog,
 } from "../../../renderer/src/shell/projects/ProjectDialogs.js";
 import { ReconnectDialog } from "../../../renderer/src/shell/projects/ReconnectDialog.js";
 import { SaveTemplateDialog } from "../../../renderer/src/shell/projects/SaveTemplateDialog.js";
@@ -152,6 +153,7 @@ const DIALOGS: Record<DialogCase, () => ReactElement> = {
     />
   ),
   uninstall: () => <UninstallSumpDialog name="lab" onCancel={none} onUninstall={none} />,
+  "use-sump": () => <UseSumpDialog name="lab" onCancel={none} onUse={none} />,
   "track-delay": () => (
     <DelayDialog delaying={{ name: "web", secs: 2 }} onSet={none} onClose={none} />
   ),

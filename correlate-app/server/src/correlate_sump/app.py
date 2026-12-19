@@ -52,6 +52,7 @@ from correlate_sump.federation import (
     parent_user,
     read_parent,
 )
+from correlate_sump.identity import sump_identity
 from correlate_sump.ingest import (
     DEFAULT_HOST,
     DEFAULT_PORT,
@@ -309,14 +310,22 @@ def create_app(
     app.add_middleware(SessionGuard, sessions=sessions, parent_user=_parent_user)
     add_stream_routes(app, streams)
 
+    identity: list[str] = []  # the Sump's identity, once known
+
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        """The Sump's version and whether Redis answers."""
+        """The Sump's version, whether Redis answers, and its identity
+        (`id`, br-PROJ-000008-sJpO9KMY) when it has one."""
         try:
             redis_up = bool(await redis_client.ping())
         except Exception:  # any failure to reach Redis means "down", not an error page
             redis_up = False
-        return {"status": "ok", "version": __version__, "redis": redis_up}
+        answer: dict[str, Any] = {"status": "ok", "version": __version__, "redis": redis_up}
+        if not identity and (made := sump_identity(data_dir_from_env(env))):
+            identity.append(made)
+        if identity:
+            answer["id"] = identity[0]
+        return answer
 
     @app.post("/session/challenge")
     async def challenge(body: ChallengeRequest) -> dict[str, Any]:

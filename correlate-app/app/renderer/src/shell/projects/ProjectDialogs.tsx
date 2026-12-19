@@ -373,3 +373,43 @@ export function UninstallSumpDialog({
     </Dialog>
   );
 }
+
+/**
+ * Use This Sump…'s confirmation (br-PROJ-000008-sJpO9KMY): a Sump answering
+ * as another one is taken as this node's Sump from now on.
+ */
+export function UseSumpDialog({
+  name,
+  onCancel,
+  onUse,
+}: {
+  /** The Sump's name; null: closed. */
+  name: string | null;
+  onCancel: () => void;
+  onUse: () => void;
+}) {
+  return (
+    <Dialog
+      id="dlg-use-sump"
+      open={name !== null}
+      onClose={onCancel}
+      title={name !== null ? `Use the Sump now answering as ${name}?` : ""}
+      actions={
+        <>
+          <Button autoFocus onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button kind="primary" onClick={onUse}>
+            Use This Sump
+          </Button>
+        </>
+      }
+    >
+      <ol className="dlg-intro pn-steps">
+        <li>{`The Sump answering at ${name ?? ""}'s address is not the one this app knew: it was reinstalled, or another Sump took the address.`}</li>
+        <li>{`It is kept as ${name ?? ""} from now on, and its data streams and events are asked for again.`}</li>
+        <li>Nothing in the project is deleted.</li>
+      </ol>
+    </Dialog>
+  );
+}

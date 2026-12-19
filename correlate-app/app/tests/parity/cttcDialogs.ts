@@ -25,6 +25,8 @@ export const CTTC_DIALOGS: Record<string, string> = {
     '<dialog id="dlg-move-to"><h2>Move run.recording to</h2><select size="3" class="pn-choices"><option value="a">Payments</option><option value="b" selected="">Payments / old</option><option value="c">Atlas</option></select><div class="dlg-actions"><button>Cancel</button><button class="primary">Move</button></div></dialog>',
   "delete-entry":
     '<dialog id="dlg-delete-entry"><h2>Delete run.recording?</h2><ol class="dlg-intro pn-steps"><li>Its view closes: run.recording is open.</li><li>run.recording goes to the system trash, where it can be restored.</li></ol><div class="dlg-actions"><button>Cancel</button><button class="btn-danger">Delete run.recording</button></div></dialog>',
+  "use-sump":
+    '<dialog id="dlg-use-sump"><h2>Use the Sump now answering as lab?</h2><ol class="dlg-intro pn-steps"><li>The Sump answering at lab\'s address is not the one this app knew: it was reinstalled, or another Sump took the address.</li><li>It is kept as lab from now on, and its data streams and events are asked for again.</li><li>Nothing in the project is deleted.</li></ol><div class="dlg-actions"><button>Cancel</button><button class="primary">Use This Sump</button></div></dialog>',
   uninstall:
     '<dialog id="dlg-uninstall-sump"><h2>Uninstall lab?</h2><ol class="dlg-intro pn-steps"><li>A recording on lab is abandoned first: what it captured is not saved.</li><li>lab is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed.</li><li>If a project holds lab, it leaves the project.</li></ol><div class="dlg-actions"><button>Cancel</button><button class="btn-danger">Uninstall lab</button></div></dialog>',
   "track-delay":

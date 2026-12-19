@@ -40,6 +40,9 @@ const {
   handleSumpRequest,
   Forwards,
   HealthProbe,
+  IdentityCheck,
+  SUMP_IDS_FILE,
+  SumpIds,
   Inbox,
   Lifecycle,
   nativeMenuTemplate,
@@ -493,6 +496,13 @@ app.whenReady().then(() => {
     notify: (text) => notifications.add(text),
     log: (text) => console.info(text),
   });
+  // Who answers at each Sump's address (br-PROJ-000008, FEAT-000078):
+  // identities kept in sump-ids.yaml beside the store, checked on each
+  // /health; a Sump answering as another one is shown disabled.
+  const identities = new IdentityCheck(new SumpIds(path.join(storeDir, SUMP_IDS_FILE)), {
+    changed: () => storeChanged?.(),
+    notify: (text) => notifications.add(text),
+  });
   workspace = new Workspace(projectStore.store, {
     // A project is not deleted while a recording runs on one of its Sumps.
     recordingOn: (ids) => {
@@ -508,6 +518,7 @@ app.whenReady().then(() => {
     },
     // A sub-Sump's state is its parent's report, "unknown" while the parent is silent (FR-000324).
     sumpState: (id) => childReports?.shown(id) ?? lifecycle.get(id),
+    sumpMismatch: (id) => identities.reason(id),
     // The main window's Sump, for adding it to a project (REQ-000086).
     windowSump: () => {
       const id = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.id : null;
@@ -560,6 +571,8 @@ app.whenReady().then(() => {
     canAsk: (sump) => {
       // A sub-Sump is asked through its parent only (br-PROJ-000008 as narrowed).
       if (catalog?.get(sump)?.kind === "child") return false;
+      // Not one answering as another Sump: its lists are not this one's.
+      if (identities.mismatch(sump)) return false;
       const state = lifecycle.get(sump)?.state;
       if (state && state !== "active") return false;
       return (
@@ -599,6 +612,11 @@ app.whenReady().then(() => {
   };
   registerStoreIpc(ipcMain, workspace, openFiles, {
     fileOps,
+    // Revalidate asks /health again; Use This Sump… keeps who answered (br-PROJ-000008).
+    identity: {
+      recheck: (id) => probe.recheck(id),
+      accept: (id) => identities.accept(id),
+    },
     // Reconnecting an imported Sump (REQ-000087): one this machine knows at
     // that address, this machine's local Sump, or over SSH, let in there.
     reconnect: {
@@ -939,6 +957,7 @@ app.whenReady().then(() => {
   // probed Sump's GET /children gives its sub-Sumps' states (FR-000324).
   const probe = new HealthProbe(lifecycle, sumps, {
     inUse: () => activeSumps.inUse(),
+    identity: (id, health) => identities.seen(id, health),
     children: childReports && {
       isChild: (id) => catalog?.get(id)?.kind === "child",
       report: (parentId, children) => childReports.report(parentId, children),
@@ -1009,6 +1028,15 @@ app.whenReady().then(() => {
   // The New Sump dialog's file choosers (REQ-058): an SSH key, or a Sump image file.
   registerProvisionIpc(ipcMain, remoteCtx, {
     applyTemplate: templateApplier(templatesCtx),
+    learnIdentity: async (id) => {
+      const r = await remoteCtx.sumpCall({
+        sump: id,
+        method: "GET",
+        path: "/health",
+        timeoutMs: 10_000,
+      });
+      if (r.ok) identities.learn(id, r.value);
+    },
     chooseFile: async (event, kind) => {
       const options =
         kind === "image"

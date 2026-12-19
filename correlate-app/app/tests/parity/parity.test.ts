@@ -85,6 +85,7 @@ const INTENDED: Partial<Record<string, { masks?: Mask[]; limit?: number; reason:
   "dialog-export-missing": { reason: `${STEPS_REASON}; here the missing files` },
   "dialog-delete-entry": { reason: STEPS_REASON },
   "dialog-uninstall": { reason: STEPS_REASON },
+  "dialog-use-sump": { reason: STEPS_REASON },
   "dialog-move-to": {
     reason:
       "Move to… (REQ-000073-sJpO9KMY) is new to correlate-app: its list box (.pn-choices) fills the dialog's width in the dialog's own type; drawn from page/dialogs.css on cttc's side as from shell.css on ours",

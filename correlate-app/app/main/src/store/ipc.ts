@@ -87,6 +87,7 @@ export const STORE_CHANNELS = {
   setTrack: "store:setTrack",
   adopt: "store:adopt",
   revalidate: "store:revalidate",
+  acceptSump: "store:acceptSump",
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
@@ -174,6 +175,14 @@ export interface StoreIpcDeps {
   migrate?: (files: string[]) => MigrationReport;
   /** The discrepancy monitor, for Refresh and Revalidate. */
   monitor?: Monitor;
+  /**
+   * Who answers (br-PROJ-000008-sJpO9KMY): Revalidate asks the Sump's
+   * `/health` again; Use This Sump… keeps the identity it answered with.
+   */
+  identity?: {
+    recheck: (sump: string) => Promise<void>;
+    accept: (sump: string) => { ok: true } | { ok: false; message: string };
+  };
   /** Stopping recordings and uninstalling Sumps, for the deletions. */
   uninstall?: UninstallDeps;
   /** The metric file explorer (REQ-000073-sJpO9KMY). */
@@ -444,7 +453,20 @@ export function registerStoreIpc(
     STORE_CHANNELS.revalidate,
     changeLater(async (m) => {
       const sump = field(m, "sump");
-      await deps.monitor?.pass(sump === undefined ? undefined : [text(sump, "A Sump")]);
+      const id = sump === undefined ? undefined : text(sump, "A Sump");
+      if (id !== undefined) await deps.identity?.recheck(id);
+      await deps.monitor?.pass(id === undefined ? undefined : [id]);
+      return undefined;
+    }),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.acceptSump,
+    changeLater(async (m) => {
+      const id = text(field(m, "sump"), "A Sump");
+      if (!deps.identity) throw new Error("Sumps are not checked for who answers.");
+      const r = deps.identity.accept(id);
+      if (!r.ok) return { ok: false, message: r.message };
+      await deps.monitor?.pass([id]);
       return undefined;
     }),
   );

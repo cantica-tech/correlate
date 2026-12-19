@@ -373,6 +373,16 @@ describe("Phase 3: a Sump's streams and events (REQ-000069, br-PROJ-000008-sJpO9
     expect(sumpOf(ws)).toMatchObject({ problem: "Could not log in: key refused", recording: true });
   });
 
+  it("TEST-000368-sJpO9KMY: shows a Sump answering as another one disabled, before any other problem", () => {
+    let mismatch: string | null = "Answers as another Sump (sump-bbbbbbbb…, not sump-aaaaaaaa…)";
+    const { ws } = setup({ sumpMismatch: () => mismatch });
+    ws.sumpProblem("s1", "Could not log in: key refused");
+    expect(sumpOf(ws)).toMatchObject({ problem: mismatch, mismatch: true, stale: true });
+    mismatch = null;
+    expect(sumpOf(ws)).toMatchObject({ problem: "Could not log in: key refused" });
+    expect(sumpOf(ws)?.mismatch).toBeUndefined();
+  });
+
   it("shows a kept metric file gone from disk, which can then be taken out of the project", () => {
     const { ws, store, p } = setup();
     touch(metrics("Payments", "a.recording"));
