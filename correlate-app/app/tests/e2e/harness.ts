@@ -40,6 +40,12 @@ export function appEnv(home: string): Record<string, string> {
     mkdirSync(env.APPDATA, { recursive: true });
     mkdirSync(env.LOCALAPPDATA, { recursive: true });
   }
+  if (process.platform === "linux") {
+    // Electron's userData (the vault, the single-instance lock) follows
+    // XDG_CONFIG_HOME before HOME, and CI runners set it: without this, two
+    // apps started at once share one lock and the second quits.
+    env.XDG_CONFIG_HOME = path.join(home, ".config");
+  }
   delete env.ELECTRON_RUN_AS_NODE;
   return env;
 }
