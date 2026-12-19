@@ -35,6 +35,7 @@ describe("REQ-000023-sJpO9KMY: the menus", () => {
       "Import Project…",
       "Export Project…",
       "Import Metrics File…",
+      "Sump Templates…",
       "Start or Resume Recording",
       "Pause Recording",
       "Stop Recording…",

@@ -53,6 +53,7 @@ import { type NodeAction, ProjectsArea } from "./projects/ProjectsArea.js";
 import { UpdateSumpDialog } from "./projects/UpdateSumpDialog.js";
 import { Sidebar } from "./Sidebar.js";
 import { EmptyView, TabStrip } from "./TabStrip.js";
+import { TemplatesDialog } from "./TemplatesDialog.js";
 import { forgetTab, TabMemoryProvider } from "./tabMemory.js";
 import { recordingBlock, stepTab } from "./tabs.js";
 
@@ -92,6 +93,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [removing, setRemoving] = useState(false);
   const [promoting, setPromoting] = useState(false);
   const [newSump, setNewSump] = useState(false);
+  /** Sump Templates… (REQ-000115-sJpO9KMY). */
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   // Events (REQ-000046-sJpO9KMY): the form (creating, or the event edited),
   // the list, and a version bumped by each firing or save.
   const [eventForm, setEventForm] = useState<{ editing: SumpEvent | null } | null>(null);
@@ -732,6 +735,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "stop-recording") return stopRecording();
       if (name === "export-metrics") return openExport();
       if (name === "ship-logs") return void shipLogs();
+      if (name === "sump-templates") return setTemplatesOpen(true);
       // Ctrl+W closes the active tab, and the window only with no tab left (design section 6).
       if (name === "close" && activeKeyRef.current) return void closeTab(activeKeyRef.current);
       void bridge.menu.action(name);
@@ -1023,6 +1027,12 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         open={newSump}
         onClose={() => setNewSump(false)}
         onAdded={streamsChanged}
+      />
+      <TemplatesDialog
+        bridge={bridge}
+        open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        say={say}
       />
       <UpdateSumpDialog
         bridge={bridge}

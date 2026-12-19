@@ -145,6 +145,61 @@ export interface RemoteProvision {
   keyPem?: string;
   image: ImageChoice;
   switchTo?: boolean;
+  /** A template's id: its streams and events are set up on the new Sump (REQ-000114-sJpO9KMY). */
+  template?: string;
+}
+
+/** What a data stream follows, in a template. */
+export interface TemplateFollowed {
+  containers: string[];
+  services: string[];
+}
+
+/** A template's data stream (FEAT-000096-sJpO9KMY): its key never held. */
+export type TemplateStream =
+  | { kind: "ssh"; target: string; port: number; private: boolean; followed: TemplateFollowed }
+  | {
+      kind: "logsump";
+      url: string;
+      dockerHost: string;
+      private: boolean;
+      followed: TemplateFollowed;
+    };
+
+/** A template's event: its definition, as Create Event… sends it. */
+export interface TemplateEvent {
+  name: string;
+  stream: string;
+  [field: string]: unknown;
+}
+
+/** A Sump template (FEAT-000096-sJpO9KMY), as `templates.yaml` keeps it. */
+export interface SumpTemplate {
+  id: string;
+  name: string;
+  createdAt: string;
+  image: ImageChoice;
+  sumpPort: number;
+  sshPort: number;
+  selfFollowed: TemplateFollowed | null;
+  streams: TemplateStream[];
+  events: TemplateEvent[];
+}
+
+/** The fields Sump Templates… changes. */
+export type TemplateChange = Partial<
+  Pick<SumpTemplate, "name" | "image" | "sumpPort" | "sshPort" | "streams" | "events">
+>;
+
+/** A templates call's answer: done, or why not. */
+export type TemplateAnswer<T> = { ok: true; value: T } | { ok: false; message: string };
+
+/** The templates' calls (FEAT-000096-sJpO9KMY). */
+export interface TemplatesBridge {
+  list(): Promise<TemplateAnswer<SumpTemplate[]>>;
+  save(request: { sump: string; name: string }): Promise<TemplateAnswer<SumpTemplate>>;
+  update(request: { id: string; change: TemplateChange }): Promise<TemplateAnswer<SumpTemplate>>;
+  remove(request: { id: string }): Promise<TemplateAnswer<undefined>>;
 }
 
 /** What provisioning answers: done (the new Sump's id), or the step that failed and why. */
@@ -442,6 +497,8 @@ export interface LiveSettings {
 
 /** The bridge, as far as the shell goes. */
 export interface ShellBridge {
+  /** Sump templates (FEAT-000096-sJpO9KMY). */
+  templates?: TemplatesBridge;
   menu: {
     action(name: string): Promise<{ ok: boolean; message?: string }>;
   };

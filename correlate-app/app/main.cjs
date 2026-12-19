@@ -75,6 +75,10 @@ const {
   probeSump,
   registerSeriesIpc,
   registerProvisionIpc,
+  registerTemplatesIpc,
+  TEMPLATES_FILE,
+  TemplateStore,
+  templateApplier,
   readKeyFile,
   reconnectRemote,
   registerSidebarIpc,
@@ -993,8 +997,18 @@ app.whenReady().then(() => {
     // A Sump asked through its session: a sub-Sump's parent (FR-000322).
     sumpCall: (message) => handleSumpRequest(message, sumps, tokens, relogin, undefined, lifecycle),
   };
+  // Sump templates (FEAT-000096): templates.yaml beside the store, for every
+  // project; saved from a Sump and set up on a new one through its session.
+  const templatesCtx = {
+    store: new TemplateStore(path.join(storeDir, TEMPLATES_FILE)),
+    call: remoteCtx.sumpCall,
+    sumpOf: (id) => catalog?.get(id),
+    notify: (text) => notifications.add(text),
+  };
+  registerTemplatesIpc(ipcMain, templatesCtx);
   // The New Sump dialog's file choosers (REQ-058): an SSH key, or a Sump image file.
   registerProvisionIpc(ipcMain, remoteCtx, {
+    applyTemplate: templateApplier(templatesCtx),
     chooseFile: async (event, kind) => {
       const options =
         kind === "image"

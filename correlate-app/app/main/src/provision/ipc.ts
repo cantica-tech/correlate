@@ -6,6 +6,8 @@
  * (REQ-000017-sJpO9KMY); `sump:identityKey` (the app's own public key, for a
  * host's `authorized_keys`) and `sump:chooseFile` (an SSH key or an image
  * file, by the system's dialog) for the New Sump dialog (REQ-000058-sJpO9KMY).
+ * Either provisioning call may name a template (`template`), set up on the
+ * new Sump once it is added (REQ-000114-sJpO9KMY).
  * Each answers with a result object and never throws; the calling window is
  * the one a new Sump may become active in, and only when the call asks for
  * it (`switchTo`), once the Sump is connected (cttc BUG-000006-uKKrzikI).
@@ -56,6 +58,11 @@ export interface ProvisionIpcExtras {
   /** The system's open dialog for `kind`: the path, or null when cancelled. */
   chooseFile?: (event: IpcEventLike, kind: FileKind) => Promise<string | null>;
   projects?: SumpProjects;
+  /**
+   * Sets a template up on a Sump just added, in the background
+   * (REQ-000114-sJpO9KMY): when New Log Sump… sends `template`.
+   */
+  applyTemplate?: (sumpId: string, templateId: string) => Promise<void>;
 }
 
 /** An SSH key file's contents, read here (the window never reads files). */
@@ -76,21 +83,26 @@ export function registerProvisionIpc(
   const windowOf = (event: IpcEventLike) => event?.sender?.id;
   ipcMain.handle(PLAN_CHANNEL, () => startupPlan(ctx.catalog, ctx.run));
   /** After a new Sump's first connect, audit the others (br-SUMP-000005-sJpO9KMY). */
-  const audited = <T extends { ok: boolean }>(result: T): T => {
+  const audited = <T extends { ok: boolean }>(result: T, template?: unknown): T => {
     if (result.ok) {
       ctx.afterConnect?.();
       const id = (result as { id?: unknown }).id;
-      if (typeof id === "string") extras.projects?.chosen(id);
+      if (typeof id === "string") {
+        extras.projects?.chosen(id);
+        // A template's streams and events: set up after the answer, said in the feed.
+        if (typeof template === "string" && template) void extras.applyTemplate?.(id, template);
+      }
     }
     return result;
   };
   ipcMain.handle(PROVISION_LOCAL_CHANNEL, async (event, message) => {
-    const m = (message ?? {}) as { switchTo?: unknown };
+    const m = (message ?? {}) as { switchTo?: unknown; template?: unknown };
     return audited(
       await provisionLocal(ctx, {
         windowId: windowOf(event),
         switchTo: m.switchTo === true,
       }),
+      m.template,
     );
   });
   ipcMain.handle(AUDIT_CHANNEL, async () => {
@@ -164,6 +176,7 @@ export function registerProvisionIpc(
       keyFile?: unknown;
       image?: unknown;
       switchTo?: unknown;
+      template?: unknown;
     };
     try {
       const details = checkRemoteDetails(message);
@@ -181,6 +194,7 @@ export function registerProvisionIpc(
           windowId: windowOf(event),
           switchTo: m.switchTo === true,
         }),
+        m.template,
       );
     } catch (error) {
       if (error instanceof DetailsError)

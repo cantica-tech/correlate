@@ -45,6 +45,7 @@ export const PROJECT_ACTIONS: readonly string[] = [
   "import-project",
   "export-project",
   "import-cttc",
+  "sump-templates",
   "start-recording",
   "pause-recording",
   "stop-recording",
@@ -94,6 +95,11 @@ export const MENUS: readonly Menu[] = [
         icon: "load-data",
         title:
           "Copy recordings and metrics into Orphaned metrics and open them (cttc's converted first); the originals are not changed",
+      },
+      {
+        action: "sump-templates",
+        label: "Sump Templates…",
+        title: "The templates New Log Sump… can start from: rename, change or delete them",
       },
       "separator",
       {

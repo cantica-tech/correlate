@@ -54,6 +54,11 @@ const REPLACE_KEY_CHANNEL = "sump:replaceKey";
 const SWITCH_CHANNEL = "sump:switch";
 const UNINSTALL_CHANNEL = "sump:uninstall";
 const AUDIT_CHANNEL = "sump:audit";
+/** Must match the channels in `main/src/templates/ipc.ts`. */
+const TEMPLATES_LIST_CHANNEL = "templates:list";
+const TEMPLATES_SAVE_CHANNEL = "templates:save";
+const TEMPLATES_UPDATE_CHANNEL = "templates:update";
+const TEMPLATES_DELETE_CHANNEL = "templates:delete";
 /** Must match the channels in `main/src/theme.ts`. */
 const THEME_GET_CHANNEL = "theme:get";
 const THEME_SET_CHANNEL = "theme:set";
@@ -190,7 +195,8 @@ contextBridge.exposeInMainWorld("correlate", {
     provisionLocal: (options) => ipcRenderer.invoke(PROVISION_LOCAL_CHANNEL, options),
     /**
      * Provision a Sump on a host over SSH: `{ sshTarget, sshPort, sumpPort, name, keyPem | keyFile,
-     * image: { kind: "default" | "registry" | "file", ref, path }, switchTo }`.
+     * image: { kind: "default" | "registry" | "file", ref, path }, switchTo, template }`; a
+     * template's id sets its streams and events up on the new Sump (REQ-000114-sJpO9KMY).
      */
     provisionRemote: (details) => ipcRenderer.invoke(PROVISION_REMOTE_CHANNEL, details),
     /** The app's own public key, for a host's authorized_keys: `{ ok, publicKey }`. */
@@ -211,6 +217,17 @@ contextBridge.exposeInMainWorld("correlate", {
     audit: () => ipcRenderer.invoke(AUDIT_CHANNEL),
     /** Send one request to a Sump; resolves to its reply, never rejects. */
     request: (message) => ipcRenderer.invoke(SUMP_REQUEST_CHANNEL, message),
+  },
+  /** Sump templates (FEAT-000096-sJpO9KMY); each answers `{ ok, value }` or `{ ok: false, message }`. */
+  templates: {
+    /** Every template, by name. */
+    list: () => ipcRenderer.invoke(TEMPLATES_LIST_CHANNEL),
+    /** Save as Template…: `{ sump, name }`, copied from that Sump. */
+    save: (request) => ipcRenderer.invoke(TEMPLATES_SAVE_CHANNEL, request),
+    /** Change a template's fields: `{ id, change }`. */
+    update: (request) => ipcRenderer.invoke(TEMPLATES_UPDATE_CHANNEL, request),
+    /** Delete a template: `{ id }`. */
+    remove: (request) => ipcRenderer.invoke(TEMPLATES_DELETE_CHANNEL, request),
   },
   sidebar: {
     /** The sidebar's layout: `{ dock, lastDock, width, collapsed }`. */

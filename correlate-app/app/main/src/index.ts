@@ -94,6 +94,8 @@ export { ActiveStreams, registerStreamIpc } from "./streams.js";
 export { download, logout, request, stream } from "./sump/client.js";
 export { handleSumpRequest, registerSumpIpc, SUMP_STATE_EVENT } from "./sump/ipc.js";
 export { login } from "./sump/login.js";
+export { registerTemplatesIpc, templateApplier } from "./templates/ipc.js";
+export { TEMPLATES_FILE, TemplateStore } from "./templates/store.js";
 export { defaultSettingsPath, registerThemeIpc, Settings } from "./theme.js";
 export { ActiveSumps, Forwards, HealthProbe, Lifecycle, SessionTokens };
 

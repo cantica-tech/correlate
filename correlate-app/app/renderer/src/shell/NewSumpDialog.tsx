@@ -10,10 +10,21 @@
  * file (`.tar` or `.tar.gz`, `docker save` output), copied to the host over
  * SSH and loaded there: a host that cannot reach the registry gets a Sump
  * too. A failure says its step; nothing is left on the host (br-SUMP-000007).
+ *
+ * It can start from a template (REQ-000114-sJpO9KMY): its image and ports
+ * fill the form, and once the Sump is added the main process sets the
+ * template's streams and events up on it, what is refused said in the
+ * notifications.
  */
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
-import type { ImageChoice, ProvisionAnswer, RemoteProvision, ShellBridge } from "./bridge.js";
+import type {
+  ImageChoice,
+  ProvisionAnswer,
+  RemoteProvision,
+  ShellBridge,
+  SumpTemplate,
+} from "./bridge.js";
 
 /** The dialog's props. */
 export interface NewSumpDialogProps {
@@ -38,6 +49,10 @@ export interface NewSumpForm {
   imageMode: ImageMode;
   imageRef: string;
   imagePath: string;
+  /** The template started from; "" for none. */
+  template: string;
+  /** The Sump port a template gives; null: the default. */
+  sumpPort: number | null;
 }
 
 export const EMPTY_FORM: NewSumpForm = {
@@ -50,7 +65,25 @@ export const EMPTY_FORM: NewSumpForm = {
   imageMode: "default",
   imageRef: "",
   imagePath: "",
+  template: "",
+  sumpPort: null,
 };
+
+/** The form once template `t` is chosen: its image and ports; host, user and key kept. */
+export function withTemplate(form: NewSumpForm, t: SumpTemplate | undefined): NewSumpForm {
+  if (!t) return { ...form, template: "", sumpPort: null };
+  const image = t.image;
+  return {
+    ...form,
+    template: t.id,
+    port: t.sshPort,
+    sumpPort: t.sumpPort,
+    imageMode:
+      image.kind === "registry" ? "registry" : image.kind === "file" ? "tarball" : "default",
+    imageRef: image.kind === "registry" ? image.ref : "",
+    imagePath: image.kind === "file" ? image.path : "",
+  };
+}
 
 /** The provisioning request for a form, or why it cannot be sent yet. */
 export function provisionFor(form: NewSumpForm): RemoteProvision | string {
@@ -75,6 +108,8 @@ export function provisionFor(form: NewSumpForm): RemoteProvision | string {
     image,
     switchTo: true,
   };
+  if (form.sumpPort !== null) request.sumpPort = form.sumpPort;
+  if (form.template) request.template = form.template;
   if (form.keyMode === "path") {
     if (!form.keyPath) return "Choose the SSH private key file.";
     request.keyFile = form.keyPath;
@@ -96,14 +131,16 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
   const [ownKey, setOwnKey] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [templates, setTemplates] = useState<SumpTemplate[]>([]);
 
-  // Each opening: a fresh form, and the app's own key to show.
+  // Each opening: a fresh form, the app's own key to show, and the templates.
   useEffect(() => {
     if (!open) return;
     setForm(EMPTY_FORM);
     setError("");
     setBusy(false);
     void bridge.sump.identityKey?.().then((r) => setOwnKey(r.ok ? r.publicKey : r.message));
+    void bridge.templates?.list().then((r) => setTemplates(r.ok ? r.value : []));
   }, [open, bridge]);
 
   const set = (change: Partial<NewSumpForm>) => setForm((f) => ({ ...f, ...change }));
@@ -125,6 +162,10 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
     setBusy(false);
     if (!answer.ok) return setError(failureText(answer));
     void bridge.status.add(`Sump ${request.name} added, and this window is on it`);
+    const template = templates.find((t) => t.id === request.template);
+    if (template) {
+      void bridge.status.add(`Setting template ${template.name} up on ${request.name}…`);
+    }
     onAdded?.(answer.id);
     onClose();
   };
@@ -136,6 +177,31 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
         and is reached through its own SSH forward.
       </p>
       <form id="gw-form" hidden={busy} onSubmit={(e) => void connect(e)}>
+        {templates.length > 0 ? (
+          <label className="ctl block">
+            Template
+            <select
+              id="gw-template"
+              value={form.template}
+              onChange={(e) => {
+                const id = e.currentTarget.value;
+                setForm((f) =>
+                  withTemplate(
+                    f,
+                    templates.find((t) => t.id === id),
+                  ),
+                );
+              }}
+            >
+              <option value="">None</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <label className="ctl block">
           SSH username
           <input

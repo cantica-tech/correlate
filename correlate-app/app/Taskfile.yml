@@ -56,7 +56,7 @@ tasks:
     cmd: npm test
 
   smoke:
-    desc: Log in to the real Sump container with the app's own code, provision Sumps and a real sub-Sump over SSH, and replicate it; events, log panels, Ship Logs, snapshots, captures, exports and a recording's crash recovery on a real Sump; a log-sump stream from log-sump v0.4.2, built from its tag (needs Docker)
+    desc: Log in to the real Sump container with the app's own code, provision Sumps and a real sub-Sump over SSH, and replicate it; events, log panels, Ship Logs, snapshots, captures, exports, a recording's crash recovery and Save as Template… on a real Sump, the template set up on a second; a log-sump stream from log-sump v0.4.2, built from its tag (needs Docker)
     cmds:
       - task: :server:up
       - defer: { task: ":server:down" }

@@ -148,6 +148,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
     expect(Object.keys(api)).toEqual([
       "theme",
       "sump",
+      "templates",
       "sidebar",
       "status",
       "menu",
@@ -176,6 +177,21 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["analysis:list"],
       ["analysis:request", { method: "GET", path: "/streams" }],
       ["analysis:close"],
+    ]);
+    // Sump templates (FEAT-000096-sJpO9KMY): only the templates' channels; Save as
+    // Template… reads the Sump in the main process, never from the window.
+    const templates = (exposed.correlate as { templates: Record<string, (m?: unknown) => unknown> })
+      .templates;
+    expect(Object.keys(templates)).toEqual(["list", "save", "update", "remove"]);
+    await templates.list?.();
+    await templates.save?.({ sump: "s1", name: "web" });
+    await templates.update?.({ id: "tpl-1", change: { name: "api" } });
+    await templates.remove?.({ id: "tpl-1" });
+    expect(invoked.splice(0)).toEqual([
+      ["templates:list"],
+      ["templates:save", { sump: "s1", name: "web" }],
+      ["templates:update", { id: "tpl-1", change: { name: "api" } }],
+      ["templates:delete", { id: "tpl-1" }],
     ]);
     // The projects the sidebar shows: only the store's channels (correlate-sidebar Phase 2).
     const store = (exposed.correlate as { store: Record<string, (...m: unknown[]) => unknown> })

@@ -49,6 +49,7 @@ import { explorerRow, treeOf, useExplorer } from "./Explorer.js";
 import { NameEditor } from "./NameEditor.js";
 import { fileIcon } from "./nodeIcons.js";
 import { ReconnectDialog } from "./ReconnectDialog.js";
+import { SaveTemplateDialog } from "./SaveTemplateDialog.js";
 import { Tree, type TreeItem } from "./Tree.js";
 
 /** The area's props. */
@@ -499,6 +500,8 @@ export function ProjectsArea({
   const [conflicts, setConflicts] = useState<{ id: string; name: string }[]>([]);
   /** Reconnect…'s imported Sump (REQ-000087-sJpO9KMY). */
   const [reconnecting, setReconnecting] = useState<PanelSumpView | null>(null);
+  /** Save as Template…'s Sump (REQ-000113-sJpO9KMY). */
+  const [templating, setTemplating] = useState<{ id: string; label: string } | null>(null);
   /** Export Project…: the files the project lists that are gone, before going on. */
   const [exportMissing, setExportMissing] = useState<{
     id: string;
@@ -1399,6 +1402,16 @@ export function ProjectsArea({
           void openProjectTab(panel.id).then(onNewSump);
         },
       },
+      {
+        label: "Save as Template…",
+        disabled: Boolean(busy) || imported || !bridge.templates,
+        title:
+          busy ??
+          (imported
+            ? `Reconnect ${sump.label} first`
+            : `Keep ${sump.label}'s ports, data streams and events for New Log Sump…; no host, user or key`),
+        onSelect: () => setTemplating({ id: sump.id, label: sump.label }),
+      },
       "separator",
       {
         label: "Capture Metrics",
@@ -1953,6 +1966,12 @@ export function ProjectsArea({
           </fieldset>
         ))}
       </Dialog>
+      <SaveTemplateDialog
+        bridge={bridge}
+        sump={templating}
+        onClose={() => setTemplating(null)}
+        say={say}
+      />
       <ReconnectDialog
         bridge={bridge}
         sump={reconnecting}

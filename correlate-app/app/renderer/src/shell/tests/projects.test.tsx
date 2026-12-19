@@ -648,14 +648,15 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       "Update…",
       "Delete Log Sump…",
       "New Log Sump…",
+      "Save as Template…",
       "Capture Metrics",
       "Take Snapshot…",
       "Import Metrics File…",
       "Create Event…",
     ]);
     expect(entries[1]?.dataset.danger).toBe("true");
-    expect(entries[5]?.disabled).toBe(false);
-    await act(async () => entries[3]?.click());
+    expect(entries[6]?.disabled).toBe(false);
+    await act(async () => entries[4]?.click());
     expect(props.onNode).toHaveBeenCalledWith("capture-metrics", { sump: "s1" });
   });
 
