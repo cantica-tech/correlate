@@ -1,6 +1,7 @@
 """The Sump's lasting identity on `/health` (br-PROJ-000008-sJpO9KMY,
 FR-000367-sJpO9KMY, TEST-000368-sJpO9KMY)."""
 
+import os
 from pathlib import Path
 
 import fakeredis.aioredis
@@ -28,7 +29,8 @@ async def test_the_identity_lasts_across_restarts_on_one_data_dir(tmp_path: Path
     assert first is not None and IDENTITY.match(first)
     assert await health_id(tmp_path) == first
     assert (tmp_path / IDENTITY_FILE).read_text().strip() == first
-    assert (tmp_path / IDENTITY_FILE).stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":  # Windows has no such modes
+        assert (tmp_path / IDENTITY_FILE).stat().st_mode & 0o777 == 0o600
 
 
 async def test_another_data_dir_is_another_sump(tmp_path: Path) -> None:
