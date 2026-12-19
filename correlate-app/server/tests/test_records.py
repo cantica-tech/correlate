@@ -103,6 +103,22 @@ async def test_container_level_and_text_filters(redis_client, adapter) -> None:
     assert len(by_text["records"]) == 2
 
 
+async def test_BUG_000102_q_finds_a_log_whose_words_are_its_text(redis_client, adapter) -> None:
+    """The SSH and log-sump plugins keep a log's words as `text`, Fluent Bit as
+    `message`: `q` finds both, case-insensitive, and leaves out what lacks it."""
+    for i, fields in enumerate(
+        [{"text": "Disk FULL on /data"}, {"message": "disk full"}, {"text": "disk ok"}, {}]
+    ):
+        record = {"kind": "log", "source": "h1", "ts": at(i + 1), **fields}
+        assert await adapter.ingest(json.dumps(record).encode())
+    window: dict[str, Any] = {"start": T0, "end": T0 + timedelta(seconds=9)}
+    found = await query_records(redis_client, "h1", "log", q="disk full", **window)
+    assert [r.get("text", r.get("message")) for r in found["records"]] == [
+        "Disk FULL on /data",
+        "disk full",
+    ]
+
+
 async def test_paging_has_no_gap_or_duplicate(redis_client, adapter) -> None:
     for s in range(25):
         await put(adapter, ts=at(s), message=f"m{s}")

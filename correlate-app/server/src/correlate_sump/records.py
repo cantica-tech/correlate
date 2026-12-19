@@ -154,10 +154,10 @@ async def query_records(
     """`source`'s records in `[start, end]` (inclusive, by event time), oldest first.
 
     `kind` is `log`, `metric` or `both`; `container_id` filters both kinds,
-    `level` and `q` (case-insensitive text in the message) filter logs. Each
-    kind returns at most `limit` records and its own `next_*_cursor`, `None`
-    once there is nothing more. Without `start`, the last hour up to `end` (or
-    now). Raises `QueryError` for a query it refuses.
+    `level` and `q` (case-insensitive text in a log's `message`, or its `text`)
+    filter logs. Each kind returns at most `limit` records and its own
+    `next_*_cursor`, `None` once there is nothing more. Without `start`, the
+    last hour up to `end` (or now). Raises `QueryError` for a query it refuses.
     """
     now = now or datetime.now(UTC)
     end = end or now
@@ -170,7 +170,10 @@ async def query_records(
         if record["kind"] == "log":
             if level is not None and record.get("level") != level:
                 return False
-            if q is not None and q.lower() not in str(record.get("message", "")).lower():
+            # A log's words: `message` from Fluent Bit, `text` from the SSH and
+            # log-sump plugins (BUG-000102-sJpO9KMY), as the events engine reads them.
+            words = record.get("message", record.get("text", ""))
+            if q is not None and q.lower() not in str(words).lower():
                 return False
         return True
 

@@ -274,6 +274,8 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
           query: {
             source: `${stream}/${TARGET}`,
             kind: "log",
+            // The Sump's own text filter, on a log-sump log's `text` (BUG-000102-sJpO9KMY).
+            q: MARK,
             from: new Date(Date.now() - 3_600_000).toISOString(),
             limit: "1000",
           },
@@ -281,11 +283,10 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
         reach,
       );
       if (!r.ok) throw new Error(`the Sump's records: ${JSON.stringify(r)}`);
-      // A relayed log keeps log-sump's words as `text`, as the SSH plugin's do;
-      // this test's own are told apart by their mark.
-      return (r.value as { records: { message?: string; text?: string }[] }).records
-        .map((x) => x.text ?? x.message ?? "")
-        .filter((text) => text.includes(MARK));
+      // A relayed log keeps log-sump's words as `text`, as the SSH plugin's do.
+      return (r.value as { records: { message?: string; text?: string }[] }).records.map(
+        (x) => x.text ?? x.message ?? "",
+      );
     };
 
     // The project Ops, holding that Sump: as if made in the app.
