@@ -19,7 +19,8 @@
  *   Sump's own 5 s relay, with nothing calling it (br-STREAM-000011);
  * - the Sump's process is stopped and started again by supervisord (its Redis
  *   kept): lines written meanwhile arrive once, and no earlier line comes
- *   again.
+ *   again; where the relay's window ends is kept on log-sump's clock, from
+ *   its answer's `Date`.
  *
  * Every container, network attachment, image tag and folder made here is this
  * test's own and is removed at the end.
@@ -110,6 +111,15 @@ const RESTART_SUMP = [
   "        print(pid)",
 ].join("\n");
 
+/** Each log-sump stream's `since` as the relay keeps it in the Sump: its times only, never a key. */
+const RELAY_PLACES = [
+  "import json, os",
+  "from correlate_sump.users import data_dir_from_env",
+  "kept = json.loads((data_dir_from_env(os.environ) / 'logsump' / 'streams.json').read_text())",
+  "for entry in kept.values():",
+  "    print(entry['since'])",
+].join("\n");
+
 afterAll(async () => {
   await docker(["rm", "-f", TARGET, LOGSUMP]);
   if (existsSync(compose)) await docker(["compose", "-f", compose, "-p", PROJECT, "down", "-v"]);
@@ -119,7 +129,7 @@ afterAll(async () => {
 }, 300_000);
 
 describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real log-sump", () => {
-  it("TEST-000359-sJpO9KMY: the app adds a real log-sump's host as a stream, and its lines reach the Sump once each, across a restart of the Sump", {
+  it("TEST-000359-sJpO9KMY, TEST-000366-sJpO9KMY: the app adds a real log-sump's host as a stream, and its lines reach the Sump once each, across a restart of the Sump", {
     timeout: 900_000,
   }, async () => {
     buildBundles();
@@ -426,6 +436,19 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
       );
       await new Promise((r) => setTimeout(r, 12_000));
       expect(await stored()).toEqual([...first, ...second]);
+      // Where the relay's window ends is log-sump's clock, from its answer's
+      // `Date` (whole seconds), not the Sump's own now: only the times are read.
+      const places = await must("read the relay's place", [
+        "exec",
+        sumpContainer,
+        "python",
+        "-c",
+        RELAY_PLACES,
+      ]);
+      const since = places.trim().split("\n").filter(Boolean);
+      expect(since.length, places).toBe(1);
+      expect(new Date(since[0] ?? "").getUTCMilliseconds(), places).toBe(0);
+      expect(since[0], places).not.toMatch(/\.\d+/);
     } catch (error) {
       throw new Error(
         `${(error as Error).message}\n--- the Sump's log ---\n${await sumpLog()}\n--- log-sump's log ---\n${await logsumpLog()}`,

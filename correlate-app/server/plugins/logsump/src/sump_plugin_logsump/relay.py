@@ -3,11 +3,15 @@
 
 log-sump pages `/records` by its Redis entry ids and gives no cursor once a
 page is short, so a poll reads a time window instead: from where the last
-one ended, less 30 s (records still arriving there), to now; paged by its
-cursors within it. What the last poll already had is dropped by its key
-(`translate.seen_key`); the window's end and this poll's keys are kept, so
-a restart neither loses nor repeats a record. The first poll starts when the
-stream was added.
+one ended, less 30 s (records still arriving there), to log-sump's own now;
+paged by its cursors within it. Where a window ends is kept on log-sump's
+clock (its answer's `Date`), the clock its entry ids are on, so a log-sump
+whose clock is apart from the Sump's loses nothing at a window's edge; only
+a log-sump that sends no `Date` falls back to the Sump's clock. What the
+last poll already had is dropped by its key (`translate.seen_key`); the
+window's end and this poll's keys are kept, so a restart neither loses nor
+repeats a record. The first poll starts when the stream was added, on
+log-sump's clock too.
 """
 
 from __future__ import annotations
@@ -41,7 +45,8 @@ async def poll_once(
     now: datetime,
 ) -> dict[str, Any]:
     """Read one window of `entry`'s Docker host and ingest what is followed;
-    the entry's new place (`since`, `seen`). Raises `LogSumpError`."""
+    the entry's new place (`since`, `seen`), on log-sump's clock when it
+    tells it, else on the Sump's (`now`). Raises `LogSumpError`."""
     since = datetime.fromisoformat(str(entry["since"]))
     first = datetime.fromisoformat(str(entry.get("start_at", entry["since"])))
     start = max(since - OVERLAP, first)
@@ -50,14 +55,17 @@ async def poll_once(
     got = set()
     log_cursor: str | None = None
     metric_cursor: str | None = None
+    #: Where this window ends on log-sump's clock: its first answer's time.
+    ended: datetime | None = None
     for _ in range(MAX_PAGES):
         page = await client.records(
             str(entry["docker_host"]),
             start=_iso(start),
-            end=_iso(now),
             log_cursor=log_cursor,
             metric_cursor=metric_cursor,
         )
+        if ended is None:
+            ended = client.server_time or now
         for record in page.get("records", []):
             if not isinstance(record, dict):
                 continue
@@ -84,4 +92,4 @@ async def poll_once(
         logger.warning(
             "logsump: %s read %d pages in one poll; the rest next time", stream_id, MAX_PAGES
         )
-    return {"since": _iso(now), "seen": keys}
+    return {"since": _iso(ended or now), "seen": keys}

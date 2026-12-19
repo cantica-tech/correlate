@@ -11,6 +11,7 @@ import json
 import stat
 import sys
 from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from typing import Any
 
@@ -85,12 +86,20 @@ class FakeLogSump:
         self.keys = {KEY: ["prod"]}
         self.asked: list[dict[str, str]] = []
         self.down = False
+        #: log-sump's own clock, told in each answer's `Date`; None: no `Date`.
+        self.clock: datetime | None = None
 
     def arrive(self, at: datetime, record: dict[str, Any]) -> None:
         ms = int(at.timestamp() * 1000)
         self.entries.append((ms, len(self.entries), record["kind"], record))
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        response = self._answer(request)
+        if self.clock is not None:
+            response.headers["date"] = format_datetime(self.clock, usegmt=True)
+        return response
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
         if self.down:
             raise httpx.ConnectError("down")
         permitted = self.keys.get(request.headers.get("X-API-Key", ""))
@@ -109,7 +118,9 @@ class FakeLogSump:
         if params["docker_host"] not in permitted:
             return httpx.Response(403, json={"detail": "not permitted"})
         start = int(datetime.fromisoformat(params["start"]).timestamp() * 1000)
-        end = int(datetime.fromisoformat(params["end"]).timestamp() * 1000)
+        # Without `end`, up to log-sump's own now (`routers/records.py`).
+        until = datetime.fromisoformat(params["end"]) if "end" in params else self.clock
+        end = int(until.timestamp() * 1000) if until is not None else sys.maxsize
         limit = int(params.get("limit", 200))
         page: list[dict[str, Any]] = []
         cursors: dict[str, str | None] = {}
@@ -251,6 +262,71 @@ async def test_nothing_followed_brings_nothing_and_a_down_log_sump_raises(
     fake.down = True
     with pytest.raises(LogSumpError, match="unreachable"):
         await poll_once(client, sid, entry, {"web"}, ingest, T0 + timedelta(seconds=5))
+
+
+@pytest.mark.parametrize("apart", [timedelta(minutes=-5), timedelta(minutes=5)])
+async def test_a_log_sump_whose_clock_is_apart_loses_and_repeats_nothing(
+    fake: FakeLogSump, tmp_path: Path, apart: timedelta
+) -> None:
+    """TEST-000366-sJpO9KMY, br-STREAM-000011: log-sump's clock 5 minutes behind or ahead of the
+    Sump's: the stream starts when it is added on log-sump's clock, each
+    window ends there, and each record arrives once, the first after the add
+    and those at every window's edge included."""
+    sid = "logsump:prod@logs.lab:8080"
+    store = LogSumpStore(tmp_path / "logsump")
+    fake.clock = T0 + apart
+    kind = LogSumpStreamKind(lambda: store, client_for(fake), now=lambda: T0)
+    await kind.create({"url": URL, "api_key": KEY, "docker_host": "prod"})
+    entry = store.get(sid)
+    assert entry is not None and entry["start_at"] == (T0 + apart).isoformat()
+    # Before the add, on log-sump's clock: never brought.
+    early = T0 + apart - timedelta(seconds=1)
+    fake.arrive(early, log("web", early, 1, "before"))
+    got: list[str] = []
+
+    async def ingest(record: dict[str, Any]) -> None:
+        got.append(record["text"])
+
+    client = client_for(fake)(URL, KEY)
+    seq = 10
+    sent: list[str] = []
+    for poll in range(1, 7):
+        # Records arriving on log-sump's clock up to its now, one right at
+        # the edge of the last window.
+        for second in (1, 3, 5):
+            at = T0 + apart + timedelta(seconds=5 * (poll - 1) + second)
+            seq += 1
+            fake.arrive(at, log("web", at, seq, f"line {seq}"))
+            sent.append(f"line {seq}")
+        fake.clock = T0 + apart + timedelta(seconds=5 * poll)
+        entry = store.get(sid)
+        assert entry is not None
+        place = await poll_once(
+            client, sid, entry, {"web"}, ingest, T0 + timedelta(seconds=5 * poll)
+        )
+        assert place["since"] == fake.clock.isoformat()
+        store.update(sid, **place)
+    assert got == sent
+    assert all("end" not in asked for asked in fake.asked)
+
+
+async def test_a_log_sump_that_tells_no_time_is_read_on_the_sumps_clock(
+    fake: FakeLogSump, tmp_path: Path
+) -> None:
+    """Without a `Date`, where a window ends is the Sump's now, as before."""
+    sid = "logsump:prod@logs.lab:8080"
+    entry = {"docker_host": "prod", "since": T0.isoformat(), "seen": []}
+    fake.arrive(T0 + timedelta(seconds=1), log("web", T0 + timedelta(seconds=1), 1, "one"))
+    got: list[str] = []
+
+    async def ingest(record: dict[str, Any]) -> None:
+        got.append(record["text"])
+
+    client = client_for(fake)(URL, KEY)
+    place = await poll_once(client, sid, entry, {"web"}, ingest, T0 + timedelta(seconds=5))
+    assert got == ["one"]
+    assert place["since"] == (T0 + timedelta(seconds=5)).isoformat()
+    assert client.server_time is None
 
 
 # -- br-STREAM-000010: the key stays on the Sump -----------------------------

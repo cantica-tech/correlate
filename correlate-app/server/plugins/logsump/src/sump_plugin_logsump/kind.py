@@ -69,8 +69,9 @@ class LogSumpStreamKind:
         docker_host = body.get("docker_host")
         if not isinstance(docker_host, str) or not _HOST_ID.match(docker_host):
             raise StreamError("choose a Docker host from the log-sump's catalog")
+        client = self._client(url, key)
         try:
-            hosts = await self._client(url, key).catalog()
+            hosts = await client.catalog()
         except LogSumpError as exc:
             raise StreamRefused(502, str(exc)) from None
         if docker_host not in {str(h.get("id")) for h in hosts}:
@@ -82,7 +83,9 @@ class LogSumpStreamKind:
         )
         # A stream kept already keeps its own server and key: never replaced here.
         if self._store().get(stream_id) is None:
-            now = self._now().isoformat()
+            # From when it is added on log-sump's clock, which its records'
+            # arrival ids are on; the Sump's when log-sump does not tell it.
+            now = (client.server_time or self._now()).isoformat()
             self._store().put(
                 stream_id,
                 {
