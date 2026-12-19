@@ -154,39 +154,9 @@ export interface ProvisionContext {
   localDir?: string;
   /** The compose project of the local Sump; `LOCAL_PROJECT` (tests use their own). */
   localProject?: string;
-  /** Says whether a recording is live, so switching asks first (cttc BUG-000029). */
-  guard?: SwitchGuard;
   /** How long to wait for `/health`; 60 s. */
   healthTimeoutMs?: number;
   logger?: { info(message: string): void; warn(message: string): void };
-}
-
-/**
- * Whether a recording is live: every path that switches a window asks for
- * confirmation first while one is, and a confirmed one abandons it
- * (br-REC-000001-sJpO9KMY, cttc BUG-000029-uKKrzikI; REQ-000039-sJpO9KMY).
- */
-export interface SwitchGuard {
-  /** The live recording's state ("in progress", "paused", ...), if one is live. */
-  liveRecording(): string | undefined;
-  /** Abandon the live recording. */
-  abandon?(): Promise<unknown>;
-}
-
-/** The answer while a recording is live and the call was not confirmed. */
-export function confirmNeeded(guard: SwitchGuard | undefined, confirmed: boolean | undefined) {
-  const recording = guard?.liveRecording();
-  if (!recording || confirmed) return undefined;
-  return {
-    ok: false as const,
-    step: "confirm",
-    message: `the recording ${recording} would be abandoned. Confirm to go on.`,
-  };
-}
-
-/** A confirmed call with a recording live abandons it before acting. */
-export async function abandonIfLive(guard: SwitchGuard | undefined): Promise<void> {
-  if (guard?.liveRecording()) await guard.abandon?.();
 }
 
 /** What the screens get back: never an exception. */
@@ -238,15 +208,9 @@ export async function provisionLocal(
     fluentPort?: number;
     windowId?: number;
     switchTo?: boolean;
-    confirmed?: boolean;
   } = {},
 ): Promise<ProvisionResult> {
   const log = ctx.logger ?? console;
-  if (options.switchTo) {
-    const ask = confirmNeeded(ctx.guard, options.confirmed);
-    if (ask) return ask;
-    await abandonIfLive(ctx.guard);
-  }
   const sumpPort = options.sumpPort ?? 8765;
   const known = ctx.lifecycle.get(LOCAL_ID);
   if (known && known.state !== "retired") {

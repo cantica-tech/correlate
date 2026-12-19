@@ -145,7 +145,6 @@ export interface RemoteProvision {
   keyPem?: string;
   image: ImageChoice;
   switchTo?: boolean;
-  confirmed?: boolean;
 }
 
 /** What provisioning answers: done (the new Sump's id), or the step that failed and why. */
@@ -449,10 +448,7 @@ export interface ShellBridge {
   /** This window's active data stream (REQ-000027-sJpO9KMY). */
   stream?: {
     active(): Promise<string | null>;
-    setActive(
-      stream: string,
-      confirmed?: boolean,
-    ): Promise<{ ok: boolean; step?: string; message?: string }>;
+    setActive(stream: string): Promise<{ ok: boolean; step?: string; message?: string }>;
     /** Create a sub-Sump on an SSH stream's host, after the user's consent (FR-000324-sJpO9KMY). */
     promote?(stream: string): Promise<PromoteResult>;
   };
@@ -659,7 +655,7 @@ export interface ShellBridge {
     states(): Promise<StateRecord[]>;
     onState(listener: (record: StateRecord) => void): () => void;
     list(): Promise<ListedSump[]>;
-    switchTo(target: { id: string; confirmed?: boolean }): Promise<SwitchResult>;
+    switchTo(target: { id: string }): Promise<SwitchResult>;
     /** Provision a Sump on a host over SSH (REQ-000058-sJpO9KMY). */
     provisionRemote?(details: RemoteProvision): Promise<ProvisionAnswer>;
     /** The app's own public key, for a host's authorized_keys. */

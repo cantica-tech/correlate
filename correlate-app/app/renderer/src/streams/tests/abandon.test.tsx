@@ -108,7 +108,7 @@ describe("TEST-000350-sJpO9KMY: the data-stream picker asks to abandon only for 
     expect(asking()).toBeNull();
     expect(discard).not.toHaveBeenCalled();
     expect(puts).toEqual([`/streams/${encodeURIComponent(B.id)}/followed`]);
-    expect(setActive).toHaveBeenCalledWith(B.id, true);
+    expect(setActive).toHaveBeenCalledWith(B.id);
   });
 
   it("TEST-000350-sJpO9KMY: applying the recording's own stream asks; Cancel applies nothing and keeps it", async () => {

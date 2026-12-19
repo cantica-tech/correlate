@@ -3,8 +3,9 @@
  * correlate-sidebar roadmap, REQ-000071-sJpO9KMY; br-SUMP-000004,
  * br-PROJ-000005, br-PROJ-000009-sJpO9KMY).
  *
- * In order: the recording on the Sump stopped and saved into its project (if
- * that fails, nothing is uninstalled); the Sump marked `uninstalling` on disk
+ * In order: the recording on the Sump abandoned, discarded unsaved, as the
+ * confirmation the user said yes to named it (br-REC-000001-sJpO9KMY,
+ * REQ-000107-sJpO9KMY; if that fails, nothing is uninstalled); the Sump marked `uninstalling` on disk
  * (ADR-000009); the uninstall; then, only once it succeeded, the Sump removed
  * from its project. A failed uninstall puts the Sump back, with the error.
  * Deleting a project does this for each of its Sumps, then keeps its metrics
@@ -43,8 +44,12 @@ export type ChildChoice = "uninstall" | "detach" | "takeOut";
 
 /** What deleting needs from the rest of the app. */
 export interface UninstallDeps {
-  /** Stop and save the recording on `sump`, if one runs there (into its project). */
-  stopRecording(sump: string): Promise<Outcome>;
+  /**
+   * Abandon the recording on `sump`, if one is there (in progress, paused or
+   * unsaved): discarded, nothing saved (br-REC-000001-sJpO9KMY). Only ever
+   * called once the user confirmed a removal that named it.
+   */
+  abandonRecording(sump: string): Promise<Outcome>;
   /** Uninstall the Sump from its host (confirmed: the user already was asked); a sub-Sump through its parent. */
   uninstall(sump: string): Promise<Outcome>;
   /** Tell the windows the store changed. */
@@ -182,11 +187,11 @@ export async function deleteSump(
     };
   }
   if (options.takeOut) return takeOut(workspace, owner.name, stored, children, deps);
-  const stopped = await deps.stopRecording(sump);
-  if (!stopped.ok)
+  const abandoned = await deps.abandonRecording(sump);
+  if (!abandoned.ok)
     return {
       ok: false,
-      message: `Nothing was uninstalled: the recording on ${stored.label} could not be saved: ${stopped.message}`,
+      message: `Nothing was uninstalled: the recording on ${stored.label} could not be abandoned: ${abandoned.message}`,
     };
   // Its sub-Sumps first, in turn; nothing after a failure (FR-000340-sJpO9KMY).
   const steps: Step[] = [];
@@ -285,7 +290,7 @@ async function handleChild(
 
 /**
  * Take a Sump that does not answer out of its project, uninstalling nothing
- * (FR-000341-sJpO9KMY): its recording saved first; its sub-Sumps stay, as
+ * (FR-000341-sJpO9KMY): its recording abandoned first; its sub-Sumps stay, as
  * orphaned, with no parent and the address each last had. Refused while it
  * answers: then Delete Log Sump… uninstalls it.
  */
@@ -301,11 +306,11 @@ async function takeOut(
       ok: false,
       message: `${stored.label} answers: delete it to uninstall it, with its sub-Sumps; nothing was changed.`,
     };
-  const stopped = await deps.stopRecording(stored.id);
-  if (!stopped.ok)
+  const abandoned = await deps.abandonRecording(stored.id);
+  if (!abandoned.ok)
     return {
       ok: false,
-      message: `Nothing was changed: the recording on ${stored.label} could not be saved: ${stopped.message}`,
+      message: `Nothing was changed: the recording on ${stored.label} could not be abandoned: ${abandoned.message}`,
     };
   const orphans = workspace.takeOutParent(stored.id, (id) => deps.address?.(id));
   deps.changed();
@@ -321,16 +326,16 @@ async function takeOut(
 
 /**
  * Uninstall a Sump in no project (the status bar's Uninstall Sump…,
- * REQ-000070-sJpO9KMY): its recording stopped and saved first, as for one in
- * a project, with nothing to take it out of.
+ * REQ-000070-sJpO9KMY): its recording abandoned first, as for one in a
+ * project, with nothing to take it out of.
  */
 async function deleteLoose(sump: string, deps: UninstallDeps): Promise<SumpDeletion> {
   const name = deps.nameOf?.(sump) ?? sump;
-  const stopped = await deps.stopRecording(sump);
-  if (!stopped.ok)
+  const abandoned = await deps.abandonRecording(sump);
+  if (!abandoned.ok)
     return {
       ok: false,
-      message: `Nothing was uninstalled: the recording on ${name} could not be saved: ${stopped.message}`,
+      message: `Nothing was uninstalled: the recording on ${name} could not be abandoned: ${abandoned.message}`,
     };
   const done = await attempt(() => deps.uninstall(sump));
   deps.changed();
@@ -437,7 +442,7 @@ export interface ProjectDeleteOptions {
 }
 
 /**
- * Delete a project (br-PROJ-000005): its recording stopped and saved, each
+ * Delete a project (br-PROJ-000005): its recording abandoned, each
  * of its Sumps uninstalled in turn (a parent's sub-Sumps first, each as
  * `options.children` says, FR-000340-sJpO9KMY), then its metrics kept in the
  * orphaned area. A Sump in `options.takeOut` does not answer: it is only
@@ -458,9 +463,13 @@ export async function deleteProject(
   // Each parent handles its sub-Sumps itself, before its own uninstall.
   const tops = project.sumps.filter((s) => s.parent === undefined);
   for (const s of tops) {
-    const stopped = await deps.stopRecording(s.id);
-    if (!stopped.ok) {
-      steps.push({ what: `Save the recording on ${s.label}`, ok: false, message: stopped.message });
+    const abandoned = await deps.abandonRecording(s.id);
+    if (!abandoned.ok) {
+      steps.push({
+        what: `Abandon the recording on ${s.label}`,
+        ok: false,
+        message: abandoned.message,
+      });
       return { ok: false, steps };
     }
   }

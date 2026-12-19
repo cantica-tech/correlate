@@ -49,6 +49,8 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     parentLive: "active",
     /** Deleting s1 fails part-way through its sub-Sumps (FR-000340-sJpO9KMY). */
     deleteFails: false,
+    /** A recording runs on s1 (br-REC-000001-sJpO9KMY). */
+    recording: false,
   };
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
@@ -76,7 +78,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
           selected: true,
           live: opts.parentLive,
           problem: opts.parentLive === "unreachable" ? "Not answering: timed out" : null,
-          recording: false,
+          recording: opts.recording,
           stale: false,
           streams: [
             {
@@ -1854,5 +1856,66 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
     await press(confirmDialog(), "Delete Payments");
     await flush();
     expect(store.remove).toHaveBeenCalledWith(id);
+  });
+});
+
+describe("TEST-000357-sJpO9KMY: removing the recording's own Sump abandons the recording, only on a yes", () => {
+  const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
+  const menuOf = async (id: string) => {
+    await act(async () =>
+      rowOf(id)?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
+      ),
+    );
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+  const confirmDialog = () => document.querySelector<HTMLDialogElement>("#dlg-confirm-delete");
+  const press = async (dialog: HTMLDialogElement | null, text: string) =>
+    act(async () =>
+      [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent === text)?.click(),
+    );
+  const ABANDON = "The recording on deploy@host is abandoned: what it captured is not saved.";
+
+  it.each([
+    ["Delete Log Sump… on a Sump that answers", "active", "Delete deploy@host"],
+    ["Delete Log Sump… on a Sump that does not answer", "unreachable", "Remove deploy@host"],
+  ])("%s names the recording as abandoned; Cancel changes nothing", async (_name, live, yes) => {
+    store.opts.recording = true;
+    store.opts.parentLive = live;
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…");
+    await act(async () => entry?.click());
+    expect(confirmDialog()?.textContent).toContain(ABANDON);
+    expect(confirmDialog()?.textContent).not.toMatch(/is saved/);
+    await press(confirmDialog(), "Cancel");
+    expect(store.deleteSump).not.toHaveBeenCalled();
+    await act(async () =>
+      (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…")?.click(),
+    );
+    await press(confirmDialog(), yes);
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledTimes(1);
+  });
+
+  it("Delete Project… names the recording as abandoned", async () => {
+    store.opts.recording = true;
+    const id = store.seed("Payments", true);
+    await mount();
+    await act(async () =>
+      (await menuOf(`p:${id}`)).find((e) => e.textContent?.startsWith("Delete Project…"))?.click(),
+    );
+    expect(confirmDialog()?.textContent).toContain(ABANDON);
+    await press(confirmDialog(), "Cancel");
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
+  it("names no recording when none runs on the Sump", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await act(async () =>
+      (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…")?.click(),
+    );
+    expect(confirmDialog()?.textContent).not.toContain("recording");
   });
 });

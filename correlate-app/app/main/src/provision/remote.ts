@@ -29,10 +29,8 @@ import type { Forwards } from "../sump/forward.js";
 import type { SumpReply, SumpRequestMessage, SumpResolver } from "../sump/ipc.js";
 import { login } from "../sump/login.js";
 import {
-  abandonIfLive,
   checkComposeLoopback,
   composeFile,
-  confirmNeeded,
   type ProvisionContext,
   type ProvisionResult,
   parseSocketGroup,
@@ -350,17 +348,11 @@ export async function provisionRemote(
     keyPem?: string;
     windowId?: number;
     switchTo?: boolean;
-    confirmed?: boolean;
     /** The server image (FEAT-000060-sJpO9KMY); the default when left out. */
     image?: ImageChoice;
   } = {},
 ): Promise<ProvisionResult> {
   const log = ctx.logger ?? console;
-  if (options.switchTo) {
-    const ask = confirmNeeded(ctx.guard, options.confirmed);
-    if (ask) return ask;
-    await abandonIfLive(ctx.guard);
-  }
   const taken = hostWithLiveSump(ctx, details);
   if (taken) {
     return {

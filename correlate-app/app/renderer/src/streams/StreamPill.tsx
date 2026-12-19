@@ -63,7 +63,7 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
    * nothing is asked (br-REC-000001 as narrowed 2026-12-15, REQ-000079-sJpO9KMY).
    */
   const switchStream = async (s: Stream) => {
-    const r = await bridge.stream?.setActive(s.id, true);
+    const r = await bridge.stream?.setActive(s.id);
     if (r && !r.ok) return void bridge.status.add(r.message ?? "Could not switch data streams");
     setActive(s.id);
   };

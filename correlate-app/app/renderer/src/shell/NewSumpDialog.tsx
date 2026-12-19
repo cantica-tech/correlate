@@ -13,7 +13,6 @@
  */
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
-import { useConfirmAbandon } from "../recording/Abandon.js";
 import type { ImageChoice, ProvisionAnswer, RemoteProvision, ShellBridge } from "./bridge.js";
 
 /** The dialog's props. */
@@ -93,7 +92,6 @@ export function failureText(answer: Extract<ProvisionAnswer, { ok: false }>): st
 
 /** The dialog. */
 export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogProps) {
-  const confirmAbandon = useConfirmAbandon();
   const [form, setForm] = useState<NewSumpForm>(EMPTY_FORM);
   const [ownKey, setOwnKey] = useState("");
   const [error, setError] = useState("");
@@ -121,14 +119,9 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
     if (!bridge.sump.provisionRemote) return setError("This window cannot add a Sump.");
     setError("");
     setBusy(true);
-    let answer = await bridge.sump.provisionRemote(request);
-    // A live recording is abandoned only on a yes (REQ-000039-sJpO9KMY).
-    if (!answer.ok && answer.step === "confirm") {
-      setBusy(false);
-      if (!(await confirmAbandon(`Adding the Sump on ${request.name}`))) return;
-      setBusy(true);
-      answer = await bridge.sump.provisionRemote({ ...request, confirmed: true });
-    }
+    // A recording stays on the Sump it started on: nothing is asked
+    // (br-REC-000001-sJpO9KMY as narrowed 2026-12-15).
+    const answer = await bridge.sump.provisionRemote(request);
     setBusy(false);
     if (!answer.ok) return setError(failureText(answer));
     void bridge.status.add(`Sump ${request.name} added, and this window is on it`);

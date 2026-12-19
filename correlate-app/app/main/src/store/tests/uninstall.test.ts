@@ -1,6 +1,7 @@
 /**
  * Deleting Sumps and projects (REQ-000071-sJpO9KMY; br-SUMP-000004,
- * br-PROJ-000005, br-PROJ-000009-sJpO9KMY): the recording saved first, the
+ * br-PROJ-000005, br-PROJ-000009-sJpO9KMY): the recording abandoned first
+ * (br-REC-000001-sJpO9KMY, TEST-000357-sJpO9KMY), the
  * mark on disk before the uninstall, the Sump removed only once uninstalled,
  * a project kept when a step fails, and recovery after a stop in between.
  */
@@ -43,14 +44,14 @@ function setup(sumps = ["s1"]) {
 }
 const onDisk = () => readFileSync(path.join(dir, "store.yaml"), "utf8");
 
-function deps(fail: { save?: string; uninstall?: Record<string, string> } = {}) {
+function deps(fail: { abandon?: string; uninstall?: Record<string, string> } = {}) {
   const log: string[] = [];
   return {
     log,
     deps: {
-      stopRecording: async (s: string): Promise<Outcome> => {
-        log.push(`stop ${s}`);
-        return fail.save ? { ok: false, message: fail.save } : { ok: true };
+      abandonRecording: async (s: string): Promise<Outcome> => {
+        log.push(`abandon ${s}`);
+        return fail.abandon ? { ok: false, message: fail.abandon } : { ok: true };
       },
       uninstall: async (s: string): Promise<Outcome> => {
         // The mark is on disk before the uninstall runs (ADR-000009).
@@ -64,14 +65,14 @@ function deps(fail: { save?: string; uninstall?: Record<string, string> } = {}) 
 }
 
 describe("REQ-000071-sJpO9KMY: Delete Log Sump…", () => {
-  it("saves the recording, marks the Sump on disk, uninstalls it, then removes it", async () => {
+  it("TEST-000357-sJpO9KMY: abandons the recording, marks the Sump on disk, uninstalls it, then removes it", async () => {
     const { ws, store, p } = setup();
     const { log, deps: d } = deps();
     expect(await deleteSump(ws, "s1", d)).toEqual({
       ok: true,
       message: "Uninstalled u@s1; it left Payments.",
     });
-    expect(log).toEqual(["stop s1", "changed", "uninstall s1 marked=true", "changed"]);
+    expect(log).toEqual(["abandon s1", "changed", "uninstall s1 marked=true", "changed"]);
     expect(store.get(p.id)?.sumps).toEqual([]);
     expect(onDisk()).not.toMatch(/u@s1/);
   });
@@ -91,14 +92,14 @@ describe("REQ-000071-sJpO9KMY: Delete Log Sump…", () => {
     expect(onDisk()).toMatch(/state: active/);
   });
 
-  it("uninstalls nothing when the recording cannot be saved", async () => {
+  it("TEST-000357-sJpO9KMY: uninstalls nothing when the recording cannot be abandoned", async () => {
     const { ws, store, p } = setup();
-    const { log, deps: d } = deps({ save: "disk full" });
+    const { log, deps: d } = deps({ abandon: "still recording" });
     const r = await deleteSump(ws, "s1", d);
     expect(r.message).toBe(
-      "Nothing was uninstalled: the recording on u@s1 could not be saved: disk full",
+      "Nothing was uninstalled: the recording on u@s1 could not be abandoned: still recording",
     );
-    expect(log).toEqual(["stop s1"]);
+    expect(log).toEqual(["abandon s1"]);
     expect(store.get(p.id)?.sumps).toHaveLength(1);
   });
 
@@ -132,19 +133,19 @@ describe("REQ-000071-sJpO9KMY: Delete Log Sump…", () => {
     expect(store.get(p.id)?.sumps).toEqual([]);
   });
 
-  it("uninstalls a Sump in no project, its recording saved first (the status bar)", async () => {
+  it("uninstalls a Sump in no project, its recording abandoned first (the status bar)", async () => {
     const { ws } = setup();
     const { log, deps: d } = deps();
     const r = await deleteSump(ws, "loose", { ...d, nameOf: () => "Lab" });
     expect(r).toEqual({ ok: true, message: "Uninstalled Lab." });
-    expect(log).toEqual(["stop loose", "uninstall loose marked=false", "changed"]);
+    expect(log).toEqual(["abandon loose", "uninstall loose marked=false", "changed"]);
     const failed = await deleteSump(ws, "loose", deps({ uninstall: { loose: "no host" } }).deps);
     expect(failed).toEqual({ ok: false, message: "Could not uninstall loose: no host." });
   });
 });
 
 describe("REQ-000071-sJpO9KMY: deleting a project with its Sumps (br-PROJ-000005)", () => {
-  it("saves the recordings, uninstalls each Sump, then keeps the metrics", async () => {
+  it("abandons the recordings, uninstalls each Sump, then keeps the metrics", async () => {
     const { ws, store, p } = setup(["s1", "s2"]);
     const r = await deleteProject(ws, p.id, deps().deps);
     expect(r.ok).toBe(true);
@@ -271,8 +272,8 @@ function family(
   const busyOf = (id: string) =>
     ws.view().panels[0]?.sumps.find((s) => s.id === id)?.busy ?? undefined;
   const deps: UninstallDeps = {
-    stopRecording: async (id) => {
-      log.push(`stop ${id}`);
+    abandonRecording: async (id) => {
+      log.push(`abandon ${id}`);
       return { ok: true };
     },
     uninstall: async (id) => {
@@ -368,7 +369,7 @@ describe("TEST-000340-sJpO9KMY: deleting a parent handles its sub-Sumps first", 
     const { ws, deps, log, ids } = family(["web1", "web2"]);
     const r = await deleteSump(ws, "gw", deps, { children: { web2: "detach" } });
     expect(r.ok).toBe(true);
-    expect(log).toEqual(["stop gw", "uninstall web1", "detach web2", "uninstall gw"]);
+    expect(log).toEqual(["abandon gw", "uninstall web1", "detach web2", "uninstall gw"]);
     expect(r.steps).toEqual([
       { what: "Uninstall web1 (sub-Sump) through u@gw", ok: true },
       { what: "Keep web2 (sub-Sump) running on its own", ok: true },
@@ -383,7 +384,7 @@ describe("TEST-000340-sJpO9KMY: deleting a parent handles its sub-Sumps first", 
     });
     const r = await deleteSump(ws, "gw", deps);
     expect(r.ok).toBe(false);
-    expect(log).toEqual(["stop gw", "uninstall web1", "uninstall web2"]);
+    expect(log).toEqual(["abandon gw", "uninstall web1", "uninstall web2"]);
     expect(r.steps).toEqual([
       { what: "Uninstall web1 (sub-Sump) through u@gw", ok: true },
       {
@@ -401,7 +402,7 @@ describe("TEST-000340-sJpO9KMY: deleting a parent handles its sub-Sumps first", 
     const { ws, deps, log, ids } = family(["web1", "web2"], { detach: { web1: "refused" } });
     const r = await deleteSump(ws, "gw", deps, { children: { web1: "detach" } });
     expect(r.ok).toBe(false);
-    expect(log).toEqual(["stop gw", "detach web1"]);
+    expect(log).toEqual(["abandon gw", "detach web1"]);
     expect(ids()).toEqual(["gw", "web1", "web2"]);
   });
 
@@ -409,7 +410,7 @@ describe("TEST-000340-sJpO9KMY: deleting a parent handles its sub-Sumps first", 
     const ok = family(["web1", "web2"]);
     const r = await deleteProject(ok.ws, ok.p.id, ok.deps, { children: { web1: "detach" } });
     expect(r.ok).toBe(true);
-    expect(ok.log.filter((l) => !l.startsWith("stop"))).toEqual([
+    expect(ok.log.filter((l) => !l.startsWith("abandon"))).toEqual([
       "detach web1",
       "uninstall web2",
       "uninstall gw",
@@ -440,7 +441,7 @@ describe("TEST-000341-sJpO9KMY: a lost parent's sub-Sumps are listed as orphaned
       message:
         "u@gw left Payments; nothing was uninstalled. Its sub-Sumps stay in Payments as orphaned sub-Sumps: web1 (sub-Sump), web2 (sub-Sump).",
     });
-    expect(log).toEqual(["stop gw"]);
+    expect(log).toEqual(["abandon gw"]);
     expect(store.get(p.id)?.sumps).toEqual([
       expect.objectContaining({
         id: "web1",
@@ -538,7 +539,7 @@ describe("TEST-000341-sJpO9KMY: any Sump that does not answer is only taken out"
     const down = family([], { reachable: false });
     const r = await deleteSump(down.ws, "gw", down.deps, { takeOut: true });
     expect(r).toEqual({ ok: true, message: "u@gw left Payments; nothing was uninstalled." });
-    expect(down.log).toEqual(["stop gw"]);
+    expect(down.log).toEqual(["abandon gw"]);
     expect(down.ids()).toEqual([]);
     rmSync(dir, { recursive: true, force: true });
     const up = family([], { reachable: true });
@@ -568,7 +569,7 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
     const { ws, deps, log, store, p } = family(["web1", "web2"], { reachable: { web1: false } });
     const r = await deleteProject(ws, p.id, deps, { children: { web1: "takeOut" } });
     expect(r.ok).toBe(true);
-    expect(log.filter((l) => !l.startsWith("stop"))).toEqual([
+    expect(log.filter((l) => !l.startsWith("abandon"))).toEqual([
       "retire web1",
       "uninstall web2",
       "uninstall gw",
@@ -585,7 +586,10 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
     const one = family(["web1"], { reachable: { web1: false } });
     const d = await deleteSump(one.ws, "gw", one.deps, { children: { web1: "takeOut" } });
     expect(d.ok).toBe(true);
-    expect(one.log.filter((l) => !l.startsWith("stop"))).toEqual(["retire web1", "uninstall gw"]);
+    expect(one.log.filter((l) => !l.startsWith("abandon"))).toEqual([
+      "retire web1",
+      "uninstall gw",
+    ]);
     expect(one.ids()).toEqual([]);
   });
 
@@ -596,7 +600,7 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
     expect(r.steps).toEqual([
       expect.objectContaining({ ok: false, message: expect.stringMatching(/u@gw answers/) }),
     ]);
-    expect(top.log.filter((l) => !l.startsWith("stop"))).toEqual([]);
+    expect(top.log.filter((l) => !l.startsWith("abandon"))).toEqual([]);
     expect(top.ids()).toEqual(["gw", "web1"]);
     rmSync(dir, { recursive: true, force: true });
     const child = family(["web1", "web2"], { reachable: true });
@@ -611,7 +615,7 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
         message: "web1 (sub-Sump) answers now: delete again to uninstall it",
       },
     ]);
-    expect(child.log.filter((l) => !l.startsWith("stop"))).toEqual([]);
+    expect(child.log.filter((l) => !l.startsWith("abandon"))).toEqual([]);
     expect(child.ids()).toEqual(["gw", "web1", "web2"]);
   });
 });

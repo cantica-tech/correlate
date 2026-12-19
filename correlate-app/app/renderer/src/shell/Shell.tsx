@@ -294,7 +294,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     async (sump: string): Promise<{ ok: boolean; message?: string }> => {
       const current = await bridge.sump.active();
       if (current?.id === sump) return { ok: true };
-      const r = await bridge.sump.switchTo({ id: sump, confirmed: true });
+      const r = await bridge.sump.switchTo({ id: sump });
       if (!r.ok) return { ok: false, message: r.message };
       streamsChanged();
       return { ok: true };
@@ -346,7 +346,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       const went = await goToSump(tabSump);
       if (!went.ok) return done(went.message ?? "Its Sump cannot be reached now.");
       if (tab.stream && (await bridge.stream?.active()) !== tab.stream) {
-        const r = await bridge.stream?.setActive(tab.stream, true);
+        const r = await bridge.stream?.setActive(tab.stream);
         if (r?.ok) streamsChanged();
       }
       done();
@@ -1061,7 +1061,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         }
       >
         <ol className="dlg-intro pn-steps">
-          <li>{`A recording on ${uninstalling?.name ?? ""} stops and is saved first.`}</li>
+          <li>{`A recording on ${uninstalling?.name ?? ""} is abandoned first: what it captured is not saved.`}</li>
           <li>{`${uninstalling?.name ?? ""} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed.`}</li>
           <li>{`If a project holds ${uninstalling?.name ?? ""}, it leaves the project.`}</li>
         </ol>

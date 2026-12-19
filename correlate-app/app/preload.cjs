@@ -203,7 +203,7 @@ contextBridge.exposeInMainWorld("correlate", {
     rename: (change) => ipcRenderer.invoke(RENAME_CHANNEL, change),
     /** Give a remote Sump a new SSH key, proven by a login first: `{ id, keyPem }`. */
     replaceKey: (change) => ipcRenderer.invoke(REPLACE_KEY_CHANNEL, change),
-    /** Move this window to a Sump that answers: `{ id, confirmed }`. */
+    /** Move this window to a Sump that answers: `{ id }`. */
     switchTo: (target) => ipcRenderer.invoke(SWITCH_CHANNEL, target),
     /** Uninstall a Sump, everything removed, once `{ id, confirmed: true }`. */
     uninstall: (target) => ipcRenderer.invoke(UNINSTALL_CHANNEL, target),
@@ -259,15 +259,8 @@ contextBridge.exposeInMainWorld("correlate", {
   stream: {
     /** This window's active data stream on its Sump, or null. */
     active: () => ipcRenderer.invoke(STREAM_ACTIVE_CHANNEL),
-    /**
-     * Make a stream this window's active one: `{ ok, stream }` or `{ ok: false, message }`;
-     * `{ ok: false, step: "confirm" }` while a recording is live, unless `confirmed`.
-     */
-    setActive: (stream, confirmed) =>
-      ipcRenderer.invoke(
-        STREAM_SET_ACTIVE_CHANNEL,
-        confirmed === true ? { stream, confirmed: true } : stream,
-      ),
+    /** Make a stream this window's active one: `{ ok, stream }` or `{ ok: false, message }`. */
+    setActive: (stream) => ipcRenderer.invoke(STREAM_SET_ACTIVE_CHANNEL, stream),
     /**
      * Promote an SSH stream to a secondary Sump on its host (REQ-000052):
      * `{ ok, secondary, catalog }` or `{ ok: false, message }`.

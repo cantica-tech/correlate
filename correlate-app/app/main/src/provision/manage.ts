@@ -5,8 +5,9 @@
  * replaces the old one only once it logs in (br-VAULT-000007-sJpO9KMY), a
  * window moves only to a Sump that answers (br-SUMP-000003-sJpO9KMY), and
  * uninstall retires a Sump only once its containers, image and data are gone
- * (br-SUMP-000004-sJpO9KMY). Every path that switches a window asks first
- * while a recording is live (`SwitchGuard`, cttc BUG-000029-uKKrzikI).
+ * (br-SUMP-000004-sJpO9KMY). A switch never touches a recording: it stays
+ * bound to the Sump it started on (br-REC-000001-sJpO9KMY, cttc
+ * BUG-000029-uKKrzikI).
  */
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
@@ -14,7 +15,7 @@ import type { SumpEntry } from "../catalog/catalog.js";
 import { privateKeyFrom } from "../identity/sshkey.js";
 import { request } from "../sump/client.js";
 import { SumpHttpError } from "../sump/errors.js";
-import { abandonIfLive, confirmNeeded, LOCAL_PROJECT } from "./local.js";
+import { LOCAL_PROJECT } from "./local.js";
 import { composeOf, findInstall, type RemoteContext, sshKeyIdFor } from "./remote.js";
 import { connectSsh, type SshTarget } from "./ssh.js";
 
@@ -122,16 +123,14 @@ export async function replaceSshKey(
  * Move window `windowId` to Sump `id`, once that Sump answers `/health`
  * (5 s). A Sump that is retired, unknown, not reachable yet or silent is
  * refused, and the window keeps its Sump and its token
- * (br-SUMP-000003-sJpO9KMY). Asks first while a recording is live.
+ * (br-SUMP-000003-sJpO9KMY). A recording is bound to the Sump it started on:
+ * a switch never touches it (br-REC-000001-sJpO9KMY as narrowed 2026-12-15).
  */
 export async function switchSump(
   ctx: RemoteContext,
   windowId: number,
   id: string,
-  options: { confirmed?: boolean } = {},
 ): Promise<ManageResult> {
-  const ask = confirmNeeded(ctx.guard, options.confirmed);
-  if (ask) return ask;
   const state = ctx.lifecycle.get(id)?.state;
   if (state === "retired" || state === "provisioning") {
     return { ok: false, step: "check", message: `Sump ${id} is ${state}` };
@@ -149,7 +148,6 @@ export async function switchSump(
     }
   }
   ctx.lifecycle.reachable(id, "answered before a switch");
-  await abandonIfLive(ctx.guard);
   try {
     ctx.active?.set(windowId, id);
   } catch (error) {
@@ -458,17 +456,14 @@ export async function uninstallSump(
     return { ok: false, step: "check", message: `no live Sump ${id}` };
   }
   const windows = ctx.active?.windowsOn(id) ?? [];
-  const recording = windows.length > 0 ? ctx.guard?.liveRecording() : undefined;
   if (!options.confirmed) {
-    const warning = recording ? ` The recording ${recording} will be abandoned.` : "";
     return {
       ok: false,
       step: "confirm",
-      message: `Uninstalling "${entry.name}" removes ${UNINSTALL_REMOVES.join(", ")}.${warning} Confirm to go on.`,
+      message: `Uninstalling "${entry.name}" removes ${UNINSTALL_REMOVES.join(", ")}. Confirm to go on.`,
       removes: UNINSTALL_REMOVES,
     };
   }
-  if (recording) await abandonIfLive(ctx.guard);
   const log = ctx.logger ?? console;
   if (entry.kind === "child") {
     const failed = await uninstallChild(ctx, entry);

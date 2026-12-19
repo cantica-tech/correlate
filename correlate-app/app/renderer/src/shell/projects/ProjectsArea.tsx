@@ -826,6 +826,12 @@ export function ProjectsArea({
     ...chosen,
     ...Object.fromEntries(out.map((c) => [c.id, "takeOut" as const])),
   });
+  /**
+   * A confirmation's line for a recording on a Sump being removed: abandoned,
+   * not saved, and only on a yes (br-REC-000001-sJpO9KMY, REQ-000107-sJpO9KMY).
+   */
+  const abandonLine = (label: string) =>
+    `The recording on ${label} is abandoned: what it captured is not saved.`;
   /** A confirmation's line for a sub-Sump that does not answer (FR-000344-sJpO9KMY). */
   const outLine = (c: { label: string }, where: string) =>
     `${c.label} does not answer, so it only leaves ${where}: nothing is uninstalled on its host.`;
@@ -849,11 +855,7 @@ export function ProjectsArea({
     confirm({
       title: `Delete ${panel.name}?`,
       steps: [
-        ...panel.sumps
-          .filter((s) => s.recording)
-          .map(
-            (s) => `The recording on ${s.label} stops and is saved into ${panel.name}'s Metrics.`,
-          ),
+        ...panel.sumps.filter((s) => s.recording).map((s) => abandonLine(s.label)),
         ...tops.flatMap((s) => {
           if (lost(s)) {
             const kids = childrenOf(panel, s);
@@ -916,6 +918,7 @@ export function ProjectsArea({
       return confirm({
         title: `Remove ${sump.label} from ${panel.name}?`,
         steps: [
+          ...(sump.recording ? [abandonLine(sump.label)] : []),
           `${sump.label} does not answer, so it only leaves ${panel.name}: nothing is uninstalled on its host.`,
           ...(children.length > 0
             ? [
@@ -948,9 +951,7 @@ export function ProjectsArea({
             `${sump.label} leaves ${panel.name}.`,
           ]
         : [
-            ...(sump.recording
-              ? [`The recording on ${sump.label} stops and is saved into ${panel.name}'s Metrics.`]
-              : []),
+            ...(sump.recording ? [abandonLine(sump.label)] : []),
             ...(choosable.length > 0
               ? [
                   `Each sub-Sump below is handled first, in turn, through ${sump.label}: uninstalled, or kept running on its own, as chosen.`,

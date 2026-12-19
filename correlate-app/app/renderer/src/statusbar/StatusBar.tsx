@@ -173,7 +173,7 @@ export function StatusBar({
    */
   const switchTo = async (sump: ListedSump) => {
     setOpen({ kind: "none" });
-    const result = await bridge.sump.switchTo({ id: sump.id, confirmed: true });
+    const result = await bridge.sump.switchTo({ id: sump.id });
     if (result.ok) {
       await refreshActive();
       onSwitched?.(sump.id);

@@ -85,12 +85,11 @@ export function registerProvisionIpc(
     return result;
   };
   ipcMain.handle(PROVISION_LOCAL_CHANNEL, async (event, message) => {
-    const m = (message ?? {}) as { switchTo?: unknown; confirmed?: unknown };
+    const m = (message ?? {}) as { switchTo?: unknown };
     return audited(
       await provisionLocal(ctx, {
         windowId: windowOf(event),
         switchTo: m.switchTo === true,
-        confirmed: m.confirmed === true,
       }),
     );
   });
@@ -130,13 +129,13 @@ export function registerProvisionIpc(
     return replaceSshKey(ctx, String(m.id ?? ""), m.keyPem);
   });
   ipcMain.handle(SWITCH_CHANNEL, async (event, message) => {
-    const m = (message ?? {}) as { id?: unknown; confirmed?: unknown };
+    const m = (message ?? {}) as { id?: unknown };
     const window = windowOf(event);
     if (window === undefined) return { ok: false, step: "check", message: "no window" };
     const id = String(m.id ?? "");
     const allowed = extras.projects?.check(id) ?? { ok: true };
     if (!allowed.ok) return { ok: false, step: "check", message: allowed.message };
-    const result = await switchSump(ctx, window, id, { confirmed: m.confirmed === true });
+    const result = await switchSump(ctx, window, id);
     if (result.ok) extras.projects?.chosen(id);
     return result;
   });
@@ -165,7 +164,6 @@ export function registerProvisionIpc(
       keyFile?: unknown;
       image?: unknown;
       switchTo?: unknown;
-      confirmed?: unknown;
     };
     try {
       const details = checkRemoteDetails(message);
@@ -182,7 +180,6 @@ export function registerProvisionIpc(
           image,
           windowId: windowOf(event),
           switchTo: m.switchTo === true,
-          confirmed: m.confirmed === true,
         }),
       );
     } catch (error) {

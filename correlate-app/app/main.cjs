@@ -409,7 +409,7 @@ app.whenReady().then(() => {
   // recording is bound to the Sump and stream it started on: switching
   // never abandons it (br-REC-000001 as narrowed 2026-12-15, REQ-000079), so
   // no guard asks. The main window's choice is its active tab's (REQ-000080).
-  registerStreamIpc(ipcMain, activeStreams, activeSumps, undefined, (window, stream) => {
+  registerStreamIpc(ipcMain, activeStreams, activeSumps, (window, stream) => {
     if (!workspace || window !== mainWindow?.webContents.id) return;
     workspace.tabStream(stream);
     broadcast(STORE_CHANGED_EVENT, workspace.view());
@@ -708,16 +708,10 @@ app.whenReady().then(() => {
       ),
     monitor,
     // Deleting Sumps and projects (REQ-000071): the recording on the Sump
-    // stopped and saved into its project first, then the uninstall itself.
+    // abandoned first, unsaved, as the confirmation named it
+    // (br-REC-000001, REQ-000107), then the uninstall itself.
     uninstall: {
-      stopRecording: async (sump) => {
-        const before = recording.state();
-        if (before.status === "idle" || before.target?.sump !== sump) return { ok: true };
-        const after = await recording.stop();
-        return after.status === "idle"
-          ? { ok: true }
-          : { ok: false, message: `the recording is still ${recording.live() ?? "running"}` };
-      },
+      abandonRecording: (sump) => recording.discardOn(sump),
       uninstall: async (sump) => {
         const r = await uninstallSump(remoteCtx, sump, { confirmed: true });
         return r.ok ? { ok: true } : { ok: false, message: uninstallFailure(r) || "it failed" };

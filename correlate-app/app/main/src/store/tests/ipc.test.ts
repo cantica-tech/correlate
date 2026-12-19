@@ -284,7 +284,7 @@ describe("REQ-000069 to REQ-000071-sJpO9KMY: the tree's Sump channels", () => {
   };
   const uninstalled: string[] = [];
   const uninstall = (fails?: string) => ({
-    stopRecording: async (): Promise<Outcome> => ({ ok: true }),
+    abandonRecording: async (): Promise<Outcome> => ({ ok: true }),
     uninstall: async (sump: string): Promise<Outcome> => {
       uninstalled.push(sump);
       return fails ? { ok: false, message: fails } : { ok: true };
@@ -703,7 +703,7 @@ describe("TEST-000341-sJpO9KMY: an orphan's child catalog entry is not left behi
   function orphanSetup() {
     const retired: string[] = [];
     const uninstall = {
-      stopRecording: async (): Promise<Outcome> => ({ ok: true }),
+      abandonRecording: async (): Promise<Outcome> => ({ ok: true }),
       uninstall: async (): Promise<Outcome> => ({ ok: true }),
       changed: () => {},
       retireChild: (id: string) => void retired.push(id),

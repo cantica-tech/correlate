@@ -194,6 +194,21 @@ export class RecordingSession {
     });
   }
 
+  /**
+   * Abandon the recording only if it is on `sump`, a Sump being removed once
+   * the user confirmed it (br-REC-000001-sJpO9KMY, REQ-000107-sJpO9KMY):
+   * discarded, nothing saved. A recording on another Sump, or none, is left
+   * as it is.
+   */
+  async discardOn(sump: string): Promise<{ ok: true } | { ok: false; message: string }> {
+    const before = this.state();
+    if (before.status === "idle" || before.target?.sump !== sump) return { ok: true };
+    const after = await this.discard();
+    return after.status === "idle"
+      ? { ok: true }
+      : { ok: false, message: `the recording is still ${this.live() ?? "running"}` };
+  }
+
   /** The marker for the current state, or null when idle. */
   marker(): RecordingMarker | null {
     if (this.status === "idle" || !this.target) return null;

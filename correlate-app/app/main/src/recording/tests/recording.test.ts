@@ -362,6 +362,21 @@ describe("br-REC-000001-sJpO9KMY: discarding the recording", () => {
     expect(s.project).toEqual([]);
   });
 
+  it("TEST-000357-sJpO9KMY: a removed Sump's recording is abandoned unsaved; one on another Sump is untouched", async () => {
+    const s = setup();
+    expect(await s.session.discardOn(target.sump)).toEqual({ ok: true });
+    await s.session.start(target);
+    s.at(2000);
+    expect(await s.session.discardOn(`${target.sump}-other`)).toEqual({ ok: true });
+    expect(s.session.state()).toMatchObject({ status: "recording", target });
+    expect(await s.session.discardOn(target.sump)).toEqual({ ok: true });
+    expect(s.session.state()).toMatchObject({ status: "idle", target: null });
+    expect(s.project).toEqual([]);
+    expect([...s.disk.keys()].filter((f) => f !== "/data/recording-in-progress.recording")).toEqual(
+      [],
+    );
+  });
+
   it("says what abandoning loses, and does nothing when idle", async () => {
     const s = setup();
     expect(s.session.live()).toBeUndefined();

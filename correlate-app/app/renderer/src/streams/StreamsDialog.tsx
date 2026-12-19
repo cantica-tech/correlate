@@ -191,7 +191,7 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
     if (!r.ok) return setError(r.message);
     if (sumpId) void bridge.picker?.setLastStream({ sump: sumpId, stream: chosen });
     // The picker's stream becomes this window's active one (REQ-000027-sJpO9KMY).
-    await bridge.stream?.setActive(chosen, true);
+    await bridge.stream?.setActive(chosen);
     const n = r.value.containers.length + r.value.services.length;
     void bridge.status.add(`Following ${n} on ${label}`);
     onClose();

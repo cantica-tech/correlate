@@ -1053,7 +1053,7 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
           expect(kept?.secondary).toBeUndefined();
         };
         const deps: UninstallDeps = {
-          stopRecording: async () => ({ ok: true }),
+          abandonRecording: async () => ({ ok: true }),
           changed: () => {},
           uninstall: async (sump) => {
             const isParent = sump === parentEntry.id;
