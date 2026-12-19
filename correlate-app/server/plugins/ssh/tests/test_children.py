@@ -128,7 +128,7 @@ class FakeClient:
     refused: bool = False
     #: `/federation/info`'s status (404 on a child from before it).
     info_status: int = 200
-    version: str = "0.1.2"
+    version: str = __version__  # the parent's own, unless a test says otherwise
     delay: float = 0.0
     #: The child's clock ahead of this Sump's, in ms (FR-000329).
     offset_ms: int = 0
@@ -372,7 +372,7 @@ async def test_TEST_000321_creates_a_child_and_answers_it(env: Env) -> None:
         "cut": child["cut"],
         "state": "active",
         "error": None,
-        "version": "0.1.2",
+        "version": __version__,
         "version_ok": True,
         "clock_offset_ms": child["clock_offset_ms"],
         "last_contact_at": child["last_contact_at"],
@@ -560,7 +560,7 @@ async def test_TEST_000321_a_secondary_from_before_reads_with_its_old_place(env:
         "cut": 1765900000000,
         "state": "active",
         "error": None,
-        "version": "0.1.2",
+        "version": __version__,
         "version_ok": True,
         "clock_offset_ms": child["clock_offset_ms"],
         "last_contact_at": child["last_contact_at"],
@@ -748,7 +748,7 @@ async def test_TEST_000329_a_child_never_reached_has_no_offset(env: Env) -> None
 async def test_TEST_000330_another_major_or_minor_version_is_a_mismatch(
     env: Env, version: str, state: str, ok: bool
 ) -> None:
-    """TEST-000330-sJpO9KMY: this Sump is 0.1.2; a patch apart is fine,
+    """TEST-000330-sJpO9KMY: this Sump is 0.1.x; a patch apart is fine,
     a minor or major apart is `version-mismatch` with `version_ok` false
     and says why; the same again, active again."""
     await _add_stream(env)
@@ -759,7 +759,7 @@ async def test_TEST_000330_another_major_or_minor_version_is_a_mismatch(
     child = (await env.client.get(f"/children/{CHILD}")).json()
     assert (child["state"], child["version"], child["version_ok"]) == (state, version, ok)
     if not ok:
-        assert "0.1.2" in child["error"] and version in child["error"]
+        assert __version__ in child["error"] and version in child["error"]
         listed = (await env.client.get("/children")).json()["children"][0]
         assert listed["state"] == "version-mismatch"
     fake.version = __version__
