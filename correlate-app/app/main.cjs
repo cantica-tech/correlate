@@ -142,6 +142,13 @@ let workspace = null;
  */
 let started = false;
 const inbox = new Inbox((arrived) => mainWindow?.webContents.send(OPEN_FILES_EVENT, arrived));
+// `CORRELATE_USER_DATA` names the app's own folder (the key vault, Chromium's
+// data, the single-instance lock) instead of the OS's per-user one, as
+// `CORRELATE_CATALOG` does the catalog's: a test's app then never opens the
+// developer's (BUG-000101-sJpO9KMY). Set before the lock, which lives there.
+if (process.env.CORRELATE_USER_DATA) {
+  app.setPath("userData", path.resolve(process.env.CORRELATE_USER_DATA));
+}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

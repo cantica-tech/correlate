@@ -41,7 +41,13 @@ const executable = packaged();
 describe.skipIf(!executable)("br-BUILD-000010-sJpO9KMY: the packaged app", () => {
   it("starts from its archive, says its version and carries its build stamp", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "correlate-packaged-"));
-    const env = { ...process.env, HOME: home, USERPROFILE: home } as Record<string, string>;
+    const env = {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      // Its own folder, never the developer's app's (BUG-000101-sJpO9KMY).
+      CORRELATE_USER_DATA: path.join(home, "user-data"),
+    } as Record<string, string>;
     if (process.platform === "win32") {
       // Windows keeps app and Chromium data here, not under the home folder.
       env.APPDATA = path.join(home, "AppData", "Roaming");

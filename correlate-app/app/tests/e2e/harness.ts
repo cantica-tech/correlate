@@ -40,12 +40,11 @@ export function appEnv(home: string): Record<string, string> {
     mkdirSync(env.APPDATA, { recursive: true });
     mkdirSync(env.LOCALAPPDATA, { recursive: true });
   }
-  if (process.platform === "linux") {
-    // Electron's userData (the vault, the single-instance lock) follows
-    // XDG_CONFIG_HOME before HOME, and CI runners set it: without this, two
-    // apps started at once share one lock and the second quits.
-    env.XDG_CONFIG_HOME = path.join(home, ".config");
-  }
+  // The app's own folder (the key vault, the single-instance lock) in `home`:
+  // on macOS it is otherwise the developer's, whatever HOME says, and on Linux
+  // it follows CI's XDG_CONFIG_HOME; two apps started at once would also share
+  // one lock, and the second quit (BUG-000101-sJpO9KMY).
+  env.CORRELATE_USER_DATA = path.join(home, "user-data");
   delete env.ELECTRON_RUN_AS_NODE;
   return env;
 }
