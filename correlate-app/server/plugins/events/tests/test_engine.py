@@ -35,10 +35,11 @@ class Sump:
         record = {"kind": "metric", "source": source, "ts": _iso(self.now - ago_ms), **fields}
         await self.redis.xadd(stream_key(source, "metric"), {"json": json.dumps(record)})
 
-    async def log(self, source: str, message: str) -> None:
-        # As the SSH plugin writes them (`collect.py`): the line in `text`.
+    async def log(self, source: str, message: str, entry_id: str = "*") -> None:
+        """Write a log line as the SSH plugin does (`collect.py`), its words in
+        `text`; `entry_id` gives its Redis id, Redis's own by default."""
         record = {"kind": "log", "source": source, "ts": _iso(self.now), "text": message}
-        await self.redis.xadd(stream_key(source, "log"), {"json": json.dumps(record)})
+        await self.redis.xadd(stream_key(source, "log"), {"json": json.dumps(record)}, id=entry_id)
 
     async def event(self, **spec: Any) -> Any:
         spec.setdefault("name", "busy")
@@ -180,10 +181,22 @@ async def test_a_log_event_starts_at_the_tail_and_reads_every_new_line(sump: Sum
 async def test_a_container_the_stream_gains_later_counts_from_the_events_creation(
     sump: Sump,
 ) -> None:
-    await sump.event(conditions=[{"type": "log", "pattern": "panic"}])
+    event = await sump.event(conditions=[{"type": "log", "pattern": "panic"}])
     sump.now += 1000
-    await sump.log("self/new", "panic: boom")
+    # Its Redis id past the event's millisecond, whatever the real clock says.
+    await sump.log("self/new", "panic: boom", f"{event.created_at + 1}-0")
     assert [f["detail"] for f in await sump.engine.tick()] == ["new: panic: boom"]
+
+
+async def test_BUG_000103_a_new_containers_line_in_the_events_own_millisecond_counts(
+    sump: Sump,
+) -> None:
+    """BUG-000103-sJpO9KMY: a line a container the stream gains later writes in
+    the very millisecond the event was made (Redis id `<created_at>-0`) is read."""
+    event = await sump.event(conditions=[{"type": "log", "pattern": "panic"}])
+    await sump.log("self/new", "panic: boom", f"{event.created_at}-0")
+    assert [f["detail"] for f in await sump.engine.tick()] == ["new: panic: boom"]
+    assert await sump.engine.tick() == []
 
 
 async def test_disabled_events_wait_and_a_broken_one_does_not_stop_the_others(

@@ -530,10 +530,14 @@ class Engine:
                     if last:
                         positions[source] = _text(last[0][0])
         for source in await self.sources(event, "log"):
-            position = positions.get(source, f"{event.created_at}-0")
+            # A source the stream gained later is read from the event's
+            # creation, its first millisecond included (BUG-000103-sJpO9KMY);
+            # one it had then has its tail stored, so nothing older is read.
+            position = positions.get(source)
+            start = f"{event.created_at}-0" if position is None else f"({position}"
             key = stream_key(source, "log")
             while True:
-                page = await self.redis.xrange(key, min=f"({position}", count=LOG_PAGE)
+                page = await self.redis.xrange(key, min=start, count=LOG_PAGE)
                 for entry_id, fields in page or []:
                     position = _text(entry_id)
                     record = _record(fields)
@@ -546,7 +550,9 @@ class Engine:
                             self._late_ms = max(self._late_ms, int(self.now()) - at)
                 if not page or len(page) < LOG_PAGE:
                     break
-            positions[source] = position
+                start = f"({position}"
+            if position is not None:
+                positions[source] = position
         return hit
 
 
