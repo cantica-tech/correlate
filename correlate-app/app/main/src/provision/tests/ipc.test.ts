@@ -94,7 +94,9 @@ describe("TEST-000086-sJpO9KMY: sump:audit on the bridge", () => {
       catalog.close();
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+    // Nothing here waits on the network, but a Windows runner once stalled
+    // past the default 5 s on the catalog's new files (BUG-000107-sJpO9KMY).
+  }, 20_000);
 });
 
 describe("REQ-000014-sJpO9KMY: provisioning over the bridge", () => {
