@@ -19,6 +19,7 @@ export const DIALOG_CASES = {
   promote: { id: "dlg-promote", ready: "option" },
   "save-template": { id: "dlg-save-template", ready: "#save-template-name" },
   templates: { id: "dlg-templates", ready: "#tpl-name" },
+  vault: { id: "dlg-vault", ready: "#vault-confirmation" },
 } as const;
 
 /** A dialog case's name. */

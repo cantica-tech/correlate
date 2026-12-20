@@ -25,6 +25,7 @@ import type {
   ShellBridge,
   SumpTemplate,
 } from "./bridge.js";
+import { useVaultGate } from "./VaultDialog.js";
 
 /** The dialog's props. */
 export interface NewSumpDialogProps {
@@ -125,6 +126,20 @@ export function failureText(answer: Extract<ProvisionAnswer, { ok: false }>): st
   return answer.step === "check" ? answer.message : `Could not ${answer.step}: ${answer.message}`;
 }
 
+/**
+ * What the dialog says while the Sump is installed: the host pulls the image
+ * from its registry, or a local image file is copied to it over SSH first
+ * (BUG-000105-sJpO9KMY).
+ */
+export function waitText(form: NewSumpForm): string {
+  const host = form.host.trim() || "the host";
+  const how =
+    form.imageMode === "tarball"
+      ? "A local image file is copied over SSH first."
+      : "The host pulls the Sump's image from its registry first.";
+  return `Installing the Sump on ${host}, please wait… ${how}`;
+}
+
 /** The dialog. */
 export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogProps) {
   const [form, setForm] = useState<NewSumpForm>(EMPTY_FORM);
@@ -132,16 +147,20 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [templates, setTemplates] = useState<SumpTemplate[]>([]);
+  const { ensure } = useVaultGate();
 
-  // Each opening: a fresh form, the app's own key to show, and the templates.
+  // Each opening: a fresh form, the app's own key to show (the vault opened
+  // for it first, BUG-000104-sJpO9KMY), and the templates.
   useEffect(() => {
     if (!open) return;
     setForm(EMPTY_FORM);
     setError("");
     setBusy(false);
-    void bridge.sump.identityKey?.().then((r) => setOwnKey(r.ok ? r.publicKey : r.message));
+    void ensure()
+      .then(() => bridge.sump.identityKey?.())
+      .then((r) => r && setOwnKey(r.ok ? r.publicKey : r.message));
     void bridge.templates?.list().then((r) => setTemplates(r.ok ? r.value : []));
-  }, [open, bridge]);
+  }, [open, bridge, ensure]);
 
   const set = (change: Partial<NewSumpForm>) => setForm((f) => ({ ...f, ...change }));
   const choose = async (kind: "key" | "image") => {
@@ -154,6 +173,7 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
     const request = provisionFor(form);
     if (typeof request === "string") return setError(request);
     if (!bridge.sump.provisionRemote) return setError("This window cannot add a Sump.");
+    if (!(await ensure())) return setError("The key vault is locked: unlock it to add the Sump.");
     setError("");
     setBusy(true);
     // A recording stays on the Sump it started on: nothing is asked
@@ -376,10 +396,7 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
 
       <div id="gw-wait" className="wait" hidden={!busy}>
         <div className="spinner" />
-        <p id="gw-wait-msg">
-          Installing the Sump on {form.host.trim() || "the host"}, please wait… A local image file
-          is copied over SSH first.
-        </p>
+        <p id="gw-wait-msg">{waitText(form)}</p>
       </div>
     </Dialog>
   );

@@ -30,6 +30,7 @@ import { ReconnectDialog } from "../../../renderer/src/shell/projects/ReconnectD
 import { SaveTemplateDialog } from "../../../renderer/src/shell/projects/SaveTemplateDialog.js";
 import { UpdateSumpDialog } from "../../../renderer/src/shell/projects/UpdateSumpDialog.js";
 import { TemplatesDialog } from "../../../renderer/src/shell/TemplatesDialog.js";
+import { VaultDialog } from "../../../renderer/src/shell/VaultDialog.js";
 import { PromoteDialog } from "../../../renderer/src/streams/PromoteDialog.js";
 import type { DialogCase } from "./dialogs-cases.js";
 
@@ -185,6 +186,9 @@ const DIALOGS: Record<DialogCase, () => ReactElement> = {
     />
   ),
   templates: () => <TemplatesDialog bridge={bridge} open onClose={none} say={none} />,
+  vault: () => (
+    <VaultDialog vault={bridge.vault} mode="create" minLength={8} onDone={none} onCancel={none} />
+  ),
 };
 
 const name = new URLSearchParams(location.search).get("d") as DialogCase | null;

@@ -149,6 +149,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "theme",
       "sump",
       "templates",
+      "vault",
       "sidebar",
       "status",
       "menu",
@@ -192,6 +193,18 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["templates:save", { sump: "s1", name: "web" }],
       ["templates:update", { id: "tpl-1", change: { name: "api" } }],
       ["templates:delete", { id: "tpl-1" }],
+    ]);
+    // The key vault's passphrase (BUG-000104-sJpO9KMY): its state, create and unlock;
+    // the passphrase goes to the main process and nothing else is read back.
+    const vault = (exposed.correlate as { vault: Record<string, (m?: unknown) => unknown> }).vault;
+    expect(Object.keys(vault)).toEqual(["state", "create", "unlock"]);
+    await vault.state?.({ create: true });
+    await vault.create?.({ passphrase: "p1", confirmation: "p1" });
+    await vault.unlock?.({ passphrase: "p1" });
+    expect(invoked.splice(0)).toEqual([
+      ["vault:state", { create: true }],
+      ["vault:create", { passphrase: "p1", confirmation: "p1" }],
+      ["vault:unlock", { passphrase: "p1" }],
     ]);
     // The projects the sidebar shows: only the store's channels (correlate-sidebar Phase 2).
     const store = (exposed.correlate as { store: Record<string, (...m: unknown[]) => unknown> })

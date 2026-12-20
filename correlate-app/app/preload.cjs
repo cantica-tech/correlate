@@ -59,6 +59,10 @@ const TEMPLATES_LIST_CHANNEL = "templates:list";
 const TEMPLATES_SAVE_CHANNEL = "templates:save";
 const TEMPLATES_UPDATE_CHANNEL = "templates:update";
 const TEMPLATES_DELETE_CHANNEL = "templates:delete";
+/** Must match the channels in `main/src/vault/ipc.ts`. */
+const VAULT_STATE_CHANNEL = "vault:state";
+const VAULT_CREATE_CHANNEL = "vault:create";
+const VAULT_UNLOCK_CHANNEL = "vault:unlock";
 /** Must match the channels in `main/src/theme.ts`. */
 const THEME_GET_CHANNEL = "theme:get";
 const THEME_SET_CHANNEL = "theme:set";
@@ -229,6 +233,18 @@ contextBridge.exposeInMainWorld("correlate", {
     update: (request) => ipcRenderer.invoke(TEMPLATES_UPDATE_CHANNEL, request),
     /** Delete a template: `{ id }`. */
     remove: (request) => ipcRenderer.invoke(TEMPLATES_DELETE_CHANNEL, request),
+  },
+  /** The key vault's passphrase (BUG-000104-sJpO9KMY); create and unlock answer `{ ok }` or `{ ok: false, message }`. */
+  vault: {
+    /**
+     * `{ state: "none" | "locked" | "unlocked", needsPassphrase, minLength }`;
+     * `{ create: true }` also asks whether creating one needs a passphrase.
+     */
+    state: (request) => ipcRenderer.invoke(VAULT_STATE_CHANNEL, request),
+    /** Create it: `{ passphrase, confirmation }` when it needs a passphrase. */
+    create: (request) => ipcRenderer.invoke(VAULT_CREATE_CHANNEL, request),
+    /** Unlock it for this run: `{ passphrase }`. */
+    unlock: (request) => ipcRenderer.invoke(VAULT_UNLOCK_CHANNEL, request),
   },
   sidebar: {
     /** The sidebar's layout: `{ dock, lastDock, width, collapsed }`. */

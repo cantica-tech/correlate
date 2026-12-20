@@ -79,6 +79,7 @@ const {
   registerSeriesIpc,
   registerProvisionIpc,
   registerTemplatesIpc,
+  registerVaultIpc,
   TEMPLATES_FILE,
   TemplateStore,
   templateApplier,
@@ -366,6 +367,8 @@ app.whenReady().then(() => {
   // (br-CONN-000007).
   const tokens = new SessionTokens();
   const vault = openVault(app.getPath("userData"), safeStorage);
+  // Its passphrase from the window where safe storage cannot be used (BUG-000104).
+  registerVaultIpc(ipcMain, vault);
   // The instance catalog, ~/.correlate/catalog.db; a corrupt one is left
   // untouched and the app runs without it (br-SUMP-000001).
   const catalog = openCatalog(process.env);

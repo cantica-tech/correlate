@@ -194,6 +194,29 @@ export type TemplateChange = Partial<
 /** A templates call's answer: done, or why not. */
 export type TemplateAnswer<T> = { ok: true; value: T } | { ok: false; message: string };
 
+/** The key vault as the window sees it (BUG-000104-sJpO9KMY). */
+export interface VaultState {
+  /** `none`: no vault yet (or none could be opened on this run). */
+  state: "none" | "locked" | "unlocked";
+  /**
+   * Whether creating or unlocking it needs the user's passphrase; null when
+   * none exists and `{ create: true }` was not asked (that asks the keychain).
+   */
+  needsPassphrase: boolean | null;
+  /** The shortest passphrase accepted. */
+  minLength: number;
+}
+
+/** What creating or unlocking the vault answers. */
+export type VaultAnswer = { ok: true } | { ok: false; message: string };
+
+/** The key vault's calls: its passphrase where safe storage cannot be used (BUG-000104-sJpO9KMY). */
+export interface VaultBridge {
+  state(request?: { create?: boolean }): Promise<VaultState>;
+  create(request: { passphrase?: string; confirmation?: string }): Promise<VaultAnswer>;
+  unlock(request: { passphrase: string }): Promise<VaultAnswer>;
+}
+
 /** The templates' calls (FEAT-000096-sJpO9KMY). */
 export interface TemplatesBridge {
   list(): Promise<TemplateAnswer<SumpTemplate[]>>;
@@ -504,6 +527,8 @@ export interface LiveSettings {
 export interface ShellBridge {
   /** Sump templates (FEAT-000096-sJpO9KMY). */
   templates?: TemplatesBridge;
+  /** The key vault's passphrase (BUG-000104-sJpO9KMY). */
+  vault?: VaultBridge;
   menu: {
     action(name: string): Promise<{ ok: boolean; message?: string }>;
   };

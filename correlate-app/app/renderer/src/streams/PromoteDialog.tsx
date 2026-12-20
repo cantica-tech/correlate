@@ -12,6 +12,7 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
 import type { PromoteResult, ShellBridge } from "../shell/bridge.js";
+import { useVaultGate } from "../shell/VaultDialog.js";
 import { listStreams, type Stream } from "./api.js";
 
 /** The dialog's props. */
@@ -68,6 +69,7 @@ export function PromoteDialog({ bridge, open, onClose, onPromoted }: PromoteDial
   const [version, setVersion] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const { ensure } = useVaultGate();
 
   useEffect(() => {
     if (!open) return;
@@ -92,6 +94,8 @@ export function PromoteDialog({ bridge, open, onClose, onPromoted }: PromoteDial
 
   const create = async () => {
     if (!chosen || !bridge.stream?.promote) return;
+    if (!(await ensure()))
+      return setStatus("The key vault is locked: unlock it to create a sub-Sump.");
     const stream = streams.find((s) => s.id === chosen);
     const host = stream ? streamHost(stream).host : chosen;
     setBusy(true);

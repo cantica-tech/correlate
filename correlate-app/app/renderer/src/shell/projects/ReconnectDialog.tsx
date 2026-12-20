@@ -14,6 +14,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../../components/index.js";
 import type { PanelSumpView, ShellBridge } from "../bridge.js";
+import { useVaultGate } from "../VaultDialog.js";
 
 /** The dialog's props. */
 export interface ReconnectDialogProps {
@@ -27,6 +28,7 @@ export interface ReconnectDialogProps {
 
 /** The dialog. */
 export function ReconnectDialog({ bridge, sump, onClose, say }: ReconnectDialogProps) {
+  const { ensure } = useVaultGate();
   const [target, setTarget] = useState("");
   const [port, setPort] = useState(22);
   const [keyMode, setKeyMode] = useState<"own" | "file">("own");
@@ -59,6 +61,7 @@ export function ReconnectDialog({ bridge, sump, onClose, say }: ReconnectDialogP
         return setError("The SSH port is a whole number from 1 to 65535.");
       if (keyMode === "file" && !keyFile) return setError("Choose the SSH private key file.");
     }
+    if (!(await ensure())) return setError("The key vault is locked: unlock it to reconnect.");
     setError("");
     setBusy(true);
     say(`Reconnecting ${sump.label}…`);

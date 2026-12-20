@@ -103,6 +103,7 @@ export { login } from "./sump/login.js";
 export { registerTemplatesIpc, templateApplier } from "./templates/ipc.js";
 export { TEMPLATES_FILE, TemplateStore } from "./templates/store.js";
 export { defaultSettingsPath, registerThemeIpc, Settings } from "./theme.js";
+export { registerVaultIpc, VAULT_CHANNELS } from "./vault/ipc.js";
 export { ActiveSumps, Forwards, HealthProbe, Lifecycle, SessionTokens };
 
 /** The Sump's default address (server/src/correlate_sump/__main__.py). */
