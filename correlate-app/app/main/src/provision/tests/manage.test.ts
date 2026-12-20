@@ -289,6 +289,26 @@ describe("TEST-000322-sJpO9KMY: a sub-Sump is uninstalled through its parent, ne
     expect(logins).toEqual([]);
   });
 
+  it("BUG-000106-sJpO9KMY: marks the Sump as being uninstalled only while it runs", async () => {
+    for (const reply of [
+      { ok: true, value: null },
+      { ok: false, error: { kind: "http", status: 502, message: "502" } },
+    ] as SumpReply[]) {
+      const { ctx, child } = withChild(reply);
+      const uninstalling = new Set<string>();
+      const seen: boolean[] = [];
+      const call = ctx.sumpCall;
+      ctx.uninstalling = uninstalling;
+      ctx.sumpCall = async (message) => {
+        seen.push(uninstalling.has(child.id));
+        return call ? call(message) : reply;
+      };
+      await uninstallSump(ctx, child.id, { confirmed: true });
+      expect(seen).toEqual([true]);
+      expect(uninstalling.size).toBe(0);
+    }
+  });
+
   it("TEST-000322-sJpO9KMY: keeps it when the parent does not answer or refuses, saying so", async () => {
     const silent = withChild({ ok: false, error: { kind: "network", message: "ECONNREFUSED" } });
     const r = await uninstallSump(silent.ctx, silent.child.id, { confirmed: true });

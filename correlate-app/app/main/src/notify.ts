@@ -86,13 +86,15 @@ export class Notifications {
 /**
  * Notify a Sump in use that is lost, and the same Sump when it comes back.
  * A Sump that starts unreachable and then answers is not "restored": nothing
- * was said about it being lost.
+ * was said about it being lost. A Sump `quiet` names (one being uninstalled,
+ * BUG-000106-sJpO9KMY) is not announced lost: it is going away on purpose.
  */
 export function notifyLifecycle(
   lifecycle: Lifecycle,
   notifications: Notifications,
   inUse: (id: string) => boolean,
   nameOf: (id: string) => string,
+  quiet: (id: string) => boolean = () => false,
 ): () => void {
   const previous = new Map(lifecycle.states().map((r) => [r.id, r.state]));
   const lost = new Set<string>();
@@ -100,6 +102,7 @@ export function notifyLifecycle(
     const before = previous.get(record.id);
     previous.set(record.id, record.state);
     if (before === "active" && record.state === "unreachable" && inUse(record.id)) {
+      if (quiet(record.id)) return;
       lost.add(record.id);
       notifications.add(
         `Sump ${nameOf(record.id)} connection lost: ${record.reason}`.slice(0, TEXT_MAX),

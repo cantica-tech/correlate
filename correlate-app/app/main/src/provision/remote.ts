@@ -118,6 +118,11 @@ export interface RemoteContext extends ProvisionContext {
   audit?: () => Promise<unknown>;
   /** Pending Sumps, until Item 17 connects them. */
   pending: Map<string, PendingSump>;
+  /**
+   * The Sumps being uninstalled, while it runs: a Sump going away on purpose
+   * is not announced as lost (BUG-000106-sJpO9KMY).
+   */
+  uninstalling?: Set<string>;
   /** Streams the image to the host when it cannot pull it; `pullError` is the host's reason. */
   streamImage?: (shell: RemoteShell, image: string, pullError: string) => Promise<void>;
   /** Loads a local image file on the host; its image's name (FEAT-000060). */

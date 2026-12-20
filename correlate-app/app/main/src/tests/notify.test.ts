@@ -62,7 +62,7 @@ describe("REQ-000022-sJpO9KMY: the feed", () => {
 });
 
 describe("REQ-000022-sJpO9KMY: lifecycle notifications", () => {
-  function setup(inUse: Set<string>) {
+  function setup(inUse: Set<string>, uninstalling = new Set<string>()) {
     const lifecycle = new Lifecycle(undefined, undefined, quiet);
     lifecycle.reachable("a", "start");
     lifecycle.reachable("b", "start");
@@ -72,6 +72,7 @@ describe("REQ-000022-sJpO9KMY: lifecycle notifications", () => {
       feed,
       (id) => inUse.has(id),
       (id) => id.toUpperCase(),
+      (id) => uninstalling.has(id),
     );
     return { lifecycle, feed };
   }
@@ -95,6 +96,23 @@ describe("REQ-000022-sJpO9KMY: lifecycle notifications", () => {
     lifecycle.unreachable("c", "seeded");
     lifecycle.reachable("c", "first answer");
     expect(feed.list()).toEqual([]);
+  });
+
+  it("BUG-000106-sJpO9KMY: says nothing of a Sump in use lost while it is uninstalled", () => {
+    const uninstalling = new Set(["a"]);
+    const { lifecycle, feed } = setup(new Set(["a", "b"]), uninstalling);
+    lifecycle.unreachable("a", "no /health: fetch failed");
+    lifecycle.move("a", "retired", "uninstalled");
+    expect(feed.list()).toEqual([]);
+    // A failed uninstall leaves it marked no more: lost again later, it is said.
+    uninstalling.add("b");
+    lifecycle.unreachable("b", "no /health: fetch failed");
+    lifecycle.reachable("b", "answered /health");
+    uninstalling.delete("b");
+    lifecycle.unreachable("b", "no /health: timed out");
+    expect(feed.list().map((n) => n.text)).toEqual([
+      "Sump B connection lost: no /health: timed out",
+    ]);
   });
 });
 

@@ -474,11 +474,14 @@ app.whenReady().then(() => {
   // Notifications and their History, one feed for every window; a Sump a
   // window is on that is lost or comes back is notified (REQ-000022).
   const notifications = new Notifications();
+  // The Sumps being uninstalled: not announced as lost while they go (BUG-000106).
+  const uninstalling = new Set();
   notifyLifecycle(
     lifecycle,
     notifications,
     (id) => activeSumps.windowsOn(id).length > 0,
     (id) => catalog?.get(id)?.name ?? id,
+    (id) => uninstalling.has(id),
   );
   registerStatusIpc(ipcMain, notifications, settings, broadcast);
   // The project store (correlate-sidebar Phases 1 and 2): its lock, the store
@@ -1012,6 +1015,7 @@ app.whenReady().then(() => {
     catalog,
     active: activeSumps,
     pending: new Map(),
+    uninstalling,
     resolve: sumps,
     forwards,
     afterConnect,

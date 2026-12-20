@@ -465,16 +465,21 @@ export async function uninstallSump(
     };
   }
   const log = ctx.logger ?? console;
-  if (entry.kind === "child") {
-    const failed = await uninstallChild(ctx, entry);
+  // Marked while it runs: its probe failing as it stops says nothing
+  // (BUG-000106-sJpO9KMY). Retired at the end, or unmarked on a failure.
+  ctx.uninstalling?.add(id);
+  try {
+    const failed =
+      entry.kind === "child"
+        ? await uninstallChild(ctx, entry)
+        : await uninstallInstall(ctx, entry);
     if (failed) return failed;
-  } else {
-    const failed = await uninstallInstall(ctx, entry);
-    if (failed) return failed;
+    ctx.forwards?.stop(id);
+    if (ctx.lifecycle.get(id)) ctx.lifecycle.move(id, "retired", "uninstalled");
+    else ctx.catalog?.retire(id);
+  } finally {
+    ctx.uninstalling?.delete(id);
   }
-  ctx.forwards?.stop(id);
-  if (ctx.lifecycle.get(id)) ctx.lifecycle.move(id, "retired", "uninstalled");
-  else ctx.catalog?.retire(id);
   if (entry.sshKeyId?.startsWith("ssh:")) ctx.vault?.remove(entry.sshKeyId);
   ctx.tokens.forget(id);
   ctx.pending.delete(id);
