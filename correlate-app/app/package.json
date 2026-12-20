@@ -1,6 +1,6 @@
 {
   "name": "correlate-app",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "correlate-app: correlate container telemetry with service logs on a shared, clickable timeline",
   "type": "module",
