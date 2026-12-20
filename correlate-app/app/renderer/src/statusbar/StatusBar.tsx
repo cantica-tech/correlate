@@ -142,6 +142,9 @@ export function StatusBar({
         show(event.entry.text);
       }),
       bridge.sump.onState((record) => setStates((m) => new Map(m).set(record.id, record))),
+      // The window moved to another Sump (New Sump…, Switch, an uninstall):
+      // the pill follows it (BUG-000109-sJpO9KMY).
+      bridge.sump.onActive?.((a) => setActive(a ? { id: a.id, name: a.name } : null)) ?? (() => {}),
     ];
     return () => {
       for (const stop of stops) stop();

@@ -160,3 +160,32 @@ describe("REQ-000086-sJpO9KMY: the switcher's current entry", () => {
     expect(added).toBe(1);
   });
 });
+
+describe("BUG-000109-sJpO9KMY: the pill follows the window's Sump", () => {
+  it("turns from the start-up Sump's state to the new Sump's when the window moves", async () => {
+    let tell: ((sump: { id: string; name: string; kind: string } | null) => void) | undefined;
+    const moving = {
+      ...bridge({ id: "local", name: "local" }),
+      sump: {
+        active: async () => ({ id: "local", name: "local" }),
+        states: async () => [
+          { id: "local", state: "unreachable", since: "", reason: "first seen" },
+          { id: "s1", state: "active", since: "", reason: "answered /health" },
+        ],
+        onState: () => () => {},
+        onActive: (listener: typeof tell) => {
+          tell = listener;
+          return () => {};
+        },
+        list: async () => [],
+      },
+    } as unknown as ShellBridge;
+    await act(async () => root.render(<StatusBar bridge={moving} />));
+    const pill = () => host.querySelector("#server-status")?.getAttribute("data-state");
+    expect(pill()).toBe("down");
+    await act(async () => tell?.({ id: "s1", name: "192.168.1.138", kind: "remote" }));
+    expect(pill()).toBe("up");
+    await act(async () => tell?.(null));
+    expect(pill()).toBe("checking");
+  });
+});

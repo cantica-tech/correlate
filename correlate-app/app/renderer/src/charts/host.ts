@@ -9,11 +9,13 @@ export const HOST_NAME = "__host__";
 
 /**
  * cttc's `hostTelemetryLabel`: "Host telemetry — <host>" for the window's
- * active stream; "localhost" only for the Sump's own host, never for another
- * (br-STREAM-000001-sJpO9KMY, cttc bug 13).
+ * active stream (br-STREAM-000001-sJpO9KMY, cttc bug 13). A Sump's own-host
+ * stream is titled with the machine the Sump runs on, `sumpHost` (its SSH
+ * target's host, or "localhost" for the local Sump, BUG-000110-sJpO9KMY);
+ * "localhost" only when that is not known yet.
  */
-export function hostTitle(stream: Stream): string {
-  if (stream.kind === "self") return "Host telemetry — localhost";
+export function hostTitle(stream: Stream, sumpHost?: string | null): string {
+  if (stream.kind === "self") return `Host telemetry — ${sumpHost || "localhost"}`;
   return `Host telemetry — ${stream.host || stream.label}`;
 }
 

@@ -61,4 +61,16 @@ describe("REQ-000032-sJpO9KMY: the host block", () => {
       "Host telemetry — ops@lab:22",
     );
   });
+
+  it("BUG-000110-sJpO9KMY: titles a Sump's own host with the machine it runs on", async () => {
+    const { hostTitle } = await import("../host.js");
+    const self = { id: "self", kind: "self" as const, label: "This Sump's host", host: null };
+    expect(hostTitle(self, "192.168.1.138")).toBe("Host telemetry — 192.168.1.138");
+    expect(hostTitle(self, "localhost")).toBe("Host telemetry — localhost");
+    expect(hostTitle(self)).toBe("Host telemetry — localhost");
+    // Another stream keeps its own host, whatever the Sump's.
+    expect(
+      hostTitle({ id: "ssh:x", kind: "ssh", label: "ops@lab:22", host: "lab" }, "192.168.1.138"),
+    ).toBe("Host telemetry — lab");
+  });
 });

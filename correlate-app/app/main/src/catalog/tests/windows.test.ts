@@ -28,6 +28,39 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+describe("BUG-000109-sJpO9KMY: a window is told when its active Sump changes", () => {
+  it("tells each change made by set or clear, once, and nothing after unsubscribing", () => {
+    const active = new ActiveSumps(catalog);
+    active.open(1);
+    const heard: [number, string | null][] = [];
+    const stop = active.subscribe((window, id) => heard.push([window, id]));
+    const a = catalog.recordConnect(remote);
+    active.set(1, a.id);
+    active.set(1, a.id);
+    active.clear(1);
+    stop();
+    active.set(1, LOCAL_ID);
+    expect(heard).toEqual([
+      [1, a.id],
+      [1, null],
+    ]);
+  });
+});
+
+describe("BUG-000110-sJpO9KMY: the window's Sump says the machine it runs on", () => {
+  it("gives a remote Sump's SSH host, and localhost for the local Sump", () => {
+    const active = new ActiveSumps(catalog);
+    active.open(1);
+    expect(active.describe(1)?.host).toBe("localhost");
+    const a = catalog.recordConnect({ ...remote, sshTarget: "oliviersteck@192.168.1.138" });
+    active.set(1, a.id);
+    expect(active.describe(1)?.host).toBe("192.168.1.138");
+    const v6 = catalog.recordConnect({ ...remote, sshTarget: "ops@[fe80::1]" });
+    active.set(1, v6.id);
+    expect(active.describe(1)?.host).toBe("fe80::1");
+  });
+});
+
 describe("br-SUMP-000010-sJpO9KMY: one active Sump per window", () => {
   it("starts windows on the last active Sump, else the local one", () => {
     const active = new ActiveSumps(catalog);
@@ -35,7 +68,7 @@ describe("br-SUMP-000010-sJpO9KMY: one active Sump per window", () => {
     const a = catalog.recordConnect(remote);
     active.set(1, a.id);
     expect(active.open(2)).toBe(a.id);
-    expect(active.describe(2)).toEqual({ id: a.id, name: "ops@box", kind: "remote" });
+    expect(active.describe(2)).toEqual({ id: a.id, name: "ops@box", kind: "remote", host: "box" });
   });
 
   it("changes only the window it is told to", () => {
@@ -84,7 +117,12 @@ describe("br-SUMP-000010-sJpO9KMY: one active Sump per window", () => {
         { sender: { id: 7 } },
         message,
       );
-    expect(await ask("sump:active")).toEqual({ id: LOCAL_ID, name: "This machine", kind: "local" });
+    expect(await ask("sump:active")).toEqual({
+      id: LOCAL_ID,
+      name: "This machine",
+      kind: "local",
+      host: "localhost",
+    });
     expect(await ask("sump:request", { method: "GET", path: "/health" })).toEqual({
       ok: true,
       value: { url: "/health" },

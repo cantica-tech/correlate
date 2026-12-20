@@ -24,6 +24,8 @@ export const SUMP_STATES_CHANNEL = "sump:states";
 
 /** The channel each lifecycle change is pushed to every window on. */
 export const SUMP_STATE_EVENT = "sump:state";
+/** Sent to a window when its active Sump changes: `{ id, name, kind }` or null (BUG-000109-sJpO9KMY). */
+export const SUMP_ACTIVE_EVENT = "sump:activeChanged";
 
 /**
  * Tell the lifecycle what a call's outcome says about the Sump

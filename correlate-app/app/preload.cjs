@@ -42,6 +42,7 @@ const SUMP_REQUEST_CHANNEL = "sump:request";
 const SUMP_ACTIVE_CHANNEL = "sump:active";
 const SUMP_STATES_CHANNEL = "sump:states";
 const SUMP_STATE_EVENT = "sump:state";
+const SUMP_ACTIVE_EVENT = "sump:activeChanged";
 /** Must match the channels in `main/src/provision/ipc.ts`. */
 const PLAN_CHANNEL = "sump:plan";
 const PROVISION_LOCAL_CHANNEL = "sump:provisionLocal";
@@ -193,6 +194,12 @@ contextBridge.exposeInMainWorld("correlate", {
       const handler = (_event, record) => listener(record);
       ipcRenderer.on(SUMP_STATE_EVENT, handler);
       return () => ipcRenderer.removeListener(SUMP_STATE_EVENT, handler);
+    },
+    /** Hear this window's active Sump change (`{ id, name, kind }` or null); returns the stop. */
+    onActive: (listener) => {
+      const handler = (_event, sump) => listener(sump);
+      ipcRenderer.on(SUMP_ACTIVE_EVENT, handler);
+      return () => ipcRenderer.removeListener(SUMP_ACTIVE_EVENT, handler);
     },
     /** What the Add Sump flow offers: `{ firstRun, docker, offers }`. */
     plan: () => ipcRenderer.invoke(PLAN_CHANNEL),

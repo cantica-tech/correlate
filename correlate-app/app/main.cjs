@@ -24,6 +24,7 @@ const {
   nativeTheme,
   safeStorage,
   shell,
+  webContents,
 } = require("electron");
 const path = require("node:path");
 const {
@@ -48,6 +49,7 @@ const {
   nativeMenuTemplate,
   Notifications,
   notifyLifecycle,
+  SUMP_ACTIVE_EVENT,
   SUMP_STATE_EVENT,
   configuredSumps,
   OPEN_FILES_EVENT,
@@ -375,6 +377,14 @@ app.whenReady().then(() => {
   // untouched and the app runs without it (br-SUMP-000001).
   const catalog = openCatalog(process.env);
   activeSumps = new ActiveSumps(catalog);
+  // A window whose Sump changes (provisioning, Switch, an uninstall moving it)
+  // is told, so its status bar follows (BUG-000109).
+  activeSumps.subscribe((windowId) => {
+    const contents = webContents.fromId(windowId);
+    if (contents && !contents.isDestroyed()) {
+      contents.send(SUMP_ACTIVE_EVENT, activeSumps.describe(windowId));
+    }
+  });
   // Every Sump's lifecycle state, held here only; windows are told of each
   // change and can only read it (br-SUMP-000011).
   const lifecycle = new Lifecycle(catalog);

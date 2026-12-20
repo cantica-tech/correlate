@@ -212,6 +212,14 @@ export function ChartBlock({
   onViewState,
 }: ChartBlockProps) {
   const [stream, setStream] = useState<Stream | null>(null);
+  // The machine the window's Sump runs on, for its own-host stream's title
+  // (BUG-000110-sJpO9KMY); followed as the window moves (BUG-000109).
+  const [sumpHost, setSumpHost] = useState<string | null>(null);
+  useEffect(() => {
+    const hostOf = (a: { host?: string } | null | undefined) => setSumpHost(a?.host ?? null);
+    void bridge.sump.active?.().then(hostOf);
+    return bridge.sump.onActive?.(hostOf);
+  }, [bridge]);
   const [containers, setContainers] = useState<string[]>([]);
   const [slots, setSlots] = useState<SlotMap>({});
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
@@ -497,14 +505,16 @@ export function ChartBlock({
           request: bridge.sump.request,
           stream: stream.id,
           containers: shownNames,
-          host: hostShown ? { label: hostTitle(stream).replace(/^Host telemetry — /, "") } : null,
+          host: hostShown
+            ? { label: hostTitle(stream, sumpHost).replace(/^Host telemetry — /, "") }
+            : null,
           view: currentView(),
         },
         t,
         options,
       );
     },
-    [bridge, stream, shownNames, hostShown, currentView],
+    [bridge, stream, shownNames, hostShown, currentView, sumpHost],
   );
   const saveSnapshot = useCallback(
     (snapshot: { name: string; content: string; kind: "txt" | "json" }) => {
@@ -713,7 +723,7 @@ export function ChartBlock({
           <div id="host-block" className="graph-block">
             <div id="host-head">
               <span id="host-title" className="panel-head-title">
-                {hostTitle(stream)}
+                {hostTitle(stream, sumpHost)}
               </span>
               <div className="panel-head-right">
                 <button
@@ -735,7 +745,7 @@ export function ChartBlock({
               lines={HOST_LINES}
               data={hostData}
               hidden={!hostOpen || hostLoading}
-              label={hostTitle(stream)}
+              label={hostTitle(stream, sumpHost)}
               {...strips}
             />
             <div id="host-loading" className="muted" hidden={!(hostOpen && hostLoading)}>

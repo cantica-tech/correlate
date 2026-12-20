@@ -740,9 +740,13 @@ export interface ShellBridge {
     setLastStream(choice: { sump: string; stream: string }): Promise<{ ok: boolean }>;
   };
   sump: {
-    active(): Promise<{ id: string; name: string; kind: string } | null>;
+    active(): Promise<{ id: string; name: string; kind: string; host?: string } | null>;
     states(): Promise<StateRecord[]>;
     onState(listener: (record: StateRecord) => void): () => void;
+    /** Hear this window's active Sump change (BUG-000109-sJpO9KMY); returns the stop. */
+    onActive?(
+      listener: (sump: { id: string; name: string; kind: string; host?: string } | null) => void,
+    ): () => void;
     list(): Promise<ListedSump[]>;
     switchTo(target: { id: string }): Promise<SwitchResult>;
     /** Provision a Sump on a host over SSH (REQ-000058-sJpO9KMY). */

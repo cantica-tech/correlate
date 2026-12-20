@@ -12,11 +12,28 @@ export interface ActiveSump {
   id: string;
   name: string;
   kind: "local" | "remote";
+  /**
+   * The machine the Sump runs on: "localhost" for the local Sump, else its
+   * SSH target's host (BUG-000110-sJpO9KMY), what its own-host stream is
+   * titled with.
+   */
+  host: string;
 }
+
+/** The host part of an SSH target (`user@host`, `[v6]`, or `host`). */
+export function sshHost(target: string | undefined): string {
+  const t = target ?? "";
+  return t.slice(t.lastIndexOf("@") + 1).replace(/^\[|\]$/g, "");
+}
+
+/** Hears a window's active Sump change: its new Sump id, or `null` for none. */
+export type ActiveListener = (windowId: number, sumpId: string | null) => void;
 
 export class ActiveSumps {
   /** Each window's Sump; `null` for a window on none (after an uninstall). */
   private readonly byWindow = new Map<number, string | null>();
+  /** Who is told when a window's Sump changes (BUG-000109-sJpO9KMY). */
+  private readonly listeners = new Set<ActiveListener>();
 
   constructor(private readonly catalog?: Catalog) {}
 
@@ -35,7 +52,25 @@ export class ActiveSumps {
 
   /** Put a window on no Sump (its Sump was uninstalled and none other answers). */
   clear(windowId: number): void {
-    this.byWindow.set(windowId, null);
+    this.change(windowId, null);
+  }
+
+  /**
+   * Hear every change of a window's active Sump made by `set` or `clear`
+   * (provisioning, Switch, an uninstall moving the window), so the window
+   * reads its Sump again (BUG-000109-sJpO9KMY). Returns the unsubscribe.
+   */
+  subscribe(listener: ActiveListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Put `windowId` on `sumpId`, telling the listeners if that changed it. */
+  private change(windowId: number, sumpId: string | null): void {
+    const before = this.byWindow.get(windowId);
+    this.byWindow.set(windowId, sumpId);
+    if (before === sumpId) return;
+    for (const listener of this.listeners) listener(windowId, sumpId);
   }
 
   /** The windows whose active Sump is `sumpId`. */
@@ -75,7 +110,7 @@ export class ActiveSumps {
     if (entry?.kind === "child") {
       throw new Error(`${entry.name} is a sub-Sump: its data is its parent's; choose the parent`);
     }
-    this.byWindow.set(windowId, sumpId);
+    this.change(windowId, sumpId);
     if (entry) this.catalog?.setLastActive(sumpId);
   }
 
@@ -85,7 +120,10 @@ export class ActiveSumps {
     if (id === undefined || id === null) return null;
     const entry = this.catalog?.get(id);
     if (entry?.kind === "child") return null;
-    if (entry) return { id, name: entry.name, kind: entry.kind };
-    return id === LOCAL_ID ? { id, name: "This machine", kind: "local" } : null;
+    if (entry) {
+      const host = entry.kind === "local" ? "localhost" : sshHost(entry.sshTarget) || entry.name;
+      return { id, name: entry.name, kind: entry.kind, host };
+    }
+    return id === LOCAL_ID ? { id, name: "This machine", kind: "local", host: "localhost" } : null;
   }
 }
