@@ -59,6 +59,7 @@ const {
   readMarker,
   openCatalog,
   openVault,
+  vaultSafeStorage,
   registerMenuIpc,
   registerOpenIpc,
   registerAnalysisIpc,
@@ -366,7 +367,8 @@ app.whenReady().then(() => {
   // A refused token is renewed by logging in with the vault's SSH key
   // (br-CONN-000007).
   const tokens = new SessionTokens();
-  const vault = openVault(app.getPath("userData"), safeStorage);
+  // `CORRELATE_SAFE_STORAGE=off`: a passphrase vault, the keychain never asked (BUG-000108).
+  const vault = openVault(app.getPath("userData"), vaultSafeStorage(safeStorage));
   // Its passphrase from the window where safe storage cannot be used (BUG-000104).
   registerVaultIpc(ipcMain, vault);
   // The instance catalog, ~/.correlate/catalog.db; a corrupt one is left

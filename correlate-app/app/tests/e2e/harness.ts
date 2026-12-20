@@ -45,6 +45,9 @@ export function appEnv(home: string): Record<string, string> {
   // it follows CI's XDG_CONFIG_HOME; two apps started at once would also share
   // one lock, and the second quit (BUG-000101-sJpO9KMY).
   env.CORRELATE_USER_DATA = path.join(home, "user-data");
+  // On macOS, asking the keychain with HOME moved blocks the app for good:
+  // its vault is a passphrase vault there, as on Linux CI (BUG-000108-sJpO9KMY).
+  if (process.platform === "darwin") env.CORRELATE_SAFE_STORAGE = "off";
   delete env.ELECTRON_RUN_AS_NODE;
   return env;
 }

@@ -163,13 +163,28 @@ export function openCatalog(
 }
 
 /**
+ * The safe storage the vault is given: none when `CORRELATE_SAFE_STORAGE` is
+ * `off`, so the vault is a passphrase vault and the system's keychain is never
+ * asked (BUG-000108-sJpO9KMY). The e2e tests set it on macOS, where asking the
+ * keychain with `HOME` moved blocks the app for good; a user may set it to
+ * keep the keys under a passphrase of theirs. A vault already made with safe
+ * storage cannot be read while it is off.
+ */
+export function vaultSafeStorage(
+  safeStorage: SafeStorageLike,
+  env: Record<string, string | undefined> = process.env,
+): SafeStorageLike | undefined {
+  return env.CORRELATE_SAFE_STORAGE === "off" ? undefined : safeStorage;
+}
+
+/**
  * Open the vault in `userData/vault`. Only its metadata is read: safe
  * storage (the keychain) is not touched until a key is stored or read. A
  * corrupt vault is reported and left as is; the app then runs without one.
  */
 export function openVault(
   userData: string,
-  safeStorage: SafeStorageLike,
+  safeStorage: SafeStorageLike | undefined,
   logger: VaultLogger = console,
 ): Vault | undefined {
   try {

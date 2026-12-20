@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Catalog } from "../catalog/catalog.js";
-import { configuredSumps, openVault, startForwards } from "../index.js";
+import { configuredSumps, openVault, startForwards, vaultSafeStorage } from "../index.js";
 import type { Forwards, ForwardTarget } from "../sump/forward.js";
 import { Vault } from "../vault/vault.js";
 
@@ -47,6 +47,19 @@ describe("br-VAULT-000001-sJpO9KMY: the app's vault", () => {
     });
     expect(vault).toBeUndefined();
     expect(warnings[0]).toContain("unreadable");
+  });
+
+  it("BUG-000108-sJpO9KMY: with CORRELATE_SAFE_STORAGE=off, a passphrase vault that never asks the keychain", () => {
+    expect(vaultSafeStorage(noSafeStorage, { CORRELATE_SAFE_STORAGE: "off" })).toBeUndefined();
+    expect(vaultSafeStorage(noSafeStorage, {})).toBe(noSafeStorage);
+    expect(vaultSafeStorage(noSafeStorage, { CORRELATE_SAFE_STORAGE: "on" })).toBe(noSafeStorage);
+    userData = mkdtempSync(path.join(tmpdir(), "user-data-"));
+    const vault = openVault(
+      userData,
+      vaultSafeStorage(noSafeStorage, { CORRELATE_SAFE_STORAGE: "off" }),
+    );
+    expect(vault?.needsPassphrase()).toBe(true);
+    expect(touched).toEqual([]);
   });
 });
 
