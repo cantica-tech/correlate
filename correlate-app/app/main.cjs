@@ -124,6 +124,7 @@ const {
   aboutText,
   request,
   registerPromoteIpc,
+  PROMOTE_TIMEOUT_MS,
   identityPublicKey,
   joinChild,
   ChildReports,
