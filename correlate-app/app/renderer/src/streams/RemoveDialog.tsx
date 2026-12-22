@@ -1,9 +1,10 @@
 /**
  * Remove Data Stream… (REQ-000027-sJpO9KMY Requirement 4): cttc's
- * `#dlg-remove-daemon` (`index.html:380-391` at d8a444b). Pick a stream over
- * SSH; Delete has the Sump stop its collection and forget it
- * (br-STREAM-000004-sJpO9KMY); its records stay. "Self" is not offered: it is
- * detected, and only closed.
+ * `#dlg-remove-daemon` (`index.html:380-391` at d8a444b). Pick a stream, over
+ * SSH or from log-sump (BUG-000114-sJpO9KMY); Delete has the Sump stop its
+ * collection and forget it (br-STREAM-000004-sJpO9KMY); its records stay.
+ * "Self" is not offered: it is detected, and only closed. Opened from a
+ * stream's node, that stream is already chosen (FR-000264-sJpO9KMY).
  */
 import { useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
@@ -18,10 +19,22 @@ export interface RemoveDialogProps {
   onClose: () => void;
   /** Called after a removal, for the pill to read the streams again. */
   onRemoved?: () => void;
+  /** The stream chosen on opening (a stream node's Remove…), when listed. */
+  stream?: string | null;
+}
+
+/** What the dialog offers: every stream the Sump can forget, "self" aside. */
+export function removable(streams: Stream[]): Stream[] {
+  return streams.filter((s) => s.kind !== "self");
+}
+
+/** A stream's line in the list: its label, and its kind where not SSH. */
+export function removeLabel(stream: Stream): string {
+  return stream.kind === "logsump" ? `${stream.label} (log-sump)` : stream.label;
 }
 
 /** The Remove dialog. */
-export function RemoveDialog({ bridge, open, onClose, onRemoved }: RemoveDialogProps) {
+export function RemoveDialog({ bridge, open, onClose, onRemoved, stream }: RemoveDialogProps) {
   const confirmAbandon = useConfirmAbandon();
   const [streams, setStreams] = useState<Stream[]>([]);
   const [chosen, setChosen] = useState("");
@@ -33,25 +46,27 @@ export function RemoveDialog({ bridge, open, onClose, onRemoved }: RemoveDialogP
     setChosen("");
     setStatus("");
     void listStreams(bridge.sump.request).then((r) => {
-      if (r.ok) setStreams(r.value.filter((s) => s.kind === "ssh"));
-      else setStatus(r.message);
+      if (!r.ok) return setStatus(r.message);
+      const offered = removable(r.value);
+      setStreams(offered);
+      if (stream && offered.some((s) => s.id === stream)) setChosen(stream);
     });
-  }, [open, bridge]);
+  }, [open, bridge, stream]);
 
   const remove = async () => {
-    const stream = streams.find((s) => s.id === chosen);
-    if (!stream) return;
+    const picked = streams.find((s) => s.id === chosen);
+    if (!picked) return;
     // Removing the recording's stream abandons it (REQ-000039-sJpO9KMY).
     const go = await confirmAbandon(
-      `Removing data stream ${stream.label}`,
-      (recording) => recording.target?.stream === stream.id,
+      `Removing data stream ${picked.label}`,
+      (recording) => recording.target?.stream === picked.id,
     );
     if (!go) return;
     setBusy(true);
-    const r = await removeStream(bridge.sump.request, stream.id);
+    const r = await removeStream(bridge.sump.request, picked.id);
     setBusy(false);
     if (!r.ok) return setStatus(r.message);
-    void bridge.status.add(`Removed data stream ${stream.label}; its collection stopped`);
+    void bridge.status.add(`Removed data stream ${picked.label}; its collection stopped`);
     onRemoved?.();
     onClose();
   };
@@ -97,7 +112,7 @@ export function RemoveDialog({ bridge, open, onClose, onRemoved }: RemoveDialogP
           <option value="">— pick a data stream to remove —</option>
           {streams.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.label}
+              {removeLabel(s)}
             </option>
           ))}
         </select>

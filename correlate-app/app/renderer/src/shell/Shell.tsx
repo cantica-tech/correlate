@@ -91,7 +91,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [statusBar, setStatusBar] = useState(true);
   const [live, setLive] = useState<LiveSettings | null>(null);
   const [streams, setStreams] = useState<"new" | "edit" | null>(null);
-  const [removing, setRemoving] = useState(false);
+  /** Remove Data Stream… open, and the stream it was asked for, if any. */
+  const [removing, setRemoving] = useState<false | { stream?: string }>(false);
   const [promoting, setPromoting] = useState(false);
   const [newSump, setNewSump] = useState(false);
   /** Sump Templates… (REQ-000115-sJpO9KMY). */
@@ -581,7 +582,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         setChartCommand((c) => ({ kind: "snapshot", seq: (c?.seq ?? 0) + 1 }));
       if (name === "new-data-stream") setStreams("new");
       if (name === "edit-data-streams") setStreams("edit");
-      if (name === "remove-data-stream") setRemoving(true);
+      if (name === "remove-data-stream") setRemoving({ stream: target.stream });
       if (name === "promote-data-stream") setPromoting(true);
       if (name === "create-event" || name === "edit-events" || name === "edit-event")
         void bridge.stream?.active().then(setActiveStream);
@@ -622,7 +623,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (target) return void runNode(name, target);
       if (name === "new-data-stream") setStreams("new");
       if (name === "edit-data-streams") setStreams("edit");
-      if (name === "remove-data-stream") setRemoving(true);
+      if (name === "remove-data-stream") setRemoving({});
       if (name === "new-sump") setNewSump(true);
       if (name === "create-event" || name === "edit-events") {
         void bridge.stream?.active().then(setActiveStream);
@@ -1019,7 +1020,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       />
       <RemoveDialog
         bridge={bridge}
-        open={removing}
+        open={removing !== false}
+        stream={removing ? removing.stream : undefined}
         onClose={() => setRemoving(false)}
         onRemoved={streamsChanged}
       />

@@ -13,7 +13,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHARTS_EVERY_MS } from "../../charts/ChartBlock.js";
-import type { ShellBridge, TabView, WorkspaceView } from "../bridge.js";
+import type { ShellBridge, SidebarTarget, TabView, WorkspaceView } from "../bridge.js";
 import { Shell } from "../Shell.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -58,6 +58,8 @@ interface Fake {
   fileAsked: string[];
   captured: unknown[];
   added: string[][];
+  /** Run a sidebar action, as the tree's menus do through the main process. */
+  run: (name: string, target?: SidebarTarget) => void;
 }
 
 /** The capture the fake main process writes, and its range. */
@@ -69,12 +71,13 @@ const CAPTURED_TO = Date.parse("2026-12-16T09:57:00Z");
  * A bridge on a window with tabs A (active) and B. A namespace's method the
  * test does not give answers nothing (or, for `on…`, subscribes to nothing).
  */
-function fakeBridge(options: { withFiles?: boolean } = {}): Fake {
+function fakeBridge(options: { withFiles?: boolean; streams?: object[] } = {}): Fake {
   const asked: Fake["asked"] = [];
   const said: string[] = [];
   const fileAsked: string[] = [];
   const captured: unknown[] = [];
   const added: string[][] = [];
+  let run: Fake["run"] = () => {};
   let windowSump: string | null = null;
   let view: WorkspaceView = {
     mode: "writable",
@@ -110,6 +113,10 @@ function fakeBridge(options: { withFiles?: boolean } = {}): Fake {
     theme: loose({ get: async () => "system" }),
     sidebar: loose({
       get: async () => ({ dock: "left", lastDock: "left", width: 240, collapsed: true }),
+      onRun: (listener: Fake["run"]) => {
+        run = listener;
+        return () => {};
+      },
     }),
     status: loose({
       add: async (text: string) => {
@@ -129,7 +136,8 @@ function fakeBridge(options: { withFiles?: boolean } = {}): Fake {
       states: async () => [],
       request: async (message: { path: string }) => {
         asked.push({ sump: windowSump, path: message.path });
-        if (message.path === "/streams") return { ok: true, value: { streams: [stream] } };
+        if (message.path === "/streams")
+          return { ok: true, value: { streams: [stream, ...(options.streams ?? [])] } };
         if (message.path === "/records/buckets") return { ok: true, value: { values: [1, 2] } };
         if (message.path === "/records/range") return { ok: true, value: { from: null, to: null } };
         // The log panels: no rows.
@@ -208,7 +216,7 @@ function fakeBridge(options: { withFiles?: boolean } = {}): Fake {
       },
     });
   }
-  return { bridge, asked, said, fileAsked, captured, added };
+  return { bridge, asked, said, fileAsked, captured, added, run: (n, t) => run(n, t) };
 }
 
 let host: HTMLDivElement;
@@ -343,5 +351,34 @@ describe("TEST-000353-sJpO9KMY: a capture is shown, and the shown file's snapsho
     expect(snap?.slices[0].services.find((s: { name: string }) => s.name === "web")?.cpu).toBe(42);
     expect(fake.fileAsked).toContain("/records/buckets");
     expect(fake.asked).toEqual([]);
+  });
+});
+
+describe("BUG-000114-sJpO9KMY: Remove Data Stream… on a stream's node", () => {
+  it("opens the dialog with that stream chosen; the pill's opens it with none", async () => {
+    const lab = { id: "ssh:ops@lab:22", kind: "ssh", label: "ops@lab" };
+    const relay = { id: "logsump:http://lab:18080:dh-1", kind: "logsump", label: "relay" };
+    const fake = fakeBridge({ streams: [lab, relay] });
+    await act(async () => {
+      root.render(<Shell bridge={fake.bridge} />);
+    });
+    await settle();
+    const select = () => document.querySelector<HTMLSelectElement>("#remove-daemon-select");
+    const del = () => document.querySelector<HTMLButtonElement>("#dlg-remove-daemon-delete");
+
+    await act(async () => fake.run("remove-data-stream", { sump: "sump-A", stream: relay.id }));
+    await settle();
+    expect(document.querySelector("#dlg-remove-daemon")?.hasAttribute("open")).toBe(true);
+    expect(select()?.value).toBe(relay.id);
+    expect(del()?.disabled).toBe(false);
+
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("#dlg-remove-daemon-close")?.click(),
+    );
+    await settle();
+    await act(async () => fake.run("remove-data-stream"));
+    await settle();
+    expect(select()?.value).toBe("");
+    expect(del()?.disabled).toBe(true);
   });
 });
