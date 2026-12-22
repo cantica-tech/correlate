@@ -27,6 +27,7 @@ import asyncio
 import json
 import logging
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import NamedTuple
@@ -194,10 +195,21 @@ class Collection:
         await self._sink(json.dumps(record).encode())
 
     async def _follow(self, stream_id: str, kind: str, name: str) -> None:
+        """Follow one container's (or service's) log into the Sump, from now on,
+        reconnecting from its last line's time whenever `docker logs -f` ends.
+
+        Docker's `--since` includes the lines at that very time (to the
+        microsecond the follower keeps), so a reconnection is given again the
+        lines already stored at it: those are skipped, each line stored once
+        (br-STREAM-000014-sJpO9KMY, BUG-000112-sJpO9KMY), while a line of that
+        same time not read before is still stored."""
         since = self._now().isoformat()
+        # The lines stored at `since`, by (stream, text): what a reconnection repeats.
+        at_since: Counter[tuple[str, str]] = Counter()
         while True:
             transport = self._transport_for(stream_id)
             if transport is not None:
+                replayed, replayed_at = Counter(at_since), since
                 if kind == "service":
                     args = ["docker", "service", "logs", "-f", "--timestamps", "--raw"]
                 else:
@@ -218,7 +230,13 @@ class Collection:
                                 )
                                 continue
                             ts, text = parsed
-                            since = ts
+                            key = (line.stream, text)
+                            if ts == replayed_at and replayed[key] > 0:
+                                replayed[key] -= 1
+                                continue
+                            if ts != since:
+                                since, at_since = ts, Counter()
+                            at_since[key] += 1
                             await self._store(
                                 {
                                     "kind": "log",

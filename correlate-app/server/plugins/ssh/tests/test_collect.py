@@ -164,6 +164,54 @@ async def test_a_follower_that_ends_is_retried_from_its_last_line() -> None:
     assert docker.streamed[1][5] == "2026-11-21T18:00:05.000000+00:00"
 
 
+async def test_a_reconnected_follower_stores_each_line_once() -> None:
+    """BUG-000112-sJpO9KMY, br-STREAM-000014-sJpO9KMY: Docker's `--since`
+    includes lines at that very time, so a follower that reconnects from its
+    last line's time is given that line (and any of the same microsecond)
+    again; each is stored once, and a new line of that microsecond still is."""
+    first = [
+        "2026-11-21T18:00:05.123456700Z A",
+        "2026-11-21T18:00:05.123456900Z B",
+    ]
+    # Written after the first session ended: D in B's microsecond, then C.
+    later = [*first, "2026-11-21T18:00:05.123456950Z D", "2026-11-21T18:00:06.000000000Z C"]
+
+    class Replaying(FakeDocker):
+        """`docker logs -f --since S`: every line at S or after, as Docker does;
+        the first session ends after its lines, the second stays open."""
+
+        @contextlib.asynccontextmanager
+        async def stream_lines(self, args):
+            self.streamed.append(list(args))
+            since = datetime.fromisoformat(args[args.index("--since") + 1])
+            session = len(self.streamed)
+
+            async def lines():
+                for line in first if session == 1 else later:
+                    parsed = split_timestamp(line)
+                    assert parsed is not None
+                    if datetime.fromisoformat(parsed[0]) >= since:
+                        yield StreamLine("stdout", line)
+                if session > 1:
+                    await asyncio.sleep(3600)
+
+            yield lines()
+
+    stored: list[str] = []
+
+    async def sink(raw: bytes) -> bool:
+        stored.append(json.loads(raw)["text"])
+        return True
+
+    docker = Replaying()
+    collection = Collection(sink, lambda _id: docker, retry_after=0.01, now=lambda: NOW)
+    collection.apply("self", Followed(["web"], []))
+    await asyncio.sleep(0.05)
+    await collection.stop()
+    assert len(docker.streamed) == 2
+    assert stored == ["A", "B", "D", "C"]
+
+
 async def test_waits_while_a_stream_cannot_be_reached() -> None:
     async def sink(raw: bytes) -> bool:
         return True
