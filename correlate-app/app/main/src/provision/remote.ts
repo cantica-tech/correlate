@@ -380,6 +380,8 @@ export async function provisionRemote(
   ctx.lifecycle.provision(id, `provisioning on ${details.sshTarget}`);
   let imported = false;
   let started = false;
+  /** Whether this install made the host's folder: only then is it removed on failure. */
+  let madeDir = false;
   let shell: RemoteShell | undefined;
   let sshKey: KeyObject | undefined;
   try {
@@ -410,7 +412,12 @@ export async function provisionRemote(
         composeCheck.timedOut ? "timed out" : composeMissing(`on ${host}`),
       );
     }
-    await must(shell, "prepare the host", `mkdir -p ${REMOTE_DIR} && chmod 700 ${REMOTE_DIR}`);
+    const prepared = await must(
+      shell,
+      "prepare the host",
+      `if [ -e ${REMOTE_DIR} ]; then echo there; fi; mkdir -p ${REMOTE_DIR} && chmod 700 ${REMOTE_DIR}`,
+    );
+    madeDir = prepared.stdout.trim() !== "there";
     // The image first: the socket's group is read with it (REQ-000024-sJpO9KMY).
     // A local image file is loaded on the host, and its image is the one run
     // (FEAT-000060-sJpO9KMY); otherwise the host has it or pulls it.
@@ -517,7 +524,10 @@ export async function provisionRemote(
     ctx.forwards?.stop(id);
     ctx.pending.delete(id);
     ctx.tokens.forget(id);
-    if (started) {
+    // Nothing this install made stays on the host (br-SUMP-000007-sJpO9KMY):
+    // its containers, and, when it made the folder, its data volume and folder.
+    // A folder that was there before, and what is in it, is left alone.
+    if (started || madeDir) {
       const cleanup =
         shell ??
         (sshKey
@@ -528,7 +538,11 @@ export async function provisionRemote(
               key: sshKey,
             }).catch(() => undefined)
           : undefined);
-      await cleanup?.exec(`${composeCommand} down`, { timeoutMs: 120_000 });
+      if (started)
+        await cleanup?.exec(`${composeCommand} down${madeDir ? " -v" : ""}`, {
+          timeoutMs: 120_000,
+        });
+      if (madeDir) await cleanup?.exec(`rm -rf ${REMOTE_DIR}`, { timeoutMs: 60_000 });
       if (cleanup !== shell) cleanup?.close();
     }
     if (imported) ctx.vault?.remove(sshKeyId);

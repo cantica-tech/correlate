@@ -109,7 +109,9 @@ describe("REQ-000014-sJpO9KMY: provisioning on a host over SSH", () => {
     const run = host.commands.map((c) => c.command);
     expect(run[0]).toBe("docker version --format '{{.Server.Version}}'");
     expect(run[1]).toBe("docker compose version");
-    expect(run[2]).toBe("mkdir -p ~/.correlate-sump && chmod 700 ~/.correlate-sump");
+    expect(run[2]).toBe(
+      "if [ -e ~/.correlate-sump ]; then echo there; fi; mkdir -p ~/.correlate-sump && chmod 700 ~/.correlate-sump",
+    );
     expect(run[3]).toBe(
       "docker image inspect 'correlate-sump:dev' >/dev/null 2>&1 || docker pull 'correlate-sump:dev'",
     );
@@ -216,17 +218,48 @@ describe("br-SUMP-000007-sJpO9KMY: a failed remote provisioning leaves nothing b
     expect(ctx.pending.size).toBe(0);
     expect(ctx.active?.get(1)).toBe("local");
     expect(host.closed()).toBe(1);
-    // Nothing was started before the compose file: nothing to take down.
-    const before = [
-      "check Docker on the host",
-      "check Docker Compose on the host",
-      "find the Docker socket's group",
-    ];
-    if (!before.includes(step)) {
-      expect(host.commands.at(-1)?.command).toMatch(/ down$/);
+    // Nothing it made stays on the host (BUG-000116-sJpO9KMY): before the
+    // folder, nothing to remove; before the Sump started, the folder; after,
+    // its containers and data volume (`down -v`), then the folder.
+    const run = host.commands.map((c) => c.command);
+    const checks = ["check Docker on the host", "check Docker Compose on the host"];
+    if (checks.includes(step)) {
+      expect(run.some((c) => c.includes("mkdir") || c.startsWith("rm "))).toBe(false);
+    } else if (step === "find the Docker socket's group") {
+      expect(run.some((c) => c.endsWith(" up -d") || c.includes(" down"))).toBe(false);
+      expect(run.at(-1)).toBe("rm -rf ~/.correlate-sump");
     } else {
-      expect(host.commands.some((c) => c.command.endsWith(" up -d"))).toBe(false);
+      expect(run.slice(-2)).toEqual([
+        "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump down -v",
+        "rm -rf ~/.correlate-sump",
+      ]);
     }
+  });
+
+  it("BUG-000116-sJpO9KMY: an image the host cannot get leaves no folder", async () => {
+    const host = fakeHost((c) =>
+      c.includes("docker pull") ? fail("pull access denied") : healthyHost(c),
+    );
+    const result = await provisionRemote(context(host.connect), details, {
+      image: { kind: "registry", ref: "ghcr.io/example/none:1" },
+    });
+    expect(result).toMatchObject({ ok: false, step: "get the Sump's image" });
+    expect(host.commands.at(-1)?.command).toBe("rm -rf ~/.correlate-sump");
+  });
+
+  it("BUG-000116-sJpO9KMY: a folder that was there before is left as it was", async () => {
+    const host = fakeHost((c) => {
+      if (c.startsWith("if [ -e ~/.correlate-sump ]")) return ok("there\n");
+      return c.includes("set-owner") ? fail("alice already owns this Sump") : healthyHost(c);
+    });
+    const result = await provisionRemote(context(host.connect), details);
+    expect(result).toMatchObject({ ok: false, step: "make you its owner" });
+    const run = host.commands.map((c) => c.command);
+    // Its containers taken down as before; no data volume, no folder removed.
+    expect(run.at(-1)).toBe(
+      "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump down",
+    );
+    expect(run.some((c) => c.startsWith("rm "))).toBe(false);
   });
 
   it("BUG-000115-sJpO9KMY: without Docker Compose, says so plainly and changes nothing", async () => {

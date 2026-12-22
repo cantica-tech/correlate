@@ -166,7 +166,11 @@ describe("br-SUMP-000007-sJpO9KMY: a remote Sump's first connect", () => {
     expect(ctx.vault?.has(sshKeyIdFor(record?.id as string))).toBe(false);
     expect(catalog.list({ retired: true })).toEqual([]);
     expect(ctx.active?.get(1)).toBe("local");
-    expect(host.commands.at(-1)).toMatch(/ down$/);
+    // Nothing stays on the host (br-SUMP-000007-sJpO9KMY, BUG-000116-sJpO9KMY).
+    expect(host.commands.slice(-2)).toEqual([
+      expect.stringMatching(/ down -v$/),
+      "rm -rf ~/.correlate-sump",
+    ]);
   }, 30_000);
 });
 
