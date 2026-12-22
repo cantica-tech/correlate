@@ -84,6 +84,29 @@ async def test_ssh_reports_a_refused_key_as_255(identity: SumpIdentity, ssh_serv
     assert "ssh connect failed" in result.stderr
 
 
+async def test_ssh_closes_a_connection_whose_key_was_refused(
+    identity: SumpIdentity, ssh_server, monkeypatch
+) -> None:
+    """BUG-000113-sJpO9KMY: a refused connection is closed at once, not left
+    for sshd to time out (where it holds one of its MaxStartups slots)."""
+    server = ssh_server(_docker({}), user="someone-else")
+    clients: list[paramiko.SSHClient] = []
+
+    class Kept(paramiko.SSHClient):
+        def __init__(self) -> None:
+            super().__init__()
+            clients.append(self)
+
+    monkeypatch.setattr(paramiko, "SSHClient", Kept)
+    transport = SSHTransport("127.0.0.1", "ops", port=server.port, identity=identity)
+    for _ in range(3):
+        assert (await transport.run(["uptime"])).returncode == SSH_FAILURE_RETURNCODE
+    async with transport.stream_lines(["uptime"]) as lines:
+        assert [line.text async for line in lines][0].startswith("ssh connect failed")
+    assert len(clients) == 4
+    assert all(client.get_transport() is None for client in clients)
+
+
 async def test_ssh_reports_an_unreachable_host_as_255(identity: SumpIdentity) -> None:
     transport = SSHTransport("127.0.0.1", "ops", port=1, identity=identity)
     result = await transport.run(["uptime"])

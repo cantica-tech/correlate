@@ -91,6 +91,16 @@ _SSH_POLL_INTERVAL_S = 0.5
 SSH_FAILURE_RETURNCODE = 255
 #: How long a connection may take.
 SSH_CONNECT_TIMEOUT_S = 10
+#: How a failure to connect (a host away, a key refused, a host key changed)
+#: begins its message: `run`'s stderr, or `stream_lines`' one stderr line.
+CONNECT_FAILED = "ssh connect failed"
+
+
+def connect_failed(text: str) -> bool:
+    """Whether a transport's message says it could not connect at all, as
+    opposed to a command that ran and failed."""
+    return text.startswith(CONNECT_FAILED)
+
 
 #: One connection at a time reads and writes `known_hosts`, so no recorded
 #: host key is lost to another connection's write.
@@ -161,6 +171,12 @@ class SSHTransport(Transport):
                     f"the host key of {self._host}:{self._port} changed "
                     f"({exc.key.get_name()} {exc.key.fingerprint}); refusing to connect"
                 ) from exc
+            except BaseException:
+                # A refused key or a timeout: paramiko keeps the TCP connection
+                # open, and sshd holds it unauthenticated until LoginGraceTime,
+                # filling its MaxStartups (BUG-000113-sJpO9KMY).
+                client.close()
+                raise
         return client
 
     def connect(self) -> paramiko.SSHClient:
@@ -192,7 +208,7 @@ class SSHTransport(Transport):
             client = self._connect()
         except Exception as exc:  # noqa: BLE001 -- reported, as a failed ssh process would
             return ExecResult(
-                returncode=SSH_FAILURE_RETURNCODE, stdout="", stderr=f"ssh connect failed: {exc}"
+                returncode=SSH_FAILURE_RETURNCODE, stdout="", stderr=f"{CONNECT_FAILED}: {exc}"
             )
         try:
             _stdin, stdout, stderr = client.exec_command(command)
@@ -227,7 +243,7 @@ class SSHTransport(Transport):
             try:
                 client = self._connect()
             except Exception as exc:  # noqa: BLE001 -- a stderr line, as a failed ssh would give
-                error_line = StreamLine(stream="stderr", text=f"ssh connect failed: {exc}")
+                error_line = StreamLine(stream="stderr", text=f"{CONNECT_FAILED}: {exc}")
                 loop.call_soon_threadsafe(queue.put_nowait, error_line)
                 loop.call_soon_threadsafe(queue.put_nowait, None)
                 return

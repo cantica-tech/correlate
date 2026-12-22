@@ -16,6 +16,12 @@ As cttc's gateway did, but in the Sump (decided in FEAT-000026-sJpO9KMY):
   `<stream>/__host__`; it starts and stops with the stream's collection and
   is tried again after 5 s when it ends.
 
+A stream's readers share one `HostGate` (br-STREAM-000015-sJpO9KMY): once a
+connection to the stream's host fails, none connects again until a single
+probe gets through, the probes 1 s apart, then twice as long each time up to
+5 minutes (replication's `Backoff`), so a host that refuses the Sump's key
+is not flooded with connections.
+
 `apply` makes one stream's running followers exactly its followed set
 (br-STREAM-000002-sJpO9KMY); other streams are untouched. Records go to the
 Sump's record store through its ingest adapter, `source` `<stream>/<name>`.
@@ -27,6 +33,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -34,7 +41,9 @@ from typing import NamedTuple
 
 from correlate_sump.transport import Transport
 from sump_plugin_ssh.host import BEGIN, END, host_record, parse_sample
+from sump_plugin_ssh.replication import Backoff
 from sump_plugin_ssh.streams import Followed
+from sump_plugin_ssh.transport import SSH_FAILURE_RETURNCODE, connect_failed
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +75,75 @@ class HostReader(NamedTuple):
 
 
 HostReaderFor = Callable[[str], Awaitable[HostReader | None]]
+#: Waits a number of seconds; `asyncio.sleep`, replaced in tests.
+Sleep = Callable[[float], Awaitable[None]]
+
+#: What a probe of a refusing host runs: the cheapest command that needs a
+#: connection.
+PROBE = ("true",)
+
+
+class HostGate:
+    """When a stream's readers may connect to its host (br-STREAM-000015-sJpO9KMY).
+
+    Open while connections get through. A reader whose connection fails
+    closes it (`failed`); then every reader waits in `admit`, where one at a
+    time, once the backoff has passed, probes the host with `PROBE`: a probe
+    that connects opens the gate for all, one that does not doubles the wait
+    (1 s up to 5 minutes, started over after a minute connected)."""
+
+    def __init__(self, name: str, clock: Callable[[], float], sleep: Sleep) -> None:
+        self._name = name
+        self._clock = clock
+        self._sleep = sleep
+        self._backoff = Backoff()
+        self._lock = asyncio.Lock()
+        self._next_at = 0.0
+        #: Whether the host's last connection failed and no probe got through since.
+        self.refused = False
+
+    async def admit(self, transport: Transport) -> None:
+        """Return once a reader may connect: at once while the gate is open,
+        else when a probe (this reader's or another's) got through."""
+        while self.refused:
+            async with self._lock:
+                if not self.refused:
+                    return
+                wait = self._next_at - self._clock()
+                if wait > 0:
+                    await self._sleep(wait)
+                    continue
+                result = await transport.run(list(PROBE))
+                if result.returncode == SSH_FAILURE_RETURNCODE and connect_failed(result.stderr):
+                    self._refuse(result.stderr)
+                else:
+                    self.connected()
+
+    def failed(self, reason: str) -> None:
+        """A reader's connection failed: close the gate, unless it already is
+        (the readers of one stream fail together; only probes double the wait)."""
+        if not self.refused:
+            self._refuse(reason)
+
+    def connected(self) -> None:
+        """A connection got through: open the gate."""
+        if self.refused:
+            logger.info("collection: %s answers again", self._name)
+        self.refused = False
+        self._backoff.succeeded(self._clock())
+
+    def _refuse(self, reason: str) -> None:
+        now = self._clock()
+        delay = self._backoff.failed(now)
+        self.refused = True
+        self._next_at = now + delay
+        logger.warning(
+            "collection: cannot connect to %s (%s); trying again in %.0f s",
+            self._name,
+            reason.strip()[:200],
+            delay,
+        )
+
 
 _TS = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d) ?(.*)$", re.S)
 _SIZE = re.compile(r"^\s*([\d.]+)\s*([A-Za-z]*)\s*$")
@@ -147,6 +225,8 @@ class Collection:
         retry_after: float = RETRY_AFTER_S,
         now: Callable[[], datetime] = _now,
         host_reader: HostReaderFor | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Sleep = asyncio.sleep,
     ) -> None:
         self._sink = sink
         self._transport_for = transport_for
@@ -154,6 +234,9 @@ class Collection:
         self._retry_after = retry_after
         self._now = now
         self._host_reader = host_reader
+        self._clock = clock
+        self._sleep = sleep
+        self._gates: dict[str, HostGate] = {}
         self._followed: dict[str, Followed] = {}
         self._tasks: dict[tuple[str, str, str], asyncio.Task[None]] = {}
 
@@ -174,6 +257,8 @@ class Collection:
         for key in sorted(mine - wanted):
             logger.info("collection: stop %s %s on %s", key[1], key[2] or "", stream_id)
             self._tasks.pop(key).cancel()
+        if not wanted:
+            self._gates.pop(stream_id, None)
         for key in sorted(wanted - mine):
             logger.info("collection: start %s %s on %s", key[1], key[2] or "", stream_id)
             if key[1] == "stats":
@@ -190,6 +275,12 @@ class Collection:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _gate(self, stream_id: str) -> HostGate:
+        """The stream's `HostGate`, shared by its readers."""
+        if stream_id not in self._gates:
+            self._gates[stream_id] = HostGate(stream_id, self._clock, self._sleep)
+        return self._gates[stream_id]
 
     async def _store(self, record: dict[str, object]) -> None:
         await self._sink(json.dumps(record).encode())
@@ -209,6 +300,8 @@ class Collection:
         while True:
             transport = self._transport_for(stream_id)
             if transport is not None:
+                gate = self._gate(stream_id)
+                await gate.admit(transport)
                 replayed, replayed_at = Counter(at_since), since
                 if kind == "service":
                     args = ["docker", "service", "logs", "-f", "--timestamps", "--raw"]
@@ -218,6 +311,10 @@ class Collection:
                 try:
                     async with transport.stream_lines(args) as lines:
                         async for line in lines:
+                            if line.stream == "stderr" and connect_failed(line.text):
+                                gate.failed(line.text)
+                                continue
+                            gate.connected()
                             parsed = split_timestamp(line.text)
                             if parsed is None:
                                 # Docker's own words (no such container, ...).
@@ -251,17 +348,25 @@ class Collection:
                     raise
                 except Exception as exc:  # noqa: BLE001 -- one follower never stops the others
                     logger.warning("collection: %s %s on %s failed: %s", kind, name, stream_id, exc)
-            await asyncio.sleep(self._retry_after)
+            await self._sleep(self._retry_after)
 
     async def _stats(self, stream_id: str) -> None:
         while True:
             transport = self._transport_for(stream_id)
             names = set(self._followed.get(stream_id, Followed()).containers)
             if transport is not None and names:
+                gate = self._gate(stream_id)
+                await gate.admit(transport)
                 try:
                     result = await transport.run(
                         ["docker", "stats", "--no-stream", "--format", "{{json .}}"]
                     )
+                    if result.returncode == SSH_FAILURE_RETURNCODE and connect_failed(
+                        result.stderr
+                    ):
+                        gate.failed(result.stderr)
+                    else:
+                        gate.connected()
                     if result.returncode != 0:
                         logger.warning(
                             "collection: stats on %s: %s", stream_id, result.stderr.strip()[:200]
@@ -278,7 +383,7 @@ class Collection:
                     raise
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("collection: stats on %s failed: %s", stream_id, exc)
-            await asyncio.sleep(self._stats_every)
+            await self._sleep(self._stats_every)
 
     async def _host(self, stream_id: str) -> None:
         """Read the stream's host until cancelled; a reader that ends is tried
@@ -288,6 +393,7 @@ class Collection:
             try:
                 reader = await self._host_reader(stream_id)
                 if reader is not None:
+                    await self._gate(stream_id).admit(reader.transport)
                     try:
                         await self._read_host(stream_id, reader)
                     finally:
@@ -297,7 +403,7 @@ class Collection:
                 raise
             except Exception as exc:  # noqa: BLE001 -- the host never stops the others
                 logger.warning("collection: host of %s failed: %s", stream_id, exc)
-            await asyncio.sleep(self._retry_after)
+            await self._sleep(self._retry_after)
 
     async def _clean_up(self, stream_id: str, reader: HostReader) -> None:
         """Run the reader's cleanup, if any, for at most 15 s; never raises."""
@@ -313,10 +419,15 @@ class Collection:
         """Store the reader's samples until its command ends, its CPU % from
         the second sample on."""
         previous = None
+        gate = self._gate(stream_id)
         async with reader.transport.stream_lines(reader.args) as lines:
             block: list[str] | None = None
             async for line in lines:
                 text = line.text.strip()
+                if line.stream == "stderr" and connect_failed(text):
+                    gate.failed(text)
+                    continue
+                gate.connected()
                 if line.stream == "stderr":
                     logger.warning("collection: host of %s: %s", stream_id, text[:200])
                 elif text == BEGIN:

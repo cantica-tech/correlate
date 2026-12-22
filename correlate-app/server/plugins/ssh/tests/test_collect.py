@@ -2,11 +2,19 @@
 
 import asyncio
 import contextlib
+import heapq
+import itertools
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from datetime import UTC, datetime
 
-from sump_plugin_ssh.collect import Collection, size_bytes, split_timestamp, stats_record
+from sump_plugin_ssh.collect import (
+    Collection,
+    HostReader,
+    size_bytes,
+    split_timestamp,
+    stats_record,
+)
 from sump_plugin_ssh.streams import Followed
 
 from correlate_sump.ingest import validate_record
@@ -221,3 +229,120 @@ async def test_waits_while_a_stream_cannot_be_reached() -> None:
     await asyncio.sleep(0.05)
     assert ("ssh:ops@gone:22", "container", "web") in collection.running()
     await collection.stop()
+
+
+class VirtualTime:
+    """A clock and a sleep for the collector: `run_until` wakes the sleepers in
+    time order, so minutes pass at once."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self._order = itertools.count()
+        self._sleepers: list[tuple[float, int, asyncio.Future[None]]] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        wake = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._sleepers, (self.now + seconds, next(self._order), wake))
+        await wake
+
+    async def run_until(self, end: float) -> None:
+        while True:
+            await _settle()
+            if not self._sleepers or self._sleepers[0][0] > end:
+                self.now = end
+                return
+            at, _, wake = heapq.heappop(self._sleepers)
+            self.now = max(self.now, at)
+            if not wake.done():
+                wake.set_result(None)
+
+
+class Refusing(FakeDocker):
+    """A host whose sshd refuses the Sump's key while `refuse` is set; each
+    connection's time is kept. Accepted, a log gives one line and ends."""
+
+    def __init__(self, time: VirtualTime) -> None:
+        super().__init__()
+        self.time = time
+        self.refuse = True
+        self.connections: list[float] = []
+
+    async def run(self, args: Sequence[str]) -> ExecResult:
+        self.connections.append(self.time.now)
+        if self.refuse:
+            return ExecResult(255, "", "ssh connect failed: Authentication failed.")
+        return ExecResult(0, "", "")
+
+    @contextlib.asynccontextmanager
+    async def stream_lines(self, args: Sequence[str]) -> AsyncGenerator[AsyncIterator[StreamLine]]:
+        self.connections.append(self.time.now)
+        refused = self.refuse
+
+        async def lines():
+            if refused:
+                yield StreamLine("stderr", "ssh connect failed: Authentication failed.")
+            else:
+                yield StreamLine("stdout", "2026-11-21T18:00:05Z up")
+
+        yield lines()
+
+
+def _refusing_collection(host: Refusing, time: VirtualTime) -> Collection:
+    async def sink(raw: bytes) -> bool:
+        return True
+
+    async def host_reader(_id: str) -> HostReader:
+        return HostReader(host, ["loop"], "h")
+
+    return Collection(
+        sink,
+        lambda _id: host,
+        host_reader=host_reader,
+        clock=time.clock,
+        sleep=time.sleep,
+        now=lambda: NOW,
+    )
+
+
+async def test_a_refusing_host_is_probed_with_backoff() -> None:
+    """br-STREAM-000015-sJpO9KMY: two followers, stats and the host reader
+    fail at most once each (the first failure keeps the others back); then
+    one probe at a time, 1 s, 2 s, 4 s ... apart, at most every 5 minutes;
+    never every 5 s from each reader."""
+    time = VirtualTime()
+    host = Refusing(time)
+    collection = _refusing_collection(host, time)
+    collection.apply("ssh:ops@h:22", Followed(["web", "db"], []))
+    await time.run_until(1200)
+    await collection.stop()
+    first = [t for t in host.connections if t == 0]
+    probes = [t for t in host.connections if t > 0]
+    assert 1 <= len(first) <= 4
+    gaps = [b - a for a, b in itertools.pairwise([0.0, *probes])]
+    assert gaps[:9] == [1, 2, 4, 8, 16, 32, 64, 128, 256]
+    assert all(gap == 300 for gap in gaps[9:])
+    assert len([t for t in host.connections if t >= 600]) <= 3
+
+
+async def test_the_readers_come_back_with_the_host_and_the_wait_starts_over() -> None:
+    """Once a probe gets through every reader connects again; a host lost
+    after a minute connected is probed 1 s later, not after the last wait."""
+    time = VirtualTime()
+    host = Refusing(time)
+    collection = _refusing_collection(host, time)
+    collection.apply("ssh:ops@h:22", Followed(["web"], []))
+    await time.run_until(100)
+    host.refuse = False
+    await time.run_until(400)
+    back = [t for t in host.connections if 100 < t < 400]
+    assert back and back[0] == 127  # the probe due then
+    assert len(back) > 50  # the follower, stats and host reader, every 5 s
+    host.refuse = True
+    await time.run_until(410)
+    await collection.stop()
+    lost = [t for t in host.connections if t >= 400]
+    assert lost[1] - lost[0] == 1  # the first probe: 1 s after the failure
+    assert len(lost) <= 5
