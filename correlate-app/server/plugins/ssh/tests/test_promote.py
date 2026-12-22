@@ -116,6 +116,21 @@ async def test_a_failure_leaves_nothing_running(fail_on: str, cleaned: bool) -> 
     assert (f"down -v --rmi local; rm -rf {SECONDARY_DIR}" in last) is cleaned
 
 
+async def test_without_docker_compose_says_so_and_makes_nothing() -> None:
+    """BUG-000115-sJpO9KMY (br-SUMP-000012-sJpO9KMY): a host without Docker
+    Compose v2 is told plainly, before any folder, image or file."""
+    shell = Shell(fail_on="docker compose version")
+    with pytest.raises(PromoteError) as raised:
+        await _promote(shell)
+    assert raised.value.step == "check Docker Compose on the host"
+    assert "Docker Compose v2 is not installed on the host" in str(raised.value)
+    assert "docker-compose-v2" in str(raised.value)
+    assert shell.scripts == [
+        "sudo -n docker version --format '{{.Server.Version}}'",
+        "sudo -n docker compose version",
+    ]
+
+
 async def test_a_sump_that_never_answers_is_taken_down() -> None:
     shell = Shell(healthy_after=100)
     with pytest.raises(PromoteError, match="wait for the Sump"):

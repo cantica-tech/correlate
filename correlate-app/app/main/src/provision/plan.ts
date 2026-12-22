@@ -27,6 +27,28 @@ export interface StartupPlan {
   offers: Offer[];
 }
 
+/** The command that says whether Docker Compose v2 is there (br-SUMP-000012-sJpO9KMY). */
+export const COMPOSE_VERSION = ["compose", "version"];
+
+/**
+ * What an install says when Docker Compose v2 is missing `where` ("on this
+ * machine", "on box.example.org"): what is missing and what to install, in
+ * place of Docker's own "unknown shorthand flag" (BUG-000115-sJpO9KMY).
+ */
+export function composeMissing(where: string): string {
+  return (
+    `Docker Compose v2 is not installed ${where}: \`docker compose version\` fails. ` +
+    "Install the Compose plugin (the docker-compose-v2 or docker-compose-plugin package, " +
+    "or Docker Desktop), then try again."
+  );
+}
+
+/** Whether Docker Compose v2 answers here (`docker compose version`, within 10 s). */
+export async function composeAvailable(run: Runner): Promise<boolean> {
+  const result = await run("docker", COMPOSE_VERSION, { timeoutMs: 10_000 });
+  return result.code === 0;
+}
+
 /** Whether Docker answers here (`docker version`, within 10 s). */
 export async function dockerAvailable(run: Runner): Promise<boolean> {
   const result = await run("docker", ["version", "--format", "{{.Server.Version}}"], {

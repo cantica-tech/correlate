@@ -25,7 +25,7 @@ import { login } from "../sump/login.js";
 import type { SessionTokens } from "../sump/tokens.js";
 import { ensurePrivateDir } from "../vault/secure.js";
 import type { Vault } from "../vault/vault.js";
-import { dockerAvailable } from "./plan.js";
+import { composeAvailable, composeMissing, dockerAvailable } from "./plan.js";
 import { mustRun, ProvisionError, type Runner } from "./runner.js";
 
 /** The registry image, tagged with the app's version (FEAT-000015-sJpO9KMY). */
@@ -224,6 +224,10 @@ export async function provisionLocal(
   }
   if (!(await dockerAvailable(ctx.run))) {
     return { ok: false, step: "check Docker", message: "Docker is not available on this machine" };
+  }
+  // Before anything is made here (br-SUMP-000012-sJpO9KMY).
+  if (!(await composeAvailable(ctx.run))) {
+    return { ok: false, step: "check Docker Compose", message: composeMissing("on this machine") };
   }
   const dir = ctx.localDir ?? path.join(homedir(), ".correlate", "sumps", "local");
   const file = path.join(dir, "docker-compose.yml");

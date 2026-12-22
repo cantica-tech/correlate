@@ -108,19 +108,20 @@ describe("REQ-000014-sJpO9KMY: provisioning on a host over SSH", () => {
     expect(host.targets[0]).toMatchObject({ host: "box.example.org", port: 22, username: "ops" });
     const run = host.commands.map((c) => c.command);
     expect(run[0]).toBe("docker version --format '{{.Server.Version}}'");
-    expect(run[1]).toBe("mkdir -p ~/.correlate-sump && chmod 700 ~/.correlate-sump");
-    expect(run[2]).toBe(
+    expect(run[1]).toBe("docker compose version");
+    expect(run[2]).toBe("mkdir -p ~/.correlate-sump && chmod 700 ~/.correlate-sump");
+    expect(run[3]).toBe(
       "docker image inspect 'correlate-sump:dev' >/dev/null 2>&1 || docker pull 'correlate-sump:dev'",
     );
-    expect(run[3]).toBe(
+    expect(run[4]).toBe(
       "docker 'run' '--rm' '--entrypoint' 'stat' '-v' '/var/run/docker.sock:/var/run/docker.sock' 'correlate-sump:dev' '-c' '%g' '/var/run/docker.sock'",
     );
-    expect(run[4]).toBe("cat > ~/.correlate-sump/docker-compose.yml");
-    expect(host.commands[4]?.input).toContain('"127.0.0.1:8765:8765"');
+    expect(run[5]).toBe("cat > ~/.correlate-sump/docker-compose.yml");
+    expect(host.commands[5]?.input).toContain('"127.0.0.1:8765:8765"');
     // The host's Docker socket, with the group read on the host (REQ-000024-sJpO9KMY).
-    expect(host.commands[4]?.input).toContain("      - /var/run/docker.sock:/var/run/docker.sock");
-    expect(host.commands[4]?.input).toContain('    group_add:\n      - "999"');
-    expect(run[5]).toBe(
+    expect(host.commands[5]?.input).toContain("      - /var/run/docker.sock:/var/run/docker.sock");
+    expect(host.commands[5]?.input).toContain('    group_add:\n      - "999"');
+    expect(run[6]).toBe(
       "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump up -d",
     );
     expect(run.at(-1)).toContain("set-owner --user 'olivier'");
@@ -180,6 +181,11 @@ describe("br-SUMP-000007-sJpO9KMY: a failed remote provisioning leaves nothing b
       (c: string) => (c.startsWith("docker version") ? fail("docker: not found") : healthyHost(c)),
     ],
     [
+      "check Docker Compose on the host",
+      (c: string) =>
+        c === "docker compose version" ? fail("unknown shorthand flag: 'f' in -f") : healthyHost(c),
+    ],
+    [
       "make you its owner",
       (c: string) =>
         c.includes("set-owner") ? fail("alice already owns this Sump") : healthyHost(c),
@@ -211,12 +217,41 @@ describe("br-SUMP-000007-sJpO9KMY: a failed remote provisioning leaves nothing b
     expect(ctx.active?.get(1)).toBe("local");
     expect(host.closed()).toBe(1);
     // Nothing was started before the compose file: nothing to take down.
-    const before = ["check Docker on the host", "find the Docker socket's group"];
+    const before = [
+      "check Docker on the host",
+      "check Docker Compose on the host",
+      "find the Docker socket's group",
+    ];
     if (!before.includes(step)) {
       expect(host.commands.at(-1)?.command).toMatch(/ down$/);
     } else {
       expect(host.commands.some((c) => c.command.endsWith(" up -d"))).toBe(false);
     }
+  });
+
+  it("BUG-000115-sJpO9KMY: without Docker Compose, says so plainly and changes nothing", async () => {
+    const host = fakeHost((c) =>
+      c === "docker compose version"
+        ? fail("docker: 'compose' is not a docker command.")
+        : healthyHost(c),
+    );
+    const ctx = context(host.connect);
+    const result = await provisionRemote(ctx, details, {
+      image: { kind: "registry", ref: "correlate-sump:dev" },
+    });
+    expect(result).toEqual({
+      ok: false,
+      step: "check Docker Compose on the host",
+      message:
+        "Docker Compose v2 is not installed on box.example.org: `docker compose version` fails. " +
+        "Install the Compose plugin (the docker-compose-v2 or docker-compose-plugin package, " +
+        "or Docker Desktop), then try again.",
+    });
+    // br-SUMP-000012-sJpO9KMY: no folder, no image, no compose file.
+    expect(host.commands.map((c) => c.command)).toEqual([
+      "docker version --format '{{.Server.Version}}'",
+      "docker compose version",
+    ]);
   });
 
   it("fails at the SSH connection without touching the host", async () => {

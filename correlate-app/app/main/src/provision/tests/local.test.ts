@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -108,12 +108,13 @@ describe("br-SUMP-000001-sJpO9KMY: provisioning a local Sump", () => {
     const result = await provisionLocal(ctx, { sumpPort: port, windowId: 1, switchTo: true });
     expect(result).toEqual({ ok: true, id: "local", switched: true });
     const file = path.join(dir, "sumps", "local", "docker-compose.yml");
-    expect(ctx.commands.slice(1, 3)).toEqual([
+    expect(ctx.commands[1]).toEqual(["docker", "compose", "version"]);
+    expect(ctx.commands.slice(2, 4)).toEqual([
       // The Docker socket's group, read with the Sump image (REQ-000024-sJpO9KMY).
       ["docker", ...socketGroupArgs("correlate-sump:dev")],
       ["docker", "compose", "-f", file, "-p", LOCAL_PROJECT, "up", "-d"],
     ]);
-    expect(ctx.commands[3]?.slice(6)).toEqual([
+    expect(ctx.commands[4]?.slice(6)).toEqual([
       "exec",
       "-T",
       "sump",
@@ -170,6 +171,30 @@ describe("br-SUMP-000001-sJpO9KMY: provisioning a local Sump", () => {
       message: "Docker is not available on this machine",
     });
     expect(ctx.commands).toHaveLength(1);
+    expect(ctx.lifecycle.get("local")).toBeUndefined();
+  });
+
+  it("BUG-000115-sJpO9KMY: without Docker Compose, says so and makes nothing", async () => {
+    const ctx = context(async (_command, args) =>
+      args[0] === "compose"
+        ? { code: 1, stdout: "", stderr: "unknown command", timedOut: false }
+        : ok,
+    );
+    const result = await provisionLocal(ctx);
+    expect(result).toEqual({
+      ok: false,
+      step: "check Docker Compose",
+      message:
+        "Docker Compose v2 is not installed on this machine: `docker compose version` fails. " +
+        "Install the Compose plugin (the docker-compose-v2 or docker-compose-plugin package, " +
+        "or Docker Desktop), then try again.",
+    });
+    // br-SUMP-000012-sJpO9KMY: nothing ran but the two checks, no folder made.
+    expect(ctx.commands).toEqual([
+      ["docker", "version", "--format", "{{.Server.Version}}"],
+      ["docker", "compose", "version"],
+    ]);
+    expect(existsSync(path.join(dir, "sumps", "local"))).toBe(false);
     expect(ctx.lifecycle.get("local")).toBeUndefined();
   });
 });

@@ -250,6 +250,15 @@ def _b64(text: str) -> str:
     return base64.b64encode(text.encode()).decode()
 
 
+#: What the sub-Sump's install says when the host has no Docker Compose v2
+#: (br-SUMP-000012-sJpO9KMY), in place of Docker's own "unknown shorthand flag".
+COMPOSE_MISSING = (
+    "Docker Compose v2 is not installed on the host: `docker compose version` fails. "
+    "Install the Compose plugin (the docker-compose-v2 or docker-compose-plugin package), "
+    "then try again."
+)
+
+
 async def _must(shell: ShellLike, step: str, script: str) -> str:
     """Run `script` on the host; its output, or `PromoteError(step)` when it fails."""
     result = await shell.run(["sh", "-c", script])
@@ -351,6 +360,10 @@ async def provision_secondary(
         await must(
             "check Docker on the host", f"{docker} version --format '{{{{.Server.Version}}}}'"
         )
+        # Before anything is made there (br-SUMP-000012-sJpO9KMY).
+        has_compose = await shell.run(["sh", "-c", f"{docker} compose version"])
+        if has_compose.returncode != 0:
+            raise PromoteError("check Docker Compose on the host", COMPOSE_MISSING)
         taken = await must(
             "check the host",
             f'if [ -e {folder} ] || [ -n "$({docker} ps -aq --filter '

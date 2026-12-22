@@ -38,7 +38,7 @@ import {
   sumpImage,
   unlockedIdentity,
 } from "./local.js";
-import type { RemoteDetails } from "./plan.js";
+import { COMPOSE_VERSION, composeMissing, type RemoteDetails } from "./plan.js";
 import { ProvisionError } from "./runner.js";
 import { connectSsh, type RemoteShell, type SshConnect, shellQuote } from "./ssh.js";
 
@@ -400,6 +400,16 @@ export async function provisionRemote(
     await must(shell, "check Docker on the host", "docker version --format '{{.Server.Version}}'", {
       timeoutMs: 20_000,
     });
+    // Before the folder, the image or the compose file (br-SUMP-000012-sJpO9KMY).
+    const composeCheck = await shell.exec(`docker ${COMPOSE_VERSION.join(" ")}`, {
+      timeoutMs: 20_000,
+    });
+    if (composeCheck.code !== 0) {
+      throw new ProvisionError(
+        "check Docker Compose on the host",
+        composeCheck.timedOut ? "timed out" : composeMissing(`on ${host}`),
+      );
+    }
     await must(shell, "prepare the host", `mkdir -p ${REMOTE_DIR} && chmod 700 ${REMOTE_DIR}`);
     // The image first: the socket's group is read with it (REQ-000024-sJpO9KMY).
     // A local image file is loaded on the host, and its image is the one run
