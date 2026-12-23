@@ -277,7 +277,7 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
       token: tokens.get("local"),
     });
     const stream = `logsump:${DOCKER_HOST}@${LOGSUMP_ALIAS}:8080`;
-    /** The lines of the Sump's log records of the followed container this test wrote, oldest first. */
+    /** The Sump's log records of the followed container this test wrote, oldest first. */
     const stored = async (): Promise<string[]> => {
       const r = await handleSumpRequest(
         {
@@ -297,10 +297,8 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
       );
       if (!r.ok) throw new Error(`the Sump's records: ${JSON.stringify(r)}`);
       // A relayed log keeps log-sump's words as `text`, as the SSH plugin's do.
-      // Lines written less than 1 ms apart are one record (br-RECORD-000005-sJpO9KMY,
-      // as `write`'s echoes are): its lines are counted, in order.
-      return (r.value as { records: { message?: string; text?: string }[] }).records.flatMap((x) =>
-        (x.text ?? x.message ?? "").split("\n"),
+      return (r.value as { records: { message?: string; text?: string }[] }).records.map(
+        (x) => x.text ?? x.message ?? "",
       );
     };
 

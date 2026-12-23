@@ -7,11 +7,15 @@ its stream, one per source and kind (br-RECORD-000002-sJpO9KMY), trimmed to
 logged, counted by reason and dropped; it never stops ingestion.
 
 A message written as several lines is one record (br-RECORD-000005-sJpO9KMY):
-Docker stamps each line of one write on its own, microseconds apart, and a
-collector makes a record of each. Here, once for every source, a log line of
-the same source and output stream stamped within `JOIN_GAP` of the line
-before joins that line's record, held up to `JOIN_HOLD_S` for its further
-lines; the record keeps its first line's time.
+Docker and the collectors make a record of each line. Here, once for every
+source, a log line shaped as a continuation (indented, a traceback's header
+or link, or within a traceback its exception line or a blank line) joins the
+record before it of the same source and output stream, within `JOIN_SPAN`
+and `JOIN_MAX_LINES` of its first line; a dated line, or any other, starts a
+new record. Which lines join is read from the lines alone, never from their
+times, so it is the same whatever carried them. A record is held up to
+`JOIN_HOLD_S` after its last line for further ones and keeps its first
+line's time.
 
 Started from correlator's `server/src/correlator_sump/ingest.py` (decision D6
 of `docs/roadmap/correlate-app-rewrite.md`), with REQ-000004-sJpO9KMY's
@@ -24,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -45,10 +50,47 @@ REQUIRED_FIELDS = ("kind", "source", "ts")
 MAXLEN_VAR = "SUMP_RECORD_MAXLEN"
 DEFAULT_MAXLEN = 100_000
 
-#: A log line stamped less than this after the line before, of the same
-#: source and output stream, continues that line's record: Docker stamps the
-#: lines of one write microseconds apart (br-RECORD-000005-sJpO9KMY).
-JOIN_GAP = timedelta(milliseconds=1)
+#: How long after its first line a record may still be joined, and how many
+#: lines it may hold, so a missing start never swallows what follows
+#: (br-RECORD-000005-sJpO9KMY).
+JOIN_SPAN = timedelta(seconds=2)
+JOIN_MAX_LINES = 500
+
+#: A line starting with a date or a time (`2026-12-23 19:41`, `[2026/12/23T…`,
+#: `19:41:44`, `Dec 23 19:41:44`) starts a new record.
+_DATED = re.compile(
+    r"\s*\[?(?:\d{4}[-/.]\d{2}[-/.]\d{2}[ T]\d{2}:\d{2}"
+    r"|\d{2}:\d{2}:\d{2}"
+    r"|[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2})"
+)
+
+#: A line continuing the record before it: indented, or a traceback's header
+#: or link (Python, Java, Go).
+_CONTINUATION = re.compile(
+    r"\s"
+    r"|Traceback \(most recent call last\):"
+    r"|During handling of the above exception"
+    r"|The above exception was the direct cause"
+    r"|Caused by: "
+    r"|\.\.\. \d+ more"
+    r"|goroutine \d+ \["
+)
+
+#: A line showing that a record holds a traceback, after which its exception
+#: line, blank lines and Go's frame lines join it too.
+_TRACEBACK = re.compile(
+    r"^(?:Traceback \(most recent call last\):|panic: |goroutine \d+ \[|Caused by: |\s+at )",
+    re.MULTILINE,
+)
+
+#: A traceback's exception line: `ValueError: …`, `java.io.IOException: …`.
+_EXCEPTION = re.compile(
+    r"[A-Za-z_][\w.$]*(?:Error|Exception|Warning|Exit|Interrupt|Iteration)(?::|$)"
+)
+
+#: A Go frame's unindented function line: `main.main()`,
+#: `net/http.(*conn).serve(0xc0000a4000)`, `created by main.start in goroutine 1`.
+_GO_FRAME = re.compile(r"(?:created by \S+|[\w./*()\[\]-]+\(.*\))(?: in goroutine \d+)?$")
 
 #: How long the Sump holds a log record for its further lines, in seconds.
 JOIN_HOLD_S = 0.2
@@ -145,6 +187,20 @@ def _joinable(record: Mapping[str, Any]) -> bool:
     return record["kind"] == "log" and isinstance(record.get("text"), str)
 
 
+def _continues(text: str, *, in_traceback: bool) -> bool:
+    """Whether a line of `text` has a continuation's shape: never a dated
+    line; an indented line or a traceback's header or link; and, when the
+    record before is a traceback, its exception line, a blank line or a Go
+    frame's function line."""
+    if _DATED.match(text):
+        return False
+    if _CONTINUATION.match(text):
+        return True
+    return in_traceback and (
+        not text.strip() or _EXCEPTION.match(text) is not None or _GO_FRAME.match(text) is not None
+    )
+
+
 @dataclass
 class _Held:
     """A log record held for its further lines (br-RECORD-000005-sJpO9KMY)."""
@@ -152,18 +208,30 @@ class _Held:
     record: dict[str, Any]
     #: The record as it came, stored unchanged when no line joined it.
     raw: bytes
-    #: Its last line's time, which the next line is measured from.
-    last: datetime
+    #: Its first line's time, which the joining span is measured from.
+    first: datetime
+    #: How many lines it holds.
+    lines: int = 1
     joined: bool = False
     timer: asyncio.TimerHandle | None = field(default=None, repr=False)
 
     def continued_by(self, record: Mapping[str, Any], ts: datetime) -> bool:
-        """Whether `record`, a log line of the same source, continues this one."""
+        """Whether `record`, a log record of the same source, continues this one."""
+        text = record.get("text")
         return (
             _joinable(record)
+            and isinstance(text, str)
             and record.get("stream") == self.record.get("stream")
-            and timedelta(0) <= ts - self.last < JOIN_GAP
+            and timedelta(0) <= ts - self.first <= JOIN_SPAN
+            and self.lines + text.count("\n") + 1 <= JOIN_MAX_LINES
+            and _continues(text, in_traceback=_TRACEBACK.search(self.record["text"]) is not None)
         )
+
+    def join(self, text: str) -> None:
+        """Append `text`'s lines to this record."""
+        self.record["text"] += "\n" + text
+        self.lines += text.count("\n") + 1
+        self.joined = True
 
 
 class IngestAdapter:
@@ -215,15 +283,13 @@ class IngestAdapter:
             ts = _parse_ts(record["ts"])
             if self.hold > 0 and extra is None and _joinable(record) and ts is not None:
                 if held is not None and held.continued_by(record, ts):
-                    held.record["text"] += "\n" + record["text"]
-                    held.last = ts
-                    held.joined = True
+                    held.join(record["text"])
                     self._arm(key, held)
                     span.set_attribute("sump.ingest.joined", True)
                     return True
                 # The new record is held before the old one is stored, so a
                 # line arriving meanwhile finds it.
-                fresh = _Held(record, raw, ts)
+                fresh = _Held(record, raw, ts, lines=record["text"].count("\n") + 1)
                 self._held[key] = fresh
                 self._arm(key, fresh)
                 if held is not None:
