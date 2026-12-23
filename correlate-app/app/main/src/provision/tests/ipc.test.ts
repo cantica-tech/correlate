@@ -10,6 +10,7 @@ import {
   AUDIT_CHANNEL,
   CHOOSE_FILE_CHANNEL,
   IDENTITY_KEY_CHANNEL,
+  JOIN_CHANNEL,
   LIST_CHANNEL,
   PLAN_CHANNEL,
   PROVISION_LOCAL_CHANNEL,
@@ -114,8 +115,19 @@ describe("REQ-000014-sJpO9KMY: provisioning over the bridge", () => {
         AUDIT_CHANNEL,
         IDENTITY_KEY_CHANNEL,
         CHOOSE_FILE_CHANNEL,
+        JOIN_CHANNEL,
       ].sort(),
     );
+  });
+
+  it("FR-000368-sJpO9KMY: joins this machine's Sump only on a valid port", async () => {
+    for (const sumpPort of [0, 70000, "8765", 1.5]) {
+      expect(await setup(true).call(JOIN_CHANNEL, { local: true, sumpPort })).toEqual({
+        ok: false,
+        step: "check",
+        message: "The Sump port must be from 1 to 65535.",
+      });
+    }
   });
 
   it("refuses a bad image choice as a result, and chooses only keys and images", async () => {

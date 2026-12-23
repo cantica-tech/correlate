@@ -49,6 +49,7 @@ const PROVISION_LOCAL_CHANNEL = "sump:provisionLocal";
 const PROVISION_REMOTE_CHANNEL = "sump:provisionRemote";
 const IDENTITY_KEY_CHANNEL = "sump:identityKey";
 const CHOOSE_FILE_CHANNEL = "sump:chooseFile";
+const JOIN_CHANNEL = "sump:join";
 const LIST_CHANNEL = "sump:list";
 const RENAME_CHANNEL = "sump:rename";
 const REPLACE_KEY_CHANNEL = "sump:replaceKey";
@@ -114,6 +115,8 @@ const STORE_CHANNELS = {
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
+  leaveSump: "store:leaveSump",
+  sumpUsers: "store:sumpUsers",
   updateChild: "store:updateChild",
   detachChild: "store:detachChild",
   newFolder: "store:newFolder",
@@ -211,6 +214,14 @@ contextBridge.exposeInMainWorld("correlate", {
      * template's id sets its streams and events up on the new Sump (REQ-000114-sJpO9KMY).
      */
     provisionRemote: (details) => ipcRenderer.invoke(PROVISION_REMOTE_CHANNEL, details),
+    /**
+     * Join the host's running shared Sump that provisionRemote offered
+     * (`answer.join`): `{ sshTarget, sshPort, sumpPort, name, keyPem | keyFile, switchTo }`;
+     * or this machine's running Sump that provisionLocal offered (`answer.joinLocal`):
+     * `{ local: true, sumpPort, switchTo }`;
+     * `{ ok, id, already }` or `{ ok: false, step, message }` (FR-000368-sJpO9KMY).
+     */
+    join: (details) => ipcRenderer.invoke(JOIN_CHANNEL, details),
     /** The app's own public key, for a host's authorized_keys: `{ ok, publicKey }`. */
     identityKey: () => ipcRenderer.invoke(IDENTITY_KEY_CHANNEL),
     /** A file chosen with the system's dialog: "key" or "image"; its path, or null. */
@@ -374,6 +385,10 @@ contextBridge.exposeInMainWorld("correlate", {
         ...(options?.children ? { children: options.children } : {}),
         ...(options?.takeOut === true ? { takeOut: true } : {}),
       }),
+    /** Leave Log Sump… (FR-000369): the Sump removes this user, then it leaves its project. */
+    leaveSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.leaveSump, { sump }),
+    /** Who use a Sump (FR-000370): `{ ok, users, alone, owner }` or `{ ok: false, message }`. */
+    sumpUsers: (sump) => ipcRenderer.invoke(STORE_CHANNELS.sumpUsers, { sump }),
     /** Update… a sub-Sump through its parent (FR-000338). */
     updateChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.updateChild, { sump }),
     /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339). */

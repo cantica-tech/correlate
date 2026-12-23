@@ -142,6 +142,20 @@ class SessionStore:
         """Forget the token."""
         await self.redis.delete(token_key(token))
 
+    async def revoke_user(self, user: str) -> int:
+        """Forget every token of `user` (one who left the Sump,
+        FR-000369-sJpO9KMY); how many there were."""
+        gone = 0
+        async for key in self.redis.scan_iter(match=f"{KEY_PREFIX}*"):
+            owner = await self.redis.hget(key, "user")
+            if (
+                owner is not None
+                and (owner.decode() if isinstance(owner, bytes) else owner) == user
+            ):
+                await self.redis.delete(key)
+                gone += 1
+        return gone
+
     async def new_challenge(self, user: str) -> str:
         """A fresh login challenge for `user`, valid `CHALLENGE_SECONDS`, once."""
         challenge = secrets.token_urlsafe(TOKEN_BYTES)

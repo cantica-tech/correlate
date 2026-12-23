@@ -7,7 +7,8 @@
  * host's `authorized_keys`) and `sump:chooseFile` (an SSH key or an image
  * file, by the system's dialog) for the New Sump dialog (REQ-000058-sJpO9KMY).
  * Either provisioning call may name a template (`template`), set up on the
- * new Sump once it is added (REQ-000114-sJpO9KMY).
+ * new Sump once it is added (REQ-000114-sJpO9KMY). `sump:join` joins the
+ * host's running shared Sump that New Log Sump… found (FR-000368-sJpO9KMY).
  * Each answers with a result object and never throws; the calling window is
  * the one a new Sump may become active in, and only when the call asks for
  * it (`switchTo`), once the Sump is connected (cttc BUG-000006-uKKrzikI).
@@ -16,9 +17,10 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { identityPublicKey } from "../identity/identity.js";
 import type { IpcEventLike, IpcMainLike } from "../sump/ipc.js";
-import { provisionLocal } from "./local.js";
+import { joinLocal, provisionLocal } from "./local.js";
 import { renameSump, replaceSshKey, switchSump, uninstallSump } from "./manage.js";
 import { checkRemoteDetails, DetailsError, startupPlan } from "./plan.js";
+import { reconnectRemote } from "./reconnect.js";
 import { checkImageChoice, provisionRemote, type RemoteContext } from "./remote.js";
 import { ProvisionError } from "./runner.js";
 
@@ -33,6 +35,7 @@ export const UNINSTALL_CHANNEL = "sump:uninstall";
 export const AUDIT_CHANNEL = "sump:audit";
 export const IDENTITY_KEY_CHANNEL = "sump:identityKey";
 export const CHOOSE_FILE_CHANNEL = "sump:chooseFile";
+export const JOIN_CHANNEL = "sump:join";
 
 /** The most an SSH key file may hold. */
 const KEY_FILE_MAX = 64 * 1024;
@@ -208,6 +211,50 @@ export function registerProvisionIpc(
       if (error instanceof ProvisionError)
         return { ok: false, step: error.step, message: error.reason };
       return { ok: false, step: "provision", message: (error as Error).message };
+    }
+  });
+  // Join the host's running shared Sump (br-SUMP-000013-sJpO9KMY,
+  // FR-000368-sJpO9KMY): this machine's key is added as one of its users,
+  // then it joins the window's project as a new Sump does.
+  ipcMain.handle(JOIN_CHANNEL, async (event, message) => {
+    const m = (message ?? {}) as {
+      keyPem?: unknown;
+      keyFile?: unknown;
+      switchTo?: unknown;
+      local?: unknown;
+      sumpPort?: unknown;
+    };
+    // This machine's running Sump (FR-000368-sJpO9KMY): no SSH, its port only.
+    if (m.local === true) {
+      const port = m.sumpPort;
+      if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535)
+        return { ok: false, step: "check", message: "The Sump port must be from 1 to 65535." };
+      return audited(
+        await joinLocal(ctx, {
+          sumpPort: port,
+          windowId: windowOf(event),
+          switchTo: m.switchTo === true,
+        }),
+      );
+    }
+    try {
+      const details = checkRemoteDetails(message);
+      const keyPem =
+        typeof m.keyFile === "string" && m.keyFile
+          ? readKeyFile(m.keyFile)
+          : typeof m.keyPem === "string" && m.keyPem.trim()
+            ? m.keyPem
+            : undefined;
+      const result = await reconnectRemote(ctx, details, { keyPem, joining: true });
+      const windowId = windowOf(event);
+      if (result.ok && m.switchTo === true && windowId !== undefined && ctx.active) {
+        ctx.active.set(windowId, result.id);
+      }
+      return audited(result);
+    } catch (error) {
+      if (error instanceof DetailsError)
+        return { ok: false, step: "check", message: error.message };
+      return { ok: false, step: "join", message: (error as Error).message };
     }
   });
 }

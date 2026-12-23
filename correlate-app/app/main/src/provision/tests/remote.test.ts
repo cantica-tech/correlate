@@ -11,9 +11,12 @@ import { Vault } from "../../vault/vault.js";
 import { checkRemoteDetails } from "../plan.js";
 import {
   type PendingSump,
+  parseRunningSumps,
   provisionRemote,
   type RemoteContext,
+  runningSumpsCommand,
   SUMP_ON_HOST,
+  sharedSumpRuns,
   sshKeyIdFor,
   streamImageOverSsh,
   sumpAlreadyThere,
@@ -292,7 +295,7 @@ describe("br-SUMP-000007-sJpO9KMY: a failed remote provisioning leaves nothing b
   });
 
   it.each([
-    ["its containers", "3f2a9c1b7e4d\n"],
+    ["its stopped containers", "3f2a9c1b7e4d\n"],
     ["only its data volume", "correlate-sump_sump-data\n"],
   ])(
     "BUG-000118-sJpO9KMY: a host with a Sump's %s, another user's, is refused and left as it was",
@@ -313,10 +316,44 @@ describe("br-SUMP-000007-sJpO9KMY: a failed remote provisioning leaves nothing b
         "docker version --format '{{.Server.Version}}'",
         "docker compose version",
         SUMP_ON_HOST,
+        runningSumpsCommand("correlate-sump"),
       ]);
       expect(ctx.lifecycle.states()[0]?.state).toBe("retired");
     },
   );
+
+  it("FR-000368-sJpO9KMY: a host whose shared Sump runs is offered to join, and left as it was", async () => {
+    const host = fakeHost((c) =>
+      c === SUMP_ON_HOST
+        ? ok("3f2a9c1b7e4d\n")
+        : c === runningSumpsCommand("correlate-sump")
+          ? ok("3f2a9c1b7e4d 127.0.0.1:8770\n")
+          : healthyHost(c),
+    );
+    const ctx = context(host.connect);
+    const result = await provisionRemote(ctx, details);
+    expect(result).toEqual({
+      ok: false,
+      step: "use this host",
+      message: sharedSumpRuns("box.example.org"),
+      join: { sshTarget: details.sshTarget, sshPort: details.sshPort, sumpPort: 8770 },
+    });
+    // Nothing made: no folder, no image, no compose file, no up, no down.
+    expect(host.commands.map((c) => c.command)).toEqual([
+      "docker version --format '{{.Server.Version}}'",
+      "docker compose version",
+      SUMP_ON_HOST,
+      runningSumpsCommand("correlate-sump"),
+    ]);
+    expect(ctx.lifecycle.states()[0]?.state).toBe("retired");
+  });
+
+  it("FR-000368-sJpO9KMY: reads each running Sump's published port", () => {
+    expect(parseRunningSumps("abc123 127.0.0.1:8770\ndef456 \n\n0a1 0.0.0.0:9000\n")).toEqual([
+      { container: "abc123", sumpPort: 8770 },
+      { container: "0a1", sumpPort: 9000 },
+    ]);
+  });
 
   it("fails at the SSH connection without touching the host", async () => {
     const ctx = context(async () => {

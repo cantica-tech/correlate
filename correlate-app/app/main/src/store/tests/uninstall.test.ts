@@ -15,6 +15,7 @@ import {
   deleteProject,
   deleteSump,
   detachChild,
+  leaveSump,
   type Outcome,
   recoverUninstalls,
   type UninstallDeps,
@@ -617,5 +618,67 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
     ]);
     expect(child.log.filter((l) => !l.startsWith("abandon"))).toEqual([]);
     expect(child.ids()).toEqual(["gw", "web1", "web2"]);
+  });
+});
+
+describe("FR-000369-sJpO9KMY: Leave Log Sump…", () => {
+  const leaving = (answer: Outcome) => {
+    const { log, deps: d } = deps();
+    return {
+      log,
+      deps: {
+        ...d,
+        leave: async (s: string): Promise<Outcome> => {
+          log.push(`leave ${s}`);
+          return answer;
+        },
+      },
+    };
+  };
+
+  it("abandons the recording, asks the Sump to remove this user, then takes it out; nothing uninstalled", async () => {
+    const { ws, store, p } = setup();
+    const { log, deps: d } = leaving({ ok: true });
+    expect(await leaveSump(ws, "s1", d)).toEqual({
+      ok: true,
+      message:
+        "You left u@s1; your streams on it are removed, and it left Payments. It keeps running for its other users.",
+    });
+    expect(log).toEqual(["abandon s1", "leave s1", "changed"]);
+    expect(store.get(p.id)?.sumps).toEqual([]);
+  });
+
+  it("keeps the Sump when the Sump refuses (its last user)", async () => {
+    const { ws, store, p } = setup();
+    const { log, deps: d } = leaving({
+      ok: false,
+      message: "leave it: you are this Sump's last user: delete it instead of leaving it",
+    });
+    expect(await leaveSump(ws, "s1", d)).toEqual({
+      ok: false,
+      message:
+        "Could not leave u@s1: leave it: you are this Sump's last user: delete it instead of leaving it. It stays in Payments.",
+    });
+    expect(log).not.toContain("changed");
+    expect(store.get(p.id)?.sumps.map((s) => s.id)).toEqual(["s1"]);
+  });
+
+  it("does not leave a Sump with sub-Sumps, asking nothing of it", async () => {
+    const { ws, deps: d, log, ids } = family(["web1"]);
+    let asked = false;
+    const r = await leaveSump(ws, "gw", {
+      ...d,
+      leave: async () => {
+        asked = true;
+        return { ok: true };
+      },
+    });
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(
+      /^u@gw has sub-Sumps \(web1 \(sub-Sump\)\): delete them or keep them running/,
+    );
+    expect(asked).toBe(false);
+    expect(log).toEqual([]);
+    expect(ids()).toEqual(["gw", "web1"]);
   });
 });

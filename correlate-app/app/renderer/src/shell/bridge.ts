@@ -225,9 +225,34 @@ export interface TemplatesBridge {
   remove(request: { id: string }): Promise<TemplateAnswer<undefined>>;
 }
 
+/** How many use a Sump, and whether this user is its only one (FR-000370-sJpO9KMY). */
+export type SumpUsers =
+  | { ok: true; users: number; alone: boolean; owner: string | null }
+  | { ok: false; message: string };
+
+/** The host's running shared Sump, which New Log Sump… offers to join (FR-000368-sJpO9KMY). */
+export interface ProvisionJoin {
+  sshTarget: string;
+  sshPort: number;
+  sumpPort: number;
+}
+
 /** What provisioning answers: done (the new Sump's id), or the step that failed and why. */
 export type ProvisionAnswer =
   | { ok: true; id: string; switched?: boolean }
+  | {
+      ok: false;
+      step: string;
+      message: string;
+      /** The host's running shared Sump, offered to join (FR-000368-sJpO9KMY). */
+      join?: ProvisionJoin;
+      /** This machine's running Sump, offered to join (FR-000368-sJpO9KMY). */
+      joinLocal?: { sumpPort: number };
+    };
+
+/** What joining a shared Sump answers: its id, and whether this machine's key was on it already. */
+export type JoinAnswer =
+  | { ok: true; id: string; already: boolean }
   | { ok: false; step: string; message: string };
 
 /** One notification. */
@@ -590,6 +615,10 @@ export interface ShellBridge {
       sump: string,
       options?: { children?: Record<string, ChildChoice>; takeOut?: boolean },
     ): Promise<StoreAnswer>;
+    /** Leave Log Sump… (FR-000369-sJpO9KMY): the Sump removes this user, then it leaves its project. */
+    leaveSump?(sump: string): Promise<StoreAnswer>;
+    /** Who use a Sump, for its menu (FR-000370-sJpO9KMY). */
+    sumpUsers?(sump: string): Promise<SumpUsers>;
     /** Update… a sub-Sump through its parent (FR-000338-sJpO9KMY). */
     updateChild?(sump: string): Promise<StoreAnswer>;
     /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339-sJpO9KMY). */
@@ -751,6 +780,12 @@ export interface ShellBridge {
     switchTo(target: { id: string }): Promise<SwitchResult>;
     /** Provision a Sump on a host over SSH (REQ-000058-sJpO9KMY). */
     provisionRemote?(details: RemoteProvision): Promise<ProvisionAnswer>;
+    /** Join the host's running shared Sump a provisioning offered (FR-000368-sJpO9KMY). */
+    join?(
+      details:
+        | (Omit<RemoteProvision, "image" | "template"> & { sumpPort: number })
+        | { local: true; sumpPort: number; switchTo?: boolean },
+    ): Promise<JoinAnswer>;
     /** The app's own public key, for a host's authorized_keys. */
     identityKey?(): Promise<{ ok: true; publicKey: string } | { ok: false; message: string }>;
     /** A file chosen with the system's dialog; null when cancelled. */

@@ -24,6 +24,9 @@
  * the confirmation named as not answering, a sub-Sump under a parent that
  * answers included, uninstalling nothing on its host (FR-000344-sJpO9KMY).
  *
+ * Leave Log Sump… (FR-000369-sJpO9KMY) takes a shared Sump out of its
+ * project once the Sump removed this user; nothing is uninstalled.
+ *
  * At start, a Sump still marked was cut off by a stop: retired in the catalog
  * or gone from its host, its removal is finished; still on its host, it is put
  * back; its host not answering, it stays marked and is checked next start.
@@ -76,7 +79,22 @@ export interface UninstallDeps {
    * ordinary Sump under a new ID (FR-000341-sJpO9KMY).
    */
   retireChild?(sump: string): void;
+  /**
+   * Leave a shared Sump (br-SUMP-000013-sJpO9KMY, FR-000369-sJpO9KMY): the
+   * Sump removes this user and the streams they made; this machine forgets it.
+   */
+  leave?(sump: string): Promise<Outcome>;
+  /**
+   * Who use the Sump (FR-000370-sJpO9KMY): how many, its owner, and whether
+   * this user is its only one, who alone deletes it or changes its host.
+   */
+  users?(sump: string): Promise<SumpUsers>;
 }
+
+/** What `users` answers: the Sump's user count, or why it could not be told. */
+export type SumpUsers =
+  | { ok: true; users: number; alone: boolean; owner: string | null }
+  | { ok: false; message: string };
 
 /** What recovery at start needs. */
 export interface RecoveryDeps {
@@ -321,6 +339,53 @@ async function takeOut(
   return {
     ok: true,
     message: `${stored.label} left ${projectName}; nothing was uninstalled.${kept}`,
+  };
+}
+
+/**
+ * Leave Log Sump… (br-SUMP-000013-sJpO9KMY, FR-000369-sJpO9KMY): the
+ * recording on it abandoned, as the confirmation named it, then the Sump asked
+ * to remove this user, and only once it did, the Sump taken out of its
+ * project. A Sump with sub-Sumps is not left: they are deleted or kept
+ * running on their own first, as the Sump itself requires.
+ */
+export async function leaveSump(
+  workspace: Workspace,
+  sump: string,
+  deps: UninstallDeps,
+): Promise<SumpDeletion> {
+  const store = workspace.store;
+  const owner = store.ownerOfSump(sump);
+  const stored = owner?.sumps.find((s) => s.id === sump);
+  if (!owner || !stored) throw new StoreError("That Sump is in no project.");
+  if (!deps.leave) throw new StoreError("Leaving a Sump is not available here.");
+  if (stored.state !== "active" || stored.parent !== undefined)
+    throw new StoreError(`${stored.label} cannot be left now: it is not a connected Sump.`);
+  if (workspace.busyWith(sump))
+    throw new StoreError(`${stored.label} is ${workspace.busyWith(sump)}: wait until it is done.`);
+  const children = owner.sumps.filter((s) => s.parent === sump);
+  if (children.length > 0)
+    return {
+      ok: false,
+      message: `${stored.label} has sub-Sumps (${children.map((c) => c.label).join(", ")}): delete them or keep them running on their own first. Nothing was changed.`,
+    };
+  const abandoned = await deps.abandonRecording(sump);
+  if (!abandoned.ok)
+    return {
+      ok: false,
+      message: `Nothing was changed: the recording on ${stored.label} could not be abandoned: ${abandoned.message}`,
+    };
+  const left = await attempt(() => deps.leave?.(sump) ?? Promise.resolve({ ok: true as const }));
+  if (!left.ok)
+    return {
+      ok: false,
+      message: `Could not leave ${stored.label}: ${left.message}. It stays in ${owner.name}.`,
+    };
+  store.commitSump(owner.id, sump, () => null);
+  deps.changed();
+  return {
+    ok: true,
+    message: `You left ${stored.label}; your streams on it are removed, and it left ${owner.name}. It keeps running for its other users.`,
   };
 }
 

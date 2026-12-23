@@ -6,7 +6,10 @@ there is not saved to disk):
 
 - `keys/<user>.authorized_keys`: the user's public keys, one
   `authorized_keys` line each (no options);
-- `owner`: the owner's user name.
+- `owner`: the owner's user name;
+- `joined`: the users' names in the order they joined, one per line
+  (br-SUMP-000013-sJpO9KMY): when the owner leaves, the earliest joiner owns
+  the Sump. Users from before it follow, the owner first.
 
 Files are written atomically and readable by the Sump's user only. A file
 that cannot be read, or that holds a refused key type, makes the store
@@ -19,6 +22,9 @@ container (by provisioning, in Phase 3), sets the owner. `add-key --user
 NAME` gives a user a key the same way (a parent Sump on its sub-Sump), and
 `remove-user --user NAME` takes a user and every key of theirs away (a parent
 detaching its sub-Sump, FR-000334-sJpO9KMY); the owner cannot be removed.
+`add-key` is also how a user joins a host's shared Sump, run inside its host
+by the app (FR-000368-sJpO9KMY); a user leaves through `DELETE /users/me`
+(`leave`, FR-000369-sJpO9KMY).
 """
 
 from __future__ import annotations
@@ -69,6 +75,7 @@ class UserStore:
         self.data_dir = data_dir
         self.keys_dir = data_dir / "keys"
         self.owner_file = data_dir / "owner"
+        self.joined_file = data_dir / "joined"
 
     def owner(self) -> str | None:
         """The owner's user name, or `None` before one is set."""
@@ -84,6 +91,31 @@ class UserStore:
         if not self.keys_dir.exists():
             return []
         return sorted(p.name.removesuffix(".authorized_keys") for p in self._key_files())
+
+    def order(self, ignore: frozenset[str] = frozenset()) -> list[str]:
+        """Every user, in the order they joined (br-SUMP-000013-sJpO9KMY):
+        as `joined` lists them, then users from before it, the owner first;
+        those in `ignore` (a sub-Sump's parent) left out."""
+        present = self.users()
+        listed: list[str] = []
+        if self.joined_file.exists():
+            for name in self._read(self.joined_file).split():
+                if name in present and name not in listed:
+                    listed.append(name)
+        owner = self.owner()
+        rest = sorted(u for u in present if u not in listed)
+        if owner in rest:
+            rest.remove(owner)
+            rest.insert(0, owner)
+        return [u for u in [*listed, *rest] if u not in ignore]
+
+    def has_key(self, user: str, line: str) -> bool:
+        """Whether `user` already has this public key."""
+        try:
+            key = parse_public_key(line)
+        except PublicKeyError as exc:
+            raise UserError(str(exc)) from exc
+        return any(k.blob == key.blob for k in self.keys(user))
 
     def keys(self, user: str) -> list[PublicKey]:
         """`user`'s public keys; none for an unknown or invalid name."""
@@ -111,8 +143,30 @@ class UserStore:
             raise UserError(str(exc)) from exc
         keys = self.keys(user)
         if all(k.blob != key.blob for k in keys):
+            joined = [u for u in self.order() if u != user]
             self._write_keys(user, [*keys, key])
+            if not keys:  # a new user: last to have joined
+                self._write(self.joined_file, "".join(f"{u}\n" for u in [*joined, user]))
         return key
+
+    def leave(self, user: str, ignore: frozenset[str] = frozenset()) -> str | None:
+        """`user` leaves: every key of theirs removed (FR-000369-sJpO9KMY).
+        When they own the Sump, the earliest joiner of the others owns it;
+        that new owner, or `None`. The last user cannot leave (`UserError`):
+        they remove the Sump instead; `ignore` (a sub-Sump's parent) does not
+        count as a user. `LookupError` for one who is not a user."""
+        check_user_name(user)
+        if not self.keys(user):
+            raise LookupError(f"{user} is not a user of this Sump")
+        others = [u for u in self.order(ignore) if u != user]
+        if not others:
+            raise UserError("you are this Sump's last user: delete it instead of leaving it")
+        new_owner = None
+        if user == self.owner():
+            new_owner = others[0]
+            self._write(self.owner_file, f"{new_owner}\n")
+        self._keys_file(user).unlink()
+        return new_owner
 
     def remove_key(self, user: str, fingerprint: str) -> None:
         """Remove one of `user`'s keys; the owner's last key stays."""
@@ -189,7 +243,8 @@ class UserStore:
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     """`set-owner --user NAME [--replace]` or `add-key --user NAME` (public
     key on standard input), `remove-user --user NAME` (FR-000334-sJpO9KMY),
-    or `list`."""
+    `only-user --user NAME` (exit 3 while others use the Sump,
+    FR-000370-sJpO9KMY), or `list`."""
     parser = argparse.ArgumentParser(prog="python -m correlate_sump.users")
     sub = parser.add_subparsers(dest="command", required=True)
     owner = sub.add_parser("set-owner", help="make NAME the owner, with the key on stdin")
@@ -202,6 +257,10 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     # A sub-Sump's parent, removed when it detaches it (FR-000334-sJpO9KMY).
     remove = sub.add_parser("remove-user", help="remove NAME and every key of theirs")
     remove.add_argument("--user", required=True)
+    # Run from the host before the Sump is removed or its host changed: the
+    # Sump refuses while others use it (br-SUMP-000013-sJpO9KMY, FR-000370).
+    only = sub.add_parser("only-user", help="exit 3 unless NAME is the Sump's only user")
+    only.add_argument("--user", required=True)
     args = parser.parse_args(argv)
     store = UserStore(data_dir_from_env(os.environ if env is None else env))
     try:
@@ -209,8 +268,24 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             key = store.set_owner(args.user, sys.stdin.read().strip(), replace=args.replace)
             print(f"{args.user} owns this Sump ({key.type} {key.fingerprint})")
         elif args.command == "add-key":
-            key = store.add_key(args.user, sys.stdin.read().strip())
-            print(f"{args.user} may log in ({key.type} {key.fingerprint})")
+            line = sys.stdin.read().strip()
+            had = store.has_key(args.user, line)
+            key = store.add_key(args.user, line)
+            # The app reads "already" to tell a user they were in (FR-000368-sJpO9KMY).
+            state = "already had this key" if had else "may log in"
+            print(f"{args.user} {state} ({key.type} {key.fingerprint})")
+        elif args.command == "only-user":
+            # Imported here: federation imports this module.
+            from correlate_sump.federation import parent_user
+
+            parent = parent_user(store.data_dir)
+            others = [
+                u for u in store.order(frozenset({parent} if parent else ())) if u != args.user
+            ]
+            if others:
+                print(f"error: {len(others)} other user(s) use this Sump", file=sys.stderr)
+                return 3
+            print(f"{args.user} is this Sump's only user")
         elif args.command == "remove-user":
             removed = store.remove_user(args.user)
             print(f"{args.user} removed" if removed else f"{args.user} was not a user")

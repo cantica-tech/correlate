@@ -56,13 +56,70 @@ export const SUMP_ON_HOST =
   `docker ps -aq --filter label=com.docker.compose.project=${REMOTE_PROJECT}; ` +
   `docker volume ls -q --filter label=com.docker.compose.project=${REMOTE_PROJECT}`;
 
-/** Why New Log Sump… stops on a host that already has a Sump. */
+/** Why New Log Sump… stops on a host that already has a Sump, stopped or only its data. */
 export function sumpAlreadyThere(host: string): string {
   return (
     `${host} already has a Log Sump (Docker Compose project "${REMOTE_PROJECT}", ` +
-    "its containers or its data), installed by you or by another user there. " +
-    "Nothing was changed on the host. To use that Sump, ask its owner."
+    "its containers or its data), installed by you or by another user there, " +
+    "and it does not run. Nothing was changed on the host. To use that Sump, " +
+    "ask its owner to start it, then join it."
   );
+}
+
+/** What New Log Sump… says of a host whose shared Sump runs (FR-000368-sJpO9KMY). */
+export function sharedSumpRuns(host: string): string {
+  return (
+    `${host} already has a shared Log Sump, run by you or by another user there. ` +
+    "Nothing was changed on the host. Join it to use it: your streams stay yours."
+  );
+}
+
+/**
+ * Lists each running `sump` container of Compose project `project` with the
+ * port it publishes for 8765, one `<container> <address>:<port>` a line:
+ * Docker's, so found whichever OS user installed it (FR-000368-sJpO9KMY).
+ */
+export function runningSumpsCommand(project: string): string {
+  const filter =
+    `--filter label=com.docker.compose.project=${project} ` +
+    "--filter label=com.docker.compose.service=sump";
+  return `for c in $(docker ps -q ${filter}); do echo "$c $(docker port "$c" 8765/tcp | head -n 1)"; done`;
+}
+
+/** A running Sump container, and the host port it publishes. */
+export interface RunningSump {
+  container: string;
+  sumpPort: number;
+}
+
+/** `runningSumpsCommand`'s lines; a container that publishes no port is left out. */
+export function parseRunningSumps(stdout: string): RunningSump[] {
+  const found: RunningSump[] = [];
+  for (const line of stdout.split("\n")) {
+    const match = line.trim().match(/^([0-9a-f]+)\s+\S*:(\d{1,5})$/);
+    if (match) found.push({ container: match[1] as string, sumpPort: Number(match[2]) });
+  }
+  return found;
+}
+
+/**
+ * Where a join goes: the host's running shared Sump. New Log Sump… answers
+ * it instead of installing (br-SUMP-000013-sJpO9KMY, FR-000368-sJpO9KMY).
+ */
+export interface JoinOffer {
+  sshTarget: string;
+  sshPort: number;
+  sumpPort: number;
+}
+
+/** Thrown by `provisionRemote` when the host's shared Sump runs: offer the join. */
+class SharedSumpRuns extends ProvisionError {
+  constructor(
+    host: string,
+    readonly sumpPort: number,
+  ) {
+    super("use this host", sharedSumpRuns(host));
+  }
 }
 
 /** A Sump's install on a host: its folder and its compose project. */
@@ -440,6 +497,11 @@ export async function provisionRemote(
       timeoutMs: 20_000,
     });
     if (existing.stdout.trim()) {
+      // Running, it is joined, not replaced (FR-000368-sJpO9KMY); stopped, or
+      // only its data, it is refused as before.
+      const listed = await shell.exec(runningSumpsCommand(REMOTE_PROJECT), { timeoutMs: 20_000 });
+      const running = listed.code === 0 ? parseRunningSumps(listed.stdout)[0] : undefined;
+      if (running) throw new SharedSumpRuns(host, running.sumpPort);
       throw new ProvisionError("use this host", sumpAlreadyThere(host));
     }
     const prepared = await must(
@@ -577,6 +639,14 @@ export async function provisionRemote(
     }
     if (imported) ctx.vault?.remove(sshKeyId);
     ctx.lifecycle.move(id, "retired", `provisioning failed at "${step}"`);
+    if (error instanceof SharedSumpRuns) {
+      const join = {
+        sshTarget: details.sshTarget,
+        sshPort: details.sshPort,
+        sumpPort: error.sumpPort,
+      };
+      return { ok: false, step, message, join };
+    }
     return { ok: false, step, message };
   } finally {
     shell?.close();

@@ -12,12 +12,13 @@
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import type { SumpEntry } from "../catalog/catalog.js";
+import { userName } from "../identity/identity.js";
 import { privateKeyFrom } from "../identity/sshkey.js";
 import { request } from "../sump/client.js";
 import { SumpHttpError } from "../sump/errors.js";
 import { LOCAL_PROJECT } from "./local.js";
 import { composeOf, findInstall, type RemoteContext, sshKeyIdFor } from "./remote.js";
-import { connectSsh, type SshTarget } from "./ssh.js";
+import { connectSsh, type SshTarget, shellQuote } from "./ssh.js";
 
 /**
  * A Sump's "self" stream reads its host in a container of its own, named
@@ -157,6 +158,40 @@ export async function switchSump(
 }
 
 /**
+ * Asks the running Sump, in its container, whether `user` is its only user
+ * (br-SUMP-000013-sJpO9KMY, FR-000370-sJpO9KMY): exit 3 while others use it.
+ * A Sump that does not run answers 0, and is removed as before.
+ */
+export function onlyUserCheck(compose: string, user: string): string {
+  return (
+    `if [ -n "$(${compose} ps -q sump 2>/dev/null)" ]; then ` +
+    `${compose} exec -T sump python -m correlate_sump.users only-user --user ${shellQuote(user)}; fi`
+  );
+}
+
+/** The exit of `only-user` while others use the Sump. */
+export const OTHERS_USE_IT = 3;
+
+/** Why a Sump others use is not removed (FR-000370-sJpO9KMY). */
+export function othersUseIt(said: string): ManageResult {
+  const others = said.match(/(\d+) other user/)?.[1];
+  const who =
+    others === "1"
+      ? "1 other user still uses"
+      : others
+        ? `${others} other users still use`
+        : "other users still use";
+  return {
+    ok: false,
+    step: "check its users",
+    message:
+      `${who} this Sump; only its last user deletes it. ` +
+      "Leave Log Sump… takes it out of your project. Nothing was removed",
+    containerRemains: true,
+  };
+}
+
+/**
  * Remove a local or remote Sump's install (br-SUMP-000004): `docker compose
  * down -v --rmi all` here, or on its host over SSH in the install that serves
  * its port. Undefined once done; otherwise the step that failed.
@@ -165,6 +200,8 @@ async function uninstallInstall(
   ctx: RemoteContext,
   entry: SumpEntry,
 ): Promise<ManageResult | undefined> {
+  // Only its last user removes it (FR-000370-sJpO9KMY): the Sump is asked first.
+  const user = entry.user ?? userName(ctx.env);
   try {
     if (entry.kind === "local") {
       const dir = ctx.localDir ?? path.join(homedir(), ".correlate", "sumps", "local");
@@ -175,6 +212,19 @@ async function uninstallInstall(
         "-p",
         ctx.localProject ?? LOCAL_PROJECT,
       ];
+      const up = await ctx.run("docker", [...compose, "ps", "-q", "sump"], { timeoutMs: 30_000 });
+      if (up.code === 0 && up.stdout.trim()) {
+        const only = await ctx.run(
+          "docker",
+          [...compose, "exec", "-T", "sump", "python", "-m", "correlate_sump.users"].concat([
+            "only-user",
+            "--user",
+            user,
+          ]),
+          { timeoutMs: 30_000 },
+        );
+        if (only.code === OTHERS_USE_IT) return othersUseIt(only.stderr);
+      }
       // Its host reader containers first, its Sump stopped so it starts none
       // again (BUG-000100-sJpO9KMY).
       const ids = await ctx.run("docker", [...compose, "ps", "-aq"], { timeoutMs: 30_000 });
@@ -220,6 +270,8 @@ async function uninstallInstall(
           };
         }
         const compose = composeOf(install);
+        const only = await shell.exec(onlyUserCheck(compose, user), { timeoutMs: 30_000 });
+        if (only.code === OTHERS_USE_IT) return othersUseIt(only.stderr);
         const down = await shell.exec(
           `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ${install.dir}`,
           { timeoutMs: 5 * 60_000 },
@@ -480,6 +532,18 @@ export async function uninstallSump(
   } finally {
     ctx.uninstalling?.delete(id);
   }
+  const movedTo = forgetHere(ctx, entry, windows);
+  log.info(`Sump ${id} uninstalled; ${windows.length} window(s) moved to ${movedTo ?? "none"}`);
+  return { ok: true, id, movedTo };
+}
+
+/**
+ * What this machine keeps of a Sump that is gone for it, uninstalled or left:
+ * its own SSH key and its token forgotten, and the windows on it moved to the
+ * most recently connected active Sump, or to none. Answers where they went.
+ */
+function forgetHere(ctx: RemoteContext, entry: SumpEntry, windows: number[]): string | null {
+  const id = entry.id;
   if (entry.sshKeyId?.startsWith("ssh:")) ctx.vault?.remove(entry.sshKeyId);
   ctx.tokens.forget(id);
   ctx.pending.delete(id);
@@ -490,8 +554,48 @@ export async function uninstallSump(
     if (fallback) ctx.active?.set(window, fallback.id);
     else ctx.active?.clear(window);
   }
-  log.info(
-    `Sump ${id} uninstalled; ${windows.length} window(s) moved to ${fallback?.id ?? "none"}`,
+  return fallback?.id ?? null;
+}
+
+/**
+ * Leave Log Sump… (br-SUMP-000013-sJpO9KMY, FR-000369-sJpO9KMY): the Sump
+ * removes this user, their keys and the streams they made (`DELETE
+ * /users/me`); then, here, its forward stops, it is retired, and its key and
+ * token are forgotten, as after an uninstall. Nothing changes on its host
+ * beyond that. The Sump refuses its last user, who deletes it instead, and a
+ * user whose stream has a sub-Sump; that refusal is answered, nothing changed.
+ */
+export async function leaveSump(ctx: RemoteContext, id: string): Promise<ManageResult> {
+  const entry = ctx.catalog?.get(id);
+  if (!entry || entry.retiredAt !== undefined || entry.kind === "child") {
+    return { ok: false, step: "check", message: `no Sump ${id} to leave` };
+  }
+  if (!ctx.sumpCall) return { ok: false, step: "check", message: "no Sump can be called here" };
+  const windows = ctx.active?.windowsOn(id) ?? [];
+  const reply = await ctx.sumpCall({
+    sump: id,
+    method: "DELETE",
+    path: "/users/me",
+    timeoutMs: 60_000,
+  });
+  if (!reply.ok) {
+    const error = reply.error;
+    const detail =
+      error.kind === "http" ? (error.detail as { detail?: unknown } | null)?.detail : undefined;
+    return {
+      ok: false,
+      step: "leave it",
+      message: typeof detail === "string" ? detail : error.message,
+    };
+  }
+  ctx.forwards?.stop(id);
+  if (ctx.lifecycle.get(id)) ctx.lifecycle.move(id, "retired", "left");
+  else ctx.catalog?.retire(id);
+  const movedTo = forgetHere(ctx, entry, windows);
+  const newOwner = (reply.value as { new_owner?: unknown } | null)?.new_owner;
+  (ctx.logger ?? console).info(
+    `Sump ${id} left${typeof newOwner === "string" ? `; ${newOwner} owns it now` : ""}; ` +
+      `${windows.length} window(s) moved to ${movedTo ?? "none"}`,
   );
-  return { ok: true, id, movedTo: fallback?.id ?? null };
+  return { ok: true, id, movedTo };
 }

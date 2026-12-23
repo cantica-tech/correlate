@@ -13,10 +13,13 @@ import {
   checkComposeLoopback,
   composeFile,
   IMAGE_REPOSITORY,
+  joinLocal,
   LOCAL_PROJECT,
+  LOCAL_SUMP_RUNS,
   type ProvisionContext,
   parseSocketGroup,
   provisionLocal,
+  runningLocalSump,
   socketGroupArgs,
   sumpImage,
 } from "../local.js";
@@ -109,12 +112,14 @@ describe("br-SUMP-000001-sJpO9KMY: provisioning a local Sump", () => {
     expect(result).toEqual({ ok: true, id: "local", switched: true });
     const file = path.join(dir, "sumps", "local", "docker-compose.yml");
     expect(ctx.commands[1]).toEqual(["docker", "compose", "version"]);
-    expect(ctx.commands.slice(2, 4)).toEqual([
+    // Not running already (FR-000368-sJpO9KMY): installed.
+    expect(ctx.commands[2]?.slice(0, 2)).toEqual(["docker", "ps"]);
+    expect(ctx.commands.slice(3, 5)).toEqual([
       // The Docker socket's group, read with the Sump image (REQ-000024-sJpO9KMY).
       ["docker", ...socketGroupArgs("correlate-sump:dev")],
       ["docker", "compose", "-f", file, "-p", LOCAL_PROJECT, "up", "-d"],
     ]);
-    expect(ctx.commands[4]?.slice(6)).toEqual([
+    expect(ctx.commands[5]?.slice(6)).toEqual([
       "exec",
       "-T",
       "sump",
@@ -274,5 +279,98 @@ describe("TEST-000221-sJpO9KMY: the app asks for the Sump image of its own versi
     const asked = base.commands.filter((c) => c.includes(`${IMAGE_REPOSITORY}:1.4.2`));
     expect(asked.length).toBeGreaterThan(0);
     expect(base.commands.flat().some((a) => a.includes("correlate-sump:dev"))).toBe(false);
+  });
+});
+
+describe("FR-000368-sJpO9KMY: joining this machine's running Sump", () => {
+  /** Docker here: the local project's Sump runs, publishing `port`; `add-key` answers `added`. */
+  const runningHere =
+    (port: number, added = "olivier may log in (ssh-ed25519 SHA256:x)\n"): Runner =>
+    async (_command, args) => {
+      if (args[0] === "ps" && args.includes("{{.ID}} {{.Ports}}"))
+        return {
+          ...ok,
+          stdout: `c0ffee1 127.0.0.1:5140->5140/tcp, 127.0.0.1:${port}->8765/tcp\n`,
+        };
+      if (args.includes("add-key")) return { ...ok, stdout: added };
+      return ok;
+    };
+
+  it("finds it through Docker, whoever started it", async () => {
+    expect(await runningLocalSump(runningHere(8765), LOCAL_PROJECT)).toEqual({
+      container: "c0ffee1",
+      sumpPort: 8765,
+    });
+    expect(await runningLocalSump(async () => ok, LOCAL_PROJECT)).toBeUndefined();
+  });
+
+  it("offers the join instead of installing, and changes nothing", async () => {
+    const ctx = context(runningHere(8770));
+    expect(await provisionLocal(ctx)).toEqual({
+      ok: false,
+      step: "use this machine",
+      message: LOCAL_SUMP_RUNS,
+      joinLocal: { sumpPort: 8770 },
+    });
+    // No compose file, no up, no owner set; nothing recorded.
+    expect(ctx.commands.some((c) => c.includes("up") || c.includes("set-owner"))).toBe(false);
+    expect(existsSync(path.join(dir, "sumps", "local", "docker-compose.yml"))).toBe(false);
+    expect(ctx.lifecycle.get("local")).toBeUndefined();
+    expect(catalog.get("local")).toBeUndefined();
+  });
+
+  it("adds this machine's key in its container, logs in, records it and moves the window", async () => {
+    const port = await fakeSump();
+    const ctx = context(runningHere(port));
+    ctx.active?.open(1);
+    const result = await joinLocal(ctx, { sumpPort: port, windowId: 1, switchTo: true });
+    expect(result).toEqual({ ok: true, id: "local", switched: true, already: false });
+    expect(ctx.commands.find((c) => c.includes("add-key"))).toEqual([
+      "docker",
+      "exec",
+      "-i",
+      "c0ffee1",
+      "python",
+      "-m",
+      "correlate_sump.users",
+      "add-key",
+      "--user",
+      "olivier",
+    ]);
+    expect(ctx.commands.some((c) => c.includes("up") || c.includes("set-owner"))).toBe(false);
+    expect(catalog.get("local")).toMatchObject({ kind: "local", sumpPort: port, user: "olivier" });
+    expect(ctx.lifecycle.get("local")?.state).toBe("active");
+    expect(ctx.active?.get(1)).toBe("local");
+  });
+
+  it("says when this machine's key was there already", async () => {
+    const port = await fakeSump();
+    const ctx = context(runningHere(port, "olivier already had this key (ssh-ed25519 SHA256:x)\n"));
+    expect(await joinLocal(ctx, { sumpPort: port })).toMatchObject({ ok: true, already: true });
+  });
+
+  it("joins nothing when no Sump runs on that port", async () => {
+    const ctx = context(runningHere(8770));
+    expect(await joinLocal(ctx, { sumpPort: 8771 })).toEqual({
+      ok: false,
+      step: "find the Sump",
+      message: "no Sump runs on this machine on port 8771; New Log Sump… installs one",
+    });
+    expect(ctx.lifecycle.get("local")).toBeUndefined();
+  });
+
+  it("retires a join the Sump refuses, recording nothing", async () => {
+    const refused = context(async (_command, args) =>
+      args.includes("add-key")
+        ? { code: 1, stdout: "", stderr: "error: bad key", timedOut: false }
+        : runningHere(8770)(_command, args),
+    );
+    expect(await joinLocal(refused, { sumpPort: 8770 })).toEqual({
+      ok: false,
+      step: "let this machine in",
+      message: "error: bad key",
+    });
+    expect(refused.lifecycle.get("local")?.state).toBe("retired");
+    expect(refused.tokens.get("local")).toBeUndefined();
   });
 });

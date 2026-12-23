@@ -62,6 +62,7 @@ export { registerPreferencesIpc } from "./preferences.js";
 export { readKeyFile, registerProvisionIpc } from "./provision/ipc.js";
 export {
   detachChild,
+  leaveSump,
   uninstallFailure,
   uninstallSump,
   upgradeChild,

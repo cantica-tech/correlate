@@ -63,6 +63,7 @@ import {
   deleteProject,
   deleteSump,
   detachChild,
+  leaveSump,
   type Step,
   type UninstallDeps,
   updateChild,
@@ -91,6 +92,8 @@ export const STORE_CHANNELS = {
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
+  leaveSump: "store:leaveSump",
+  sumpUsers: "store:sumpUsers",
   updateChild: "store:updateChild",
   detachChild: "store:detachChild",
   newFolder: "store:newFolder",
@@ -427,6 +430,25 @@ export function registerStoreIpc(
       return { ok: r.ok, message: r.message, ...(r.steps ? { steps: r.steps } : {}) };
     }),
   );
+  // Leave Log Sump… (FR-000369-sJpO9KMY): out of the project once the Sump removed this user.
+  ipcMain.handle(
+    STORE_CHANNELS.leaveSump,
+    changeLater(async (m) => {
+      if (!deps.uninstall) throw new Error("Leaving a Sump is not available here.");
+      const r = await leaveSump(workspace, text(field(m, "sump"), "A Sump"), deps.uninstall);
+      return { ok: r.ok, message: r.message };
+    }),
+  );
+  // Who use a Sump, for its menu (FR-000370-sJpO9KMY); changes nothing.
+  ipcMain.handle(STORE_CHANNELS.sumpUsers, async (_event, m) => {
+    try {
+      const id = text(field(m, "sump"), "A Sump");
+      if (!deps.uninstall?.users) return { ok: false, message: "not available here" };
+      return await deps.uninstall.users(id);
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  });
   // Update… a sub-Sump through its parent (FR-000338-sJpO9KMY).
   ipcMain.handle(
     STORE_CHANNELS.updateChild,

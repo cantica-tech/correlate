@@ -12,7 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PanelSumpView, ShellBridge, StoreAnswer, WorkspaceView } from "../bridge.js";
 import { fileIcon } from "../projects/nodeIcons.js";
-import { ProjectsArea, projectOfRow } from "../projects/ProjectsArea.js";
+import { othersUseIt, ProjectsArea, projectOfRow } from "../projects/ProjectsArea.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // jsdom has no modal dialogs: open and close stand in for them.
@@ -35,6 +35,8 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     missing: [] as string[],
     /** Import: the archive's name is taken. */
     importTaken: false,
+    /** How many use s1, as its Sump answers (FR-000370-sJpO9KMY): 1 alone. */
+    users: 1,
     /** The Sump's state: "needs-reconnect" when it came with an imported project. */
     sumpState: "active" as "active" | "needs-reconnect",
     /** The project lists a file outside the store. */
@@ -190,6 +192,19 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
             view: view(),
           }
         : answer({ message: "Uninstalled deploy@host; it left Payments." }),
+    ),
+    // A shared Sump (FR-000369, FR-000370-sJpO9KMY).
+    sumpUsers: vi.fn(async (_id: string) => ({
+      ok: true as const,
+      users: opts.users,
+      alone: opts.users === 1,
+      owner: "alice",
+    })),
+    leaveSump: vi.fn(async (_id: string) =>
+      answer({
+        message:
+          "You left deploy@host; your streams on it are removed, and it left Payments. It keeps running for its other users.",
+      }),
     ),
     // Update… and Keep Running on Its Own… (FR-000338, FR-000339-sJpO9KMY).
     updateChild: vi.fn(async () =>
@@ -656,7 +671,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     await mount();
     const entries = await menuOf(`s:${id}:s1`);
     expect(entries.map((e) => e.textContent)).toEqual([
-      "Update…",
+      "Edit…",
       "Delete Log Sump…",
       "New Log Sump…",
       "Save as Template…",
@@ -669,6 +684,58 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(entries[6]?.disabled).toBe(false);
     await act(async () => entries[4]?.click());
     expect(props.onNode).toHaveBeenCalledWith("capture-metrics", { sump: "s1" });
+  });
+
+  it("TEST-000371-sJpO9KMY: Edit… for every user; Delete Log Sump… disabled while others use the Sump", async () => {
+    store.opts.users = 3;
+    const id = store.seed("Payments", true);
+    await mount();
+    await menuOf(`s:${id}:s1`);
+    await flush();
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    expect(store.sumpUsers).toHaveBeenCalledWith("s1");
+    const byLabel = new Map(entries.map((e) => [e.textContent, e]));
+    expect(entries.slice(0, 3).map((e) => e.textContent)).toEqual([
+      "Edit…",
+      "Leave Log Sump…",
+      "Delete Log Sump…",
+    ]);
+    expect(byLabel.get("Edit…")?.disabled).toBe(false);
+    expect(byLabel.get("Delete Log Sump…")?.disabled).toBe(true);
+    expect(byLabel.get("Delete Log Sump…")?.title).toBe(othersUseIt("deploy@host", 2));
+    expect(othersUseIt("deploy@host", 2)).toBe(
+      "2 other users use deploy@host: only its last user deletes it. Leave Log Sump… takes it out of your project.",
+    );
+  });
+
+  it("TEST-000370-sJpO9KMY: Leave Log Sump… is offered only while others use it, and leaves after a confirmation", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await menuOf(`s:${id}:s1`);
+    await flush();
+    const alone = [...document.querySelectorAll('#ctxmenu [role="menuitem"]')].map(
+      (e) => e.textContent,
+    );
+    expect(alone).not.toContain("Leave Log Sump…");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    store.opts.users = 2;
+    await menuOf(`s:${id}:s1`);
+    await flush();
+    const leave = [
+      ...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]'),
+    ].find((e) => e.textContent === "Leave Log Sump…");
+    expect(leave?.disabled).toBe(false);
+    await act(async () => leave?.click());
+    const dialog = document.querySelector("#dlg-confirm-delete");
+    expect(dialog?.textContent).toMatch(/The data streams you made on deploy@host are removed/);
+    expect(dialog?.textContent).toMatch(/keeps running for its 1 other user:/);
+    const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
+    expect(buttons.slice(-1)[0]?.textContent).toBe("Leave deploy@host");
+    await act(async () => buttons.slice(-1)[0]?.click());
+    await flush();
+    expect(store.leaveSump).toHaveBeenCalledWith("s1");
+    expect(store.deleteSump).not.toHaveBeenCalled();
+    expect(said.slice(-1)[0]).toMatch(/^You left deploy@host/);
   });
 
   it("has New Log Sump… on the Log Sumps group, opening the New Sump dialog", async () => {

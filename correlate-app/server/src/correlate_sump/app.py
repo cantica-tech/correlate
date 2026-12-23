@@ -14,7 +14,9 @@ challenge with an SSH key (`POST /session/challenge`, `POST /session/login`,
 br-CONN-000007-sJpO9KMY), and `POST /session/logout` revokes the token. On
 a sub-Sump, its parent's user may only read, follow and pause "self", and
 log out (`federation.parent_may`, br-FED-000011, FR-000335), checked by the
-same guard for every route. The owner manages users' keys under `/users`. The Sump
+same guard for every route. The owner manages users' keys under `/users`;
+any user reads how many use the Sump (`GET /users/summary`) and leaves it
+(`DELETE /users/me`, br-SUMP-000013-sJpO9KMY). The Sump
 also listens on 127.0.0.1 only (br-SUMP-000009-sJpO9KMY).
 
 Written fresh rather than ported: correlator's `app.py` also carried
@@ -85,7 +87,7 @@ from correlate_sump.sessions import (
 from correlate_sump.span import data_range
 from correlate_sump.sshsig import LOGIN_NAMESPACE, SignatureError, verify
 from correlate_sump.stream_routes import add_stream_routes, request_user
-from correlate_sump.streams import StreamRegistry
+from correlate_sump.streams import StreamRefused, StreamRegistry
 from correlate_sump.users import (
     CorruptKeyStore,
     UserError,
@@ -431,6 +433,71 @@ def create_app(
             raise HTTPException(status_code=503, detail="the key store is corrupt") from exc
         logger.info("%s removed %s from %s", owner.user, fingerprint, user)
         return Response(status_code=204)
+
+    def _not_users() -> frozenset[str]:
+        # A sub-Sump's parent is a user there, but not one who shares it.
+        parent = _parent_user()
+        return frozenset({parent}) if parent else frozenset()
+
+    @app.get("/users/summary")
+    async def users_summary(request: Request) -> dict[str, Any]:
+        """Who owns the Sump, how many use it, and whether the caller is its
+        only user: only they may remove it or change its host
+        (br-SUMP-000013-sJpO9KMY, FR-000370-sJpO9KMY)."""
+        session: Session = request.state.session
+        try:
+            order = users.order(_not_users())
+            owner = users.owner()
+        except CorruptKeyStore as exc:
+            raise HTTPException(status_code=503, detail="the key store is corrupt") from exc
+        return {"owner": owner, "users": len(order), "alone": order == [session.user]}
+
+    @app.delete("/users/me")
+    async def leave(request: Request) -> dict[str, Any]:
+        """The caller leaves the Sump (FR-000369-sJpO9KMY): the streams they
+        made are removed, then their keys, and their sessions end; when they
+        owned it, the earliest joiner owns it. The last user is refused (409:
+        they delete the Sump instead), and so is one with a stream that has a
+        sub-Sump (409: that sub-Sump is removed or kept running first)."""
+        session: Session = request.state.session
+        user = session.user
+        ignore = _not_users()
+        if user in ignore:
+            raise HTTPException(status_code=403, detail="a parent Sump does not leave its sub-Sump")
+        try:
+            if not [u for u in users.order(ignore) if u != user]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="you are this Sump's last user: delete it instead of leaving it",
+                )
+        except CorruptKeyStore as exc:
+            raise HTTPException(status_code=503, detail="the key store is corrupt") from exc
+        store = streams.store()
+        mine = [s for s in store.streams() if store.creator(s.id) == user]
+        with_child = [s.label for s in mine if store.secondary(s.id) is not None]
+        if with_child:
+            raise HTTPException(
+                status_code=409,
+                detail=f"your data stream {with_child[0]} has a sub-Sump: delete it or keep it "
+                "running on its own first",
+            )
+        for stream in mine:
+            try:
+                streams.remove(stream)
+            except StreamRefused as exc:
+                logger.warning("%s leaving: %s not removed: %s", user, stream.id, exc.detail)
+        try:
+            new_owner = users.leave(user, ignore)
+        except (LookupError, UserError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        await sessions.revoke_user(user)
+        logger.info(
+            "%s left this Sump (%d stream(s) removed)%s",
+            user,
+            len(mine),
+            f"; {new_owner} owns it now" if new_owner else "",
+        )
+        return {"owner": users.owner(), "new_owner": new_owner}
 
     @app.post("/session/logout", status_code=204)
     async def logout(request: Request) -> Response:

@@ -319,3 +319,138 @@ async def test_a_bad_user_name_gets_no_challenge(sump) -> None:
     async with app.router.lifespan_context(app):
         response = await post(app, "/session/challenge", {"user": "../etc"})
     assert response.status_code == 422
+
+
+# -- a shared Sump's users: join order, leaving (br-SUMP-000013-sJpO9KMY) ------
+
+
+def test_users_are_kept_in_the_order_they_joined(tmp_path) -> None:
+    """FR-000369-sJpO9KMY: the order ownership passes in; users from before
+    the `joined` file follow, the owner first."""
+    store = UserStore(tmp_path)
+    store.set_owner("zoe", line(new_key()))
+    store.add_key("carol", line(new_key()))
+    store.add_key("bob", line(new_key()))
+    store.add_key("carol", line(new_key()))  # a second key: still joined second
+    assert store.order() == ["zoe", "carol", "bob"]
+    assert store.order(frozenset({"carol"})) == ["zoe", "bob"]
+    (tmp_path / "joined").unlink()
+    assert store.order() == ["zoe", "bob", "carol"]
+
+
+def test_leaving_removes_the_users_keys_and_passes_ownership_on(tmp_path) -> None:
+    """FR-000369-sJpO9KMY: a user leaves with every key; the owner's leaving
+    makes the earliest other joiner the owner; the last user stays."""
+    store = UserStore(tmp_path)
+    store.set_owner("alice", line(new_key()))
+    store.add_key("parent-0123456789ab", line(new_key()))
+    store.add_key("bob", line(new_key()))
+    store.add_key("carol", line(new_key()))
+    assert store.leave("carol") is None
+    assert store.keys("carol") == [] and store.owner() == "alice"
+    ignore = frozenset({"parent-0123456789ab"})
+    assert store.leave("alice", ignore) == "bob"
+    assert store.owner() == "bob" and store.keys("alice") == []
+    with pytest.raises(UserError, match="last user"):
+        store.leave("bob", ignore)
+    with pytest.raises(LookupError):
+        store.leave("alice")
+    assert store.order(ignore) == ["bob"]
+
+
+def test_the_add_key_command_says_when_the_key_was_there(tmp_path, monkeypatch, capsys) -> None:
+    """FR-000368-sJpO9KMY: joining again with the same key is told so."""
+    env = {"SUMP_DATA_DIR": str(tmp_path)}
+    key = line(new_key())
+    for expected in ("bob may log in", "bob already had this key"):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(key))
+        assert main(["add-key", "--user", "bob"], env) == 0
+        assert capsys.readouterr().out.startswith(expected)
+
+
+async def test_the_summary_says_whether_the_caller_is_alone(sump) -> None:
+    """FR-000370-sJpO9KMY: only a Sump's only user removes it or changes its host."""
+    app, key, _ = sump
+    async with app.router.lifespan_context(app):
+        alice = (await log_in(app, "alice", key)).json()["token"]
+        alone = (await send(app, "GET", "/users/summary", alice)).json()
+        assert alone == {"owner": "alice", "users": 1, "alone": True}
+        bob_key = new_key()
+        app.state.users.add_key("bob", line(bob_key))
+        bob = (await log_in(app, "bob", bob_key)).json()["token"]
+        for token in (alice, bob):
+            shared = (await send(app, "GET", "/users/summary", token)).json()
+            assert shared == {"owner": "alice", "users": 2, "alone": False}
+
+
+async def test_a_user_leaves_with_their_streams_and_sessions(sump) -> None:
+    """FR-000369-sJpO9KMY: leaving removes the streams the user made and their
+    keys, ends their sessions, and leaves everyone else's alone."""
+    from correlate_sump.streams import StreamDef
+
+    app, key, _ = sump
+    async with app.router.lifespan_context(app):
+        bob_key = new_key()
+        app.state.users.add_key("bob", line(bob_key))
+        store = app.state.streams.store()
+        store.add(StreamDef("ssh:bob@h1:22", "ssh", "bob", "h1"), created_by="bob")
+        store.add(StreamDef("ssh:alice@h2:22", "ssh", "alice", "h2"), created_by="alice")
+        bob = (await log_in(app, "bob", bob_key)).json()["token"]
+        left = await send(app, "DELETE", "/users/me", bob)
+        assert left.status_code == 200, left.text
+        assert left.json() == {"owner": "alice", "new_owner": None}
+        assert [s.id for s in store.streams()] == ["ssh:alice@h2:22"]
+        assert app.state.users.keys("bob") == []
+        assert (await send(app, "GET", "/plugins", bob)).status_code == 401
+        assert (await log_in(app, "bob", bob_key)).status_code == 401
+
+
+async def test_the_owner_leaving_hands_the_sump_to_the_earliest_joiner(sump) -> None:
+    """FR-000369-sJpO9KMY: the earliest joiner owns it; the last user cannot leave."""
+    app, key, _ = sump
+    async with app.router.lifespan_context(app):
+        bob_key, carol_key = new_key(), new_key()
+        app.state.users.add_key("bob", line(bob_key))
+        app.state.users.add_key("carol", line(carol_key))
+        alice = (await log_in(app, "alice", key)).json()["token"]
+        left = await send(app, "DELETE", "/users/me", alice)
+        assert left.json() == {"owner": "bob", "new_owner": "bob"}
+        bob = (await log_in(app, "bob", bob_key)).json()
+        assert bob["owner"] is True
+        assert (await send(app, "DELETE", "/users/me", bob["token"])).status_code == 200
+        carol = (await log_in(app, "carol", carol_key)).json()["token"]
+        last = await send(app, "DELETE", "/users/me", carol)
+        assert last.status_code == 409 and "last user" in last.json()["detail"]
+        assert app.state.users.owner() == "carol"
+
+
+async def test_a_user_whose_stream_has_a_sub_sump_does_not_leave_yet(sump) -> None:
+    """FR-000369-sJpO9KMY: that sub-Sump is deleted or kept running first."""
+    from correlate_sump.streams import StreamDef
+
+    app, key, _ = sump
+    async with app.router.lifespan_context(app):
+        bob_key = new_key()
+        app.state.users.add_key("bob", line(bob_key))
+        store = app.state.streams.store()
+        store.add(StreamDef("ssh:bob@h1:22", "ssh", "bob", "h1"), created_by="bob")
+        store.set_secondary("ssh:bob@h1:22", {"host": "h1"})
+        bob = (await log_in(app, "bob", bob_key)).json()["token"]
+        refused = await send(app, "DELETE", "/users/me", bob)
+        assert refused.status_code == 409 and "sub-Sump" in refused.json()["detail"]
+        assert app.state.users.keys("bob") != [] and len(store.streams()) == 1
+
+
+def test_only_user_refuses_while_others_use_the_sump(tmp_path, capsys) -> None:
+    """FR-000370-sJpO9KMY: the host asks this before removing the Sump or
+    changing its host; a sub-Sump's parent does not count."""
+    env = {"SUMP_DATA_DIR": str(tmp_path)}
+    store = UserStore(tmp_path)
+    store.set_owner("alice", line(new_key()))
+    assert main(["only-user", "--user", "alice"], env) == 0
+    (tmp_path / "parent.json").write_text('{"parent_user": "parent-0123456789ab"}')
+    store.add_key("parent-0123456789ab", line(new_key()))
+    assert main(["only-user", "--user", "alice"], env) == 0
+    store.add_key("bob", line(new_key()))
+    assert main(["only-user", "--user", "alice"], env) == 3
+    assert "1 other user(s)" in capsys.readouterr().err

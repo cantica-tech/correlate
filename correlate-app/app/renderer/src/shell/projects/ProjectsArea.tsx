@@ -26,6 +26,11 @@
  * running on its own"; an unreachable parent is only taken out, its
  * sub-Sumps then shown in an Orphaned Sub-Sumps group with Reconnect… and
  * Remove from Project.
+ *
+ * A shared Sump (FEAT-000097, FR-000369 and FR-000370-sJpO9KMY): its menu
+ * asks the Sump who use it; while others do, Leave Log Sump… is offered and
+ * Delete Log Sump… disabled, saying how many. Edit… (once Update…) changes
+ * only this app: the Sump's name and its SSH key.
  */
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ContextMenu, type MenuEntry } from "../../components/index.js";
@@ -42,6 +47,7 @@ import type {
   SidebarTarget,
   StoreAnswer,
   SumpRequester,
+  SumpUsers,
   TreeNodeView,
   WorkspaceView,
 } from "../bridge.js";
@@ -59,6 +65,12 @@ import {
 import { ReconnectDialog } from "./ReconnectDialog.js";
 import { SaveTemplateDialog } from "./SaveTemplateDialog.js";
 import { Tree, type TreeItem } from "./Tree.js";
+
+/** Why Delete Log Sump… is disabled while others use the Sump (FR-000370-sJpO9KMY). */
+export function othersUseIt(label: string, others: number): string {
+  const who = others === 1 ? "1 other user uses" : `${others} other users use`;
+  return `${who} ${label}: only its last user deletes it. Leave Log Sump… takes it out of your project.`;
+}
 
 /** The area's props. */
 export interface ProjectsAreaProps {
@@ -493,6 +505,8 @@ export function ProjectsArea({
   const [selectedRow, setSelectedRow] = useState<string | null>(null);
   const [naming, setNaming] = useState<Naming>(null);
   const [menu, setMenu] = useState<{ row: string; x: number; y: number } | null>(null);
+  /** Who use each Sump, as its Sump answered when its menu last opened (FR-000370-sJpO9KMY). */
+  const [sharing, setSharing] = useState<Record<string, SumpUsers>>({});
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [failedSteps, setFailedSteps] = useState<FailedSteps | null>(null);
   /** What the open confirmation has chosen for each sub-Sump it lists (FR-000340-sJpO9KMY). */
@@ -906,6 +920,36 @@ export function ProjectsArea({
     });
   };
   /**
+   * Leave Log Sump… (FR-000369-sJpO9KMY): after a confirmation, the Sump
+   * removes this user and the streams they made, then it leaves the project;
+   * it keeps running for its other users.
+   */
+  const askLeaveSump = (panel: PanelView, sump: PanelSumpView) => {
+    if (!writable) return say(why);
+    const back = `s:${panel.id}:${sump.id}`;
+    const shared = sharing[sump.id];
+    const others = shared?.ok ? Math.max(shared.users - 1, 1) : undefined;
+    confirm({
+      title: `Leave ${sump.label}?`,
+      steps: [
+        ...(sump.recording ? [abandonLine(sump.label)] : []),
+        `The data streams you made on ${sump.label} are removed, with your keys on it; you can no longer log in to it.`,
+        `${sump.label} keeps running for ${others === undefined ? "its other users" : `its ${others} other user${others === 1 ? "" : "s"}`}: their streams and records stay.${shared?.ok && shared.owner ? ` If you own it, the user who joined earliest owns it next.` : ""}`,
+        `${sump.label} leaves ${panel.name}.`,
+      ],
+      button: `Leave ${sump.label}`,
+      run: async () => {
+        if (!store?.leaveSump) return say("Leaving a Sump is not available here.");
+        say(`Leaving ${sump.label}…`);
+        const answer = await store.leaveSump(sump.id);
+        setView(answer.view);
+        if (answer.message) say(answer.message);
+        focusRow(answer.ok ? `p:${panel.id}/sumps` : back);
+      },
+      back,
+    });
+  };
+  /**
    * Delete Log Sump…: its recording saved, then uninstalled, then out of the
    * project. A parent's sub-Sumps first, each uninstalled or kept running on
    * its own, as chosen (FR-000340-sJpO9KMY); a Sump that does not answer only
@@ -913,6 +957,9 @@ export function ProjectsArea({
    */
   const askDeleteSump = (panel: PanelView, sump: PanelSumpView) => {
     if (!writable) return say(why);
+    const shared = sharing[sump.id];
+    if (shared?.ok && !shared.alone)
+      return say(othersUseIt(sump.label, Math.max(shared.users - 1, 1)));
     if (sump.state === "uninstalling") return say(`${sump.label} is already being uninstalled.`);
     const imported = sump.state === "needs-reconnect";
     const children = childrenOf(panel, sump);
@@ -1370,6 +1417,9 @@ export function ProjectsArea({
     const busy = sump.state === "uninstalling" ? `${sump.label} is being uninstalled` : undefined;
     const target = { sump: sump.id };
     const imported = sump.state === "needs-reconnect";
+    // Others on it, as it answered (FR-000370-sJpO9KMY); unknown counts as none.
+    const shared = imported ? undefined : sharing[sump.id];
+    const others = shared?.ok && !shared.alone ? Math.max(shared.users - 1, 1) : 0;
     return [
       // It answers as another Sump (br-PROJ-000008-sJpO9KMY): ask again, or take it.
       ...(sump.mismatch
@@ -1401,22 +1451,38 @@ export function ProjectsArea({
           ]
         : []),
       {
-        label: "Update…",
+        label: "Edit…",
         disabled: Boolean(busy),
-        title: busy ?? `Rename ${sump.label}, or give it another SSH key`,
+        title: busy ?? `Rename ${sump.label} in this app, or give it another SSH key`,
         onSelect: () => node("update-sump", target),
       },
+      ...(others > 0
+        ? [
+            {
+              label: "Leave Log Sump…",
+              disabled: Boolean(busy) || !writable,
+              title:
+                busy ??
+                (!writable
+                  ? why
+                  : `Stop using ${sump.label}: your streams on it are removed; it keeps running for its other users`),
+              onSelect: () => askLeaveSump(panel, sump),
+            },
+          ]
+        : []),
       {
         label: "Delete Log Sump…",
         danger: true,
-        disabled: Boolean(busy) || !writable,
+        disabled: Boolean(busy) || !writable || others > 0,
         title:
           busy ??
           (!writable
             ? why
-            : imported
-              ? `${sump.label} leaves ${panel.name}; nothing is uninstalled`
-              : `Uninstall ${sump.label} from its host; it leaves ${panel.name}`),
+            : others > 0
+              ? othersUseIt(sump.label, others)
+              : imported
+                ? `${sump.label} leaves ${panel.name}; nothing is uninstalled`
+                : `Uninstall ${sump.label} from its host; it leaves ${panel.name}`),
         onSelect: () => askDeleteSump(panel, sump),
       },
       "separator",
@@ -1552,6 +1618,18 @@ export function ProjectsArea({
   ];
 
   /** The menu of a row, and what it is called; null for rows without one. */
+  /**
+   * Open a row's menu; a connected Sump's asks the Sump who use it, and its
+   * Leave and Delete entries follow the answer (FR-000370-sJpO9KMY).
+   */
+  const openMenu = (row: string, x: number, y: number) => {
+    if (!menuFor(row)) return;
+    setMenu({ row, x, y });
+    const n = nodeOf(row);
+    if (n?.parts.kind !== "s" || n.sump.state !== "active" || !store?.sumpUsers) return;
+    const id = n.sump.id;
+    void store.sumpUsers(id).then((users) => setSharing((all) => ({ ...all, [id]: users })));
+  };
   const menuFor = (row: string): { label: string; entries: MenuEntry[] } | null => {
     const files = explorer.menuFor(row);
     if (files) return files;
@@ -1843,7 +1921,7 @@ export function ProjectsArea({
               }}
               onDelete={deleteRow}
               onMenu={(row, x, y) => {
-                if (menuFor(row)) setMenu({ row, x, y });
+                openMenu(row, x, y);
               }}
               onDrop={explorer.onDrop}
               inert={inert && !editing}
@@ -1899,7 +1977,7 @@ export function ProjectsArea({
           onRename={explorer.rename}
           onDelete={explorer.remove}
           onMenu={(row, x, y) => {
-            if (menuFor(row)) setMenu({ row, x, y });
+            openMenu(row, x, y);
           }}
           onDrop={explorer.onDrop}
           inert={inert && !explorer.editingIn("orphans")}

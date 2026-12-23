@@ -14,7 +14,7 @@ import { SessionTokens } from "../../sump/tokens.js";
 import { Vault } from "../../vault/vault.js";
 import { unlockedIdentity } from "../local.js";
 import { reconnectRemote } from "../reconnect.js";
-import type { PendingSump, RemoteContext } from "../remote.js";
+import { type PendingSump, type RemoteContext, runningSumpsCommand } from "../remote.js";
 
 // REQ-000087-sJpO9KMY (FEAT-000093): an imported Sump reconnected over SSH,
 // end to end with an SSH host and a Sump in this process: its container found,
@@ -169,7 +169,7 @@ describe("REQ-000087-sJpO9KMY: reconnecting an imported Sump", () => {
     expect(result).toEqual({
       ok: false,
       step: "find the Sump",
-      message: "no Sump on ops@127.0.0.1 serves port 8765; New Log Sump… installs one",
+      message: "no Sump runs on ops@127.0.0.1 on port 8765; New Log Sump… installs one",
     });
     expect(host.commands.some((c) => c.includes("add-key"))).toBe(false);
     expect(catalog.list()).toEqual([]);
@@ -190,5 +190,58 @@ describe("REQ-000087-sJpO9KMY: reconnecting an imported Sump", () => {
     // No Sump's key is left in the vault: none is held for any Sump.
     expect(ctx.vault?.findOrphans(["identity"])).toEqual([]);
     expect(catalog.list()).toEqual([]);
+  });
+});
+
+describe("FR-000368-sJpO9KMY: joining a host's running shared Sump", () => {
+  it("finds another OS user's Sump through Docker and adds this machine's key in its container", async () => {
+    const sump = await fakeSump();
+    const ctx = context();
+    const sumpPort = Number(new URL(sump.sump.baseUrl).port);
+    // No compose file in this SSH user's home folder: another user installed it.
+    const host = await sshHost(unlockedIdentity(ctx).key, (command) =>
+      command === runningSumpsCommand("correlate-sump")
+        ? [0, `c0ffee 127.0.0.1:${sumpPort}\n`]
+        : command.includes("add-key")
+          ? [0, "olivier may log in (ssh-ed25519 SHA256:x)\n"]
+          : healthyHost(command, ""),
+    );
+    cleanups.push(() => host.close());
+    const result = await reconnectRemote(
+      ctx,
+      { sshTarget: "ops@127.0.0.1", sshPort: host.port, sumpPort },
+      { joining: true },
+    );
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true, already: false });
+    if (!result.ok) return;
+    expect(host.commands.find((c) => c.includes("add-key"))).toBe(
+      "docker exec -i c0ffee python -m correlate_sump.users add-key --user 'olivier'",
+    );
+    // Only the key is added: nothing installed, started, stopped or owned.
+    expect(host.commands.some((c) => / up | down |pull|set-owner|rm /.test(c))).toBe(false);
+    expect(ctx.lifecycle.get(result.id)?.state).toBe("active");
+    expect(catalog.get(result.id)).toMatchObject({ kind: "remote", sumpPort, user: "olivier" });
+  });
+
+  it("says when this machine's key was on the Sump already", async () => {
+    const sump = await fakeSump();
+    const ctx = context();
+    const sumpPort = Number(new URL(sump.sump.baseUrl).port);
+    const host = await sshHost(unlockedIdentity(ctx).key, (command) =>
+      command.includes("add-key")
+        ? [0, "olivier already had this key (ssh-ed25519 SHA256:x)\n"]
+        : withSump(command),
+    );
+    cleanups.push(() => host.close());
+    host.files.set(
+      "~/.correlate-sump/docker-compose.yml",
+      `      - "127.0.0.1:${sumpPort}:8765"\n`,
+    );
+    const result = await reconnectRemote(
+      ctx,
+      { sshTarget: "ops@127.0.0.1", sshPort: host.port, sumpPort },
+      { joining: true },
+    );
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true, already: true });
   });
 });

@@ -9,6 +9,12 @@
  * (`br-CONN-000007`), the Sump is recorded in the catalog and becomes active
  * (`br-SUMP-000011`).
  *
+ * Joining a host's running shared Sump (FR-000368-sJpO9KMY) is the same
+ * walk: New Log Sump… found it, and `joining` only changes the words. The Sump
+ * is found by its compose file in the SSH user's home folder, or else by
+ * Docker, whichever OS user installed it, and the key is added in its running
+ * container.
+ *
  * Nothing is installed or started on the host. With no Sump there, nothing is
  * changed, there or here. Any failure names its step, deletes a key imported
  * for it, and leaves the catalog as it was.
@@ -19,7 +25,15 @@ import { userName } from "../identity/identity.js";
 import { privateKeyFrom } from "../identity/sshkey.js";
 import { login } from "../sump/login.js";
 import { unlockedIdentity } from "./local.js";
-import { composeOf, findInstall, type RemoteContext, sshKeyIdFor } from "./remote.js";
+import {
+  composeOf,
+  findInstall,
+  parseRunningSumps,
+  REMOTE_INSTALLS,
+  type RemoteContext,
+  runningSumpsCommand,
+  sshKeyIdFor,
+} from "./remote.js";
 import { ProvisionError } from "./runner.js";
 import { connectSsh, type RemoteShell, shellQuote } from "./ssh.js";
 
@@ -33,9 +47,12 @@ export interface ReconnectDetails {
   name?: string;
 }
 
-/** What a reconnect answers: the catalog's ID of the Sump, or the step that failed. */
+/**
+ * What a reconnect answers: the catalog's ID of the Sump, and whether this
+ * machine's key was there already (FR-000368-sJpO9KMY); or the step that failed.
+ */
 export type ReconnectResult =
-  | { ok: true; id: string }
+  | { ok: true; id: string; already: boolean }
   | { ok: false; step: string; message: string };
 
 /** A host, without its user and brackets. */
@@ -62,6 +79,27 @@ async function must(
 }
 
 /**
+ * How to run a command in the Sump serving `sumpPort`, running: by its
+ * install's compose file, or else by its container, found through Docker
+ * (FR-000368-sJpO9KMY); undefined when none runs.
+ */
+async function runningSump(shell: RemoteShell, sumpPort: number): Promise<string | undefined> {
+  const install = await findInstall(shell, sumpPort);
+  if (install) {
+    const compose = composeOf(install);
+    const up = await shell.exec(`${compose} ps -q sump`, { timeoutMs: 30_000 });
+    if (up.code === 0 && up.stdout.trim()) return `${compose} exec -T sump`;
+  }
+  for (const { project } of REMOTE_INSTALLS) {
+    const listed = await shell.exec(runningSumpsCommand(project), { timeoutMs: 30_000 });
+    if (listed.code !== 0) continue;
+    const found = parseRunningSumps(listed.stdout).find((r) => r.sumpPort === sumpPort);
+    if (found) return `docker exec -i ${found.container}`;
+  }
+  return undefined;
+}
+
+/**
  * Reconnect to the Sump on `details.sshTarget`; `keyPem`, when given, is the
  * key that opens the host, imported into the vault for this Sump, otherwise
  * the identity key.
@@ -69,8 +107,9 @@ async function must(
 export async function reconnectRemote(
   ctx: RemoteContext,
   details: ReconnectDetails,
-  options: { keyPem?: string } = {},
+  options: { keyPem?: string; joining?: boolean } = {},
 ): Promise<ReconnectResult> {
+  const doing = options.joining ? "joining" : "reconnecting";
   const log = ctx.logger ?? console;
   const id = randomUUID();
   const sshKeyId = options.keyPem ? sshKeyIdFor(id) : "identity";
@@ -79,7 +118,7 @@ export async function reconnectRemote(
   const username = at === -1 ? userInfo().username : details.sshTarget.slice(0, at);
   let imported = false;
   let shell: RemoteShell | undefined;
-  ctx.lifecycle.provision(id, `reconnecting on ${details.sshTarget}`);
+  ctx.lifecycle.provision(id, `${doing} on ${details.sshTarget}`);
   try {
     const identity = unlockedIdentity(ctx);
     let key = identity.key;
@@ -94,36 +133,28 @@ export async function reconnectRemote(
       throw new ProvisionError("connect over SSH", (error as Error).message);
     }
     const hostKey = shell.hostKey;
-    log.info(`reconnecting ${details.sshTarget} (host key ${hostKey})`);
+    log.info(`${doing} ${details.sshTarget} (host key ${hostKey})`);
     await must(shell, "check Docker on the host", "docker version --format '{{.Server.Version}}'", {
       timeoutMs: 20_000,
     });
     // The install that serves this Sump's port: a host may also hold a
-    // secondary, in its own folder (BUG-000002-sJpO9KMY).
-    const install = await findInstall(shell, details.sumpPort);
-    if (!install) {
+    // secondary, in its own folder (BUG-000002-sJpO9KMY), and a shared Sump
+    // may be another OS user's (FR-000368-sJpO9KMY).
+    const inSump = await runningSump(shell, details.sumpPort);
+    if (!inSump) {
       throw new ProvisionError(
         "find the Sump",
-        `no Sump on ${details.sshTarget} serves port ${details.sumpPort}; New Log Sump… installs one`,
-      );
-    }
-    const composeCommand = composeOf(install);
-    const running = await must(shell, "find the Sump", `${composeCommand} ps -q sump`, {
-      timeoutMs: 30_000,
-    });
-    if (!running.trim()) {
-      throw new ProvisionError(
-        "find the Sump",
-        `no Sump runs on ${details.sshTarget}; New Log Sump… installs one`,
+        `no Sump runs on ${details.sshTarget} on port ${details.sumpPort}; New Log Sump… installs one`,
       );
     }
     const user = userName(ctx.env);
-    await must(
+    const added = await must(
       shell,
       "let this machine in",
-      `${composeCommand} exec -T sump python -m correlate_sump.users add-key --user ${shellQuote(user)}`,
+      `${inSump} python -m correlate_sump.users add-key --user ${shellQuote(user)}`,
       { input: `${identity.publicKey}\n`, timeoutMs: 30_000 },
     );
+    const already = added.includes("already had this key");
     shell.close();
     shell = undefined;
     if (!ctx.forwards) throw new ProvisionError("connect", "no SSH forward can be opened here");
@@ -155,18 +186,20 @@ export async function reconnectRemote(
       hostKey,
       sshKeyId,
     });
-    ctx.lifecycle.move(id, "active", `reconnected through SSH and logged in as ${user}`);
+    const done = options.joining ? "joined" : "reconnected";
+    ctx.lifecycle.move(id, "active", `${done} through SSH and logged in as ${user}`);
     ctx.afterConnect?.();
-    return { ok: true, id };
+    return { ok: true, id, already };
   } catch (error) {
-    const step = error instanceof ProvisionError ? error.step : "reconnect";
+    const step =
+      error instanceof ProvisionError ? error.step : options.joining ? "join" : "reconnect";
     const message =
       error instanceof ProvisionError ? error.reason : String((error as Error).message ?? error);
-    log.warn(`reconnecting ${details.sshTarget} failed at "${step}": ${message}`);
+    log.warn(`${doing} ${details.sshTarget} failed at "${step}": ${message}`);
     ctx.forwards?.stop(id);
     ctx.tokens.forget(id);
     if (imported) ctx.vault?.remove(sshKeyId);
-    ctx.lifecycle.move(id, "retired", `reconnecting failed at "${step}"`);
+    ctx.lifecycle.move(id, "retired", `${doing} failed at "${step}"`);
     return { ok: false, step, message };
   } finally {
     shell?.close();

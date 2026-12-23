@@ -9,7 +9,13 @@ import { neverAnswers, serve, type TestServer } from "../../sump/tests/servers.j
 import { SessionTokens } from "../../sump/tokens.js";
 import { Vault } from "../../vault/vault.js";
 import { LOCAL_PROJECT } from "../local.js";
-import { hostReadersRemoval, switchSump, uninstallSump } from "../manage.js";
+import {
+  hostReadersRemoval,
+  leaveSump,
+  onlyUserCheck,
+  switchSump,
+  uninstallSump,
+} from "../manage.js";
 import { type PendingSump, type RemoteContext, sshKeyIdFor } from "../remote.js";
 import type { CommandResult } from "../runner.js";
 import type { RemoteShell, SshTarget } from "../ssh.js";
@@ -188,8 +194,9 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
       "-p",
       LOCAL_PROJECT,
     ];
-    // No container: no host reader to remove.
+    // Not running: no user to ask; no container: no host reader to remove.
     expect(ctx.commands).toEqual([
+      [...compose, "ps", "-q", "sump"],
       [...compose, "ps", "-aq"],
       [...compose, "down", "-v", "--rmi", "all"],
     ]);
@@ -219,6 +226,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
       LOCAL_PROJECT,
     ];
     expect(ctx.commands).toEqual([
+      [...compose, "ps", "-q", "sump"],
       [...compose, "ps", "-aq"],
       [...compose, "stop"],
       ["docker", "rm", "-f", "correlate-sump-host-0123456789ab"],
@@ -264,6 +272,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     const compose = "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump";
     expect(h.commands).toEqual([
       "cat ~/.correlate-sump/docker-compose.yml",
+      onlyUserCheck(compose, "olivier"),
       `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ~/.correlate-sump`,
     ]);
     expect(ctx.vault?.has(sshKeyIdFor(a.id))).toBe(false);
@@ -298,6 +307,70 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     },
   );
 
+  it("FR-000370-sJpO9KMY: removes nothing from a remote host while others use the Sump", async () => {
+    const h = host();
+    const connect = async (target: SshTarget): Promise<RemoteShell> => {
+      const shell = await h.connect(target);
+      return {
+        ...shell,
+        exec: async (command, options) => {
+          const answer = await shell.exec(command, options);
+          return command.includes("only-user --user 'bob'")
+            ? {
+                code: 3,
+                stdout: "",
+                stderr: "error: 2 other user(s) use this Sump\n",
+                timedOut: false,
+              }
+            : answer;
+        },
+      };
+    };
+    const a = catalog.recordConnect({
+      kind: "remote",
+      sumpPort: 8765,
+      sshTarget: "ops@box",
+      hostKey: "SHA256:host",
+      sshKeyId: "identity",
+      user: "bob",
+    });
+    const ctx = context({ connect });
+    const { generateKeyPairSync } = await import("node:crypto");
+    ctx.vault?.put(
+      "identity",
+      generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string,
+    );
+    const result = await uninstallSump(ctx, a.id, { confirmed: true });
+    expect(result).toEqual({
+      ok: false,
+      step: "check its users",
+      message:
+        "2 other users still use this Sump; only its last user deletes it. " +
+        "Leave Log Sump… takes it out of your project. Nothing was removed",
+      containerRemains: true,
+    });
+    expect(h.commands.some((c) => c.includes(" down "))).toBe(false);
+    expect(catalog.get(a.id)?.retiredAt).toBeUndefined();
+  });
+
+  it("FR-000370-sJpO9KMY: removes nothing here while others use the local Sump", async () => {
+    catalog.recordConnect({ kind: "local", sumpPort: 8765, user: "olivier" });
+    const ctx = context();
+    const run = ctx.run;
+    ctx.run = async (command, args, options) => {
+      const answer = await run(command, args, options);
+      if (args.at(-1) === "sump" && args.includes("ps")) return { ...answer, stdout: "abc123\n" };
+      if (args.includes("only-user"))
+        return { ...answer, code: 3, stderr: "error: 1 other user(s) use this Sump\n" };
+      return answer;
+    };
+    const result = await uninstallSump(ctx, "local", { confirmed: true });
+    expect(result).toMatchObject({ ok: false, step: "check its users" });
+    expect(!result.ok && result.message).toMatch(/^1 other user still uses this Sump;/);
+    expect(ctx.commands.some((c) => c.includes("down"))).toBe(false);
+    expect(ctx.commands.at(-1)).toContain("only-user");
+  });
+
   it("BUG-000002-sJpO9KMY: removes only the install that serves the Sump's port, leaving the other", async () => {
     const h = host(false, true, { "~/.correlate-sump": 8765, "~/.correlate-sump-secondary": 8775 });
     const secondary = catalog.recordConnect({
@@ -319,6 +392,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     const compose =
       "docker compose -f ~/.correlate-sump-secondary/docker-compose.yml -p correlate-sump-secondary";
     expect(acting).toEqual([
+      onlyUserCheck(compose, "olivier"),
       `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ~/.correlate-sump-secondary`,
     ]);
     expect(h.commands.join("\n")).not.toMatch(
@@ -350,5 +424,67 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     });
     expect(h.commands.every((c) => c.startsWith("cat "))).toBe(true);
     expect(catalog.get(other.id)?.retiredAt).toBeUndefined();
+  });
+});
+
+describe("FR-000369-sJpO9KMY: Leave Log Sump… on this machine", () => {
+  it("asks the Sump to remove this user, then forgets the Sump here; nothing runs on its host", async () => {
+    const h = host();
+    const a = catalog.recordConnect({
+      kind: "remote",
+      sumpPort: 8765,
+      sshTarget: "ops@box",
+      hostKey: "SHA256:host",
+      sshKeyId: "identity",
+    });
+    const calls: unknown[] = [];
+    const ctx = context({
+      connect: h.connect,
+      sumpCall: async (message) => {
+        calls.push(message);
+        return { ok: true, value: { owner: "bob", new_owner: "bob" } };
+      },
+    });
+    const { generateKeyPairSync } = await import("node:crypto");
+    ctx.vault?.put(
+      sshKeyIdFor(a.id),
+      generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string,
+    );
+    catalog.amend(a.id, { sshKeyId: sshKeyIdFor(a.id) });
+    ctx.lifecycle.reachable(a.id, "up");
+    ctx.tokens.set(a.id, "t");
+    ctx.active?.open(1);
+    ctx.active?.set(1, a.id);
+    const result = await leaveSump(ctx, a.id);
+    expect(result).toEqual({ ok: true, id: a.id, movedTo: null });
+    expect(calls).toEqual([{ sump: a.id, method: "DELETE", path: "/users/me", timeoutMs: 60_000 }]);
+    expect(h.commands).toEqual([]);
+    expect(ctx.lifecycle.get(a.id)?.state).toBe("retired");
+    expect(ctx.tokens.get(a.id)).toBeUndefined();
+    expect(ctx.vault?.has(sshKeyIdFor(a.id))).toBe(false);
+    expect(ctx.active?.describe(1)).toBeNull();
+  });
+
+  it("answers the Sump's refusal and changes nothing here", async () => {
+    const a = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@box" });
+    const ctx = context({
+      sumpCall: async () => ({
+        ok: false,
+        error: {
+          kind: "http",
+          status: 409,
+          message: "409",
+          detail: { detail: "you are this Sump's last user: delete it instead of leaving it" },
+        },
+      }),
+    });
+    ctx.lifecycle.reachable(a.id, "up");
+    expect(await leaveSump(ctx, a.id)).toEqual({
+      ok: false,
+      step: "leave it",
+      message: "you are this Sump's last user: delete it instead of leaving it",
+    });
+    expect(ctx.lifecycle.get(a.id)?.state).toBe("active");
+    expect(catalog.get(a.id)?.retiredAt).toBeUndefined();
   });
 });

@@ -21,6 +21,7 @@ import { Button, Dialog } from "../components/index.js";
 import type {
   ImageChoice,
   ProvisionAnswer,
+  ProvisionJoin,
   RemoteProvision,
   ShellBridge,
   SumpTemplate,
@@ -140,11 +141,18 @@ export function waitText(form: NewSumpForm): string {
   return `Installing the Sump on ${host}, please wait… ${how}`;
 }
 
+/** What the dialog says while it joins a host's shared Sump (FR-000368-sJpO9KMY). */
+export function joinWaitText(form: NewSumpForm): string {
+  return `Joining the shared Sump on ${form.host.trim() || "the host"}, please wait…`;
+}
+
 /** The dialog. */
 export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogProps) {
   const [form, setForm] = useState<NewSumpForm>(EMPTY_FORM);
   const [ownKey, setOwnKey] = useState("");
   const [error, setError] = useState("");
+  /** The host's running shared Sump, offered to join (FR-000368-sJpO9KMY). */
+  const [offer, setOffer] = useState<ProvisionJoin | undefined>();
   const [busy, setBusy] = useState(false);
   const [templates, setTemplates] = useState<SumpTemplate[]>([]);
   const { ensure } = useVaultGate();
@@ -155,6 +163,7 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
     if (!open) return;
     setForm(EMPTY_FORM);
     setError("");
+    setOffer(undefined);
     setBusy(false);
     void ensure()
       .then(() => bridge.sump.identityKey?.())
@@ -175,17 +184,45 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
     if (!bridge.sump.provisionRemote) return setError("This window cannot add a Sump.");
     if (!(await ensure())) return setError("The key vault is locked: unlock it to add the Sump.");
     setError("");
+    setOffer(undefined);
     setBusy(true);
     // A recording stays on the Sump it started on: nothing is asked
     // (br-REC-000001-sJpO9KMY as narrowed 2026-12-15).
     const answer = await bridge.sump.provisionRemote(request);
     setBusy(false);
-    if (!answer.ok) return setError(failureText(answer));
+    if (!answer.ok) {
+      setOffer(answer.join);
+      return setError(failureText(answer));
+    }
     void bridge.status.add(`Sump ${request.name} added, and this window is on it`);
     const template = templates.find((t) => t.id === request.template);
     if (template) {
       void bridge.status.add(`Setting template ${template.name} up on ${request.name}…`);
     }
+    onAdded?.(answer.id);
+    onClose();
+  };
+
+  // Join the shared Sump found on the host: this machine's key is added as
+  // one of its users, nothing else changes there (FR-000368-sJpO9KMY).
+  const join = async () => {
+    const request = provisionFor(form);
+    if (!offer || typeof request === "string") return;
+    if (!bridge.sump.join) return setError("This window cannot join a Sump.");
+    if (!(await ensure())) return setError("The key vault is locked: unlock it to join the Sump.");
+    setError("");
+    setBusy(true);
+    const { image: _image, template: _template, ...rest } = request;
+    const answer = await bridge.sump.join({ ...rest, ...offer });
+    setBusy(false);
+    if (!answer.ok) return setError(failureText(answer));
+    setOffer(undefined);
+    const name = request.name ?? offer.sshTarget;
+    void bridge.status.add(
+      answer.already
+        ? `You were already a user of Sump ${name}; it is in your project, and this window is on it`
+        : `You joined Sump ${name}; it is in your project, and this window is on it`,
+    );
     onAdded?.(answer.id);
     onClose();
   };
@@ -383,6 +420,13 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
         <div id="gw-error" className="error" hidden={!error}>
           {error}
         </div>
+        {offer ? (
+          <div className="dlg-actions" id="gw-join-row">
+            <Button id="gw-btn-join" kind="primary" onClick={() => void join()}>
+              Join
+            </Button>
+          </div>
+        ) : null}
 
         <div className="dlg-actions">
           <Button id="gw-btn-cancel" onClick={onClose}>
@@ -396,7 +440,7 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
 
       <div id="gw-wait" className="wait" hidden={!busy}>
         <div className="spinner" />
-        <p id="gw-wait-msg">{waitText(form)}</p>
+        <p id="gw-wait-msg">{offer ? joinWaitText(form) : waitText(form)}</p>
       </div>
     </Dialog>
   );

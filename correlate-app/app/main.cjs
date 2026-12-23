@@ -78,6 +78,7 @@ const {
   Monitor,
   recoverUninstalls,
   uninstallSump,
+  leaveSump,
   probeSump,
   registerSeriesIpc,
   registerProvisionIpc,
@@ -788,6 +789,28 @@ app.whenReady().then(() => {
         if (state && state !== "retired")
           lifecycle.move(sump, "retired", "orphan left the project");
         else catalog.retire(sump);
+      },
+      // A shared Sump (FEAT-000097): left by a user, and asked who use it
+      // before its menu offers Delete (FR-000369, FR-000370).
+      leave: async (sump) => {
+        const r = await leaveSump(remoteCtx, sump);
+        return r.ok ? { ok: true } : { ok: false, message: `${r.step}: ${r.message}` };
+      },
+      users: async (sump) => {
+        const r = await remoteCtx.sumpCall({
+          sump,
+          method: "GET",
+          path: "/users/summary",
+          timeoutMs: 10_000,
+        });
+        if (!r.ok) return { ok: false, message: r.error.message };
+        const v = r.value ?? {};
+        return {
+          ok: true,
+          users: Number(v.users ?? 1),
+          alone: v.alone !== false,
+          owner: typeof v.owner === "string" ? v.owner : null,
+        };
       },
       changed: storeChanged,
       nameOf: (sump) => catalog.get(sump)?.name,

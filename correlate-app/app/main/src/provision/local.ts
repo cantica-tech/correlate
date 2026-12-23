@@ -10,6 +10,11 @@
  * asked, made the window's Sump. Any failure stops the containers, retires
  * the Sump from `provisioning` and leaves every window where it was
  * (br-SUMP-000007-sJpO9KMY, cttc BUG-000006-uKKrzikI).
+ *
+ * A Sump of the local project already running here, another OS user's or one
+ * this app no longer knows, is not replaced: provisioning answers a join
+ * offer, and `joinLocal` adds this machine's key to it and logs in
+ * (br-SUMP-000013-sJpO9KMY, FR-000368-sJpO9KMY).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -162,7 +167,69 @@ export interface ProvisionContext {
 /** What the screens get back: never an exception. */
 export type ProvisionResult =
   | { ok: true; id: string; switched: boolean }
+  | {
+      ok: false;
+      step: string;
+      message: string;
+      /** The host's running shared Sump, offered instead (FR-000368-sJpO9KMY). */
+      join?: { sshTarget: string; sshPort: number; sumpPort: number };
+      /** This machine's running Sump, offered instead (FR-000368-sJpO9KMY). */
+      joinLocal?: { sumpPort: number };
+    };
+
+/**
+ * What joining a running Sump answers: its id, and whether this machine's key
+ * was on it already (FR-000368-sJpO9KMY); or the step that failed.
+ */
+export type JoinResult =
+  | { ok: true; id: string; switched: boolean; already: boolean }
   | { ok: false; step: string; message: string };
+
+/** What provisioning says of this machine when its Sump already runs (FR-000368-sJpO9KMY). */
+export const LOCAL_SUMP_RUNS =
+  "This machine already runs a Log Sump, started by you or by another user here. " +
+  "Nothing was changed. Join it to use it: your streams stay yours.";
+
+/**
+ * The running `sump` container of Compose project `project` on this machine,
+ * with the port it publishes for 8765; undefined when none runs. Docker's, so
+ * found whichever OS user started it (FR-000368-sJpO9KMY).
+ */
+export async function runningLocalSump(
+  run: Runner,
+  project: string,
+): Promise<{ container: string; sumpPort: number } | undefined> {
+  const listed = await run(
+    "docker",
+    [
+      "ps",
+      "--filter",
+      `label=com.docker.compose.project=${project}`,
+      "--filter",
+      "label=com.docker.compose.service=sump",
+      "--format",
+      "{{.ID}} {{.Ports}}",
+    ],
+    { timeoutMs: 20_000 },
+  );
+  if (listed.code !== 0) return undefined;
+  for (const line of listed.stdout.split("\n")) {
+    const match = line.trim().match(/^([0-9a-f]+)\s.*?:(\d{1,5})->8765\/tcp/);
+    if (match) return { container: match[1] as string, sumpPort: Number(match[2]) };
+  }
+  return undefined;
+}
+
+/**
+ * Before a new local Sump: one that was uninstalled stays as history, under
+ * an archive id, and the new one starts afresh (br-SUMP-000002-sJpO9KMY).
+ */
+function archiveRetiredLocal(ctx: ProvisionContext): void {
+  if (ctx.lifecycle.get(LOCAL_ID) && ctx.catalog?.get(LOCAL_ID)) {
+    const archive = ctx.catalog.archiveRetiredLocal();
+    if (archive) ctx.lifecycle.renameRetired(LOCAL_ID, archive);
+  }
+}
 
 /** Wait for `/health` to answer with Redis up. */
 export async function waitHealthy(sump: Sump, timeoutMs: number): Promise<void> {
@@ -216,12 +283,6 @@ export async function provisionLocal(
   if (known && known.state !== "retired") {
     return { ok: false, step: "check", message: "this machine already has a Sump; use Edit" };
   }
-  if (known && ctx.catalog?.get(LOCAL_ID)) {
-    // An uninstalled local Sump stays as history; the new one starts afresh
-    // (br-SUMP-000002-sJpO9KMY).
-    const archive = ctx.catalog.archiveRetiredLocal();
-    if (archive) ctx.lifecycle.renameRetired(LOCAL_ID, archive);
-  }
   if (!(await dockerAvailable(ctx.run))) {
     return { ok: false, step: "check Docker", message: "Docker is not available on this machine" };
   }
@@ -229,6 +290,17 @@ export async function provisionLocal(
   if (!(await composeAvailable(ctx.run))) {
     return { ok: false, step: "check Docker Compose", message: composeMissing("on this machine") };
   }
+  // Running already, it is joined, not replaced (FR-000368-sJpO9KMY).
+  const running = await runningLocalSump(ctx.run, ctx.localProject ?? LOCAL_PROJECT);
+  if (running) {
+    return {
+      ok: false,
+      step: "use this machine",
+      message: LOCAL_SUMP_RUNS,
+      joinLocal: { sumpPort: running.sumpPort },
+    };
+  }
+  archiveRetiredLocal(ctx);
   const dir = ctx.localDir ?? path.join(homedir(), ".correlate", "sumps", "local");
   const file = path.join(dir, "docker-compose.yml");
   const compose = ["compose", "-f", file, "-p", ctx.localProject ?? LOCAL_PROJECT];
@@ -300,6 +372,72 @@ export async function provisionLocal(
     }
     ctx.tokens.forget(LOCAL_ID);
     ctx.lifecycle.move(LOCAL_ID, "retired", `provisioning failed at "${step}"`);
+    return { ok: false, step, message };
+  }
+}
+
+/**
+ * Join this machine's running Sump (br-SUMP-000013-sJpO9KMY,
+ * FR-000368-sJpO9KMY): this machine's identity key is added to its users
+ * with its own `add-key` command, in its container, then the app logs in, and
+ * the Sump is recorded as the local Sump and made active; with `switchTo`,
+ * the window `windowId` moves to it. Nothing else changes in the Sump. Any
+ * failure retires the attempt and leaves every window where it was.
+ */
+export async function joinLocal(
+  ctx: ProvisionContext,
+  options: { sumpPort: number; windowId?: number; switchTo?: boolean },
+): Promise<JoinResult> {
+  const log = ctx.logger ?? console;
+  const known = ctx.lifecycle.get(LOCAL_ID);
+  if (known && known.state !== "retired") {
+    return { ok: false, step: "check", message: "this machine already has a Sump; use Edit" };
+  }
+  const running = await runningLocalSump(ctx.run, ctx.localProject ?? LOCAL_PROJECT);
+  if (!running || running.sumpPort !== options.sumpPort) {
+    return {
+      ok: false,
+      step: "find the Sump",
+      message: `no Sump runs on this machine on port ${options.sumpPort}; New Log Sump… installs one`,
+    };
+  }
+  archiveRetiredLocal(ctx);
+  const sump: Sump = { name: LOCAL_ID, baseUrl: `http://127.0.0.1:${options.sumpPort}` };
+  ctx.lifecycle.provision(LOCAL_ID, "joining the Sump on this machine");
+  try {
+    const { key, publicKey } = unlockedIdentity(ctx);
+    const user = userName(ctx.env);
+    const added = await mustRun(
+      ctx.run,
+      "let this machine in",
+      "docker",
+      ["exec", "-i", running.container, "python", "-m", "correlate_sump.users"].concat([
+        "add-key",
+        "--user",
+        user,
+      ]),
+      { input: `${publicKey}\n`, timeoutMs: 30_000 },
+    );
+    const already = added.stdout.includes("already had this key");
+    try {
+      await login(sump, user, key, ctx.tokens);
+    } catch (error) {
+      throw new ProvisionError("log in", (error as Error).message);
+    }
+    ctx.catalog?.recordConnect({ kind: "local", sumpPort: options.sumpPort, user });
+    ctx.lifecycle.move(LOCAL_ID, "active", `joined and logged in as ${user}`);
+    let switched = false;
+    if (options.switchTo && options.windowId !== undefined && ctx.active) {
+      ctx.active.set(options.windowId, LOCAL_ID);
+      switched = true;
+    }
+    return { ok: true, id: LOCAL_ID, switched, already };
+  } catch (error) {
+    const step = error instanceof ProvisionError ? error.step : "join";
+    const message = error instanceof ProvisionError ? error.reason : String(error);
+    log.warn(`joining the local Sump failed: ${message}`);
+    ctx.tokens.forget(LOCAL_ID);
+    ctx.lifecycle.move(LOCAL_ID, "retired", `joining failed at "${step}"`);
     return { ok: false, step, message };
   }
 }
