@@ -13,8 +13,10 @@ import {
   type PendingSump,
   provisionRemote,
   type RemoteContext,
+  SUMP_ON_HOST,
   sshKeyIdFor,
   streamImageOverSsh,
+  sumpAlreadyThere,
 } from "../remote.js";
 import type { RemoteResult, RemoteShell, SshTarget } from "../ssh.js";
 
@@ -109,21 +111,23 @@ describe("REQ-000014-sJpO9KMY: provisioning on a host over SSH", () => {
     const run = host.commands.map((c) => c.command);
     expect(run[0]).toBe("docker version --format '{{.Server.Version}}'");
     expect(run[1]).toBe("docker compose version");
-    expect(run[2]).toBe(
+    // No Sump of any user there yet (BUG-000118-sJpO9KMY).
+    expect(run[2]).toBe(SUMP_ON_HOST);
+    expect(run[3]).toBe(
       "if [ -e ~/.correlate-sump ]; then echo there; fi; mkdir -p ~/.correlate-sump && chmod 700 ~/.correlate-sump",
     );
-    expect(run[3]).toBe(
+    expect(run[4]).toBe(
       "docker image inspect 'correlate-sump:dev' >/dev/null 2>&1 || docker pull 'correlate-sump:dev'",
     );
-    expect(run[4]).toBe(
+    expect(run[5]).toBe(
       "docker 'run' '--rm' '--entrypoint' 'stat' '-v' '/var/run/docker.sock:/var/run/docker.sock' 'correlate-sump:dev' '-c' '%g' '/var/run/docker.sock'",
     );
-    expect(run[5]).toBe("cat > ~/.correlate-sump/docker-compose.yml");
-    expect(host.commands[5]?.input).toContain('"127.0.0.1:8765:8765"');
+    expect(run[6]).toBe("cat > ~/.correlate-sump/docker-compose.yml");
+    expect(host.commands[6]?.input).toContain('"127.0.0.1:8765:8765"');
     // The host's Docker socket, with the group read on the host (REQ-000024-sJpO9KMY).
-    expect(host.commands[5]?.input).toContain("      - /var/run/docker.sock:/var/run/docker.sock");
-    expect(host.commands[5]?.input).toContain('    group_add:\n      - "999"');
-    expect(run[6]).toBe(
+    expect(host.commands[6]?.input).toContain("      - /var/run/docker.sock:/var/run/docker.sock");
+    expect(host.commands[6]?.input).toContain('    group_add:\n      - "999"');
+    expect(run[7]).toBe(
       "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump up -d",
     );
     expect(run.at(-1)).toContain("set-owner --user 'olivier'");
@@ -286,6 +290,33 @@ describe("br-SUMP-000007-sJpO9KMY: a failed remote provisioning leaves nothing b
       "docker compose version",
     ]);
   });
+
+  it.each([
+    ["its containers", "3f2a9c1b7e4d\n"],
+    ["only its data volume", "correlate-sump_sump-data\n"],
+  ])(
+    "BUG-000118-sJpO9KMY: a host with a Sump's %s, another user's, is refused and left as it was",
+    async (_what, listed) => {
+      const host = fakeHost((c) => (c === SUMP_ON_HOST ? ok(listed) : healthyHost(c)));
+      const ctx = context(host.connect);
+      const result = await provisionRemote(ctx, details);
+      expect(result).toEqual({
+        ok: false,
+        step: "use this host",
+        message: sumpAlreadyThere("box.example.org"),
+      });
+      expect(sumpAlreadyThere("box.example.org")).toMatch(
+        /^box\.example\.org already has a Log Sump .* Nothing was changed on the host\./,
+      );
+      // br-SUMP-000002-sJpO9KMY: no folder, no image, no up, no down.
+      expect(host.commands.map((c) => c.command)).toEqual([
+        "docker version --format '{{.Server.Version}}'",
+        "docker compose version",
+        SUMP_ON_HOST,
+      ]);
+      expect(ctx.lifecycle.states()[0]?.state).toBe("retired");
+    },
+  );
 
   it("fails at the SSH connection without touching the host", async () => {
     const ctx = context(async () => {

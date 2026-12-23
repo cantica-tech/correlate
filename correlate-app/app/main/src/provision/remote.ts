@@ -46,6 +46,25 @@ import { connectSsh, type RemoteShell, type SshConnect, shellQuote } from "./ssh
 export const REMOTE_DIR = "~/.correlate-sump";
 export const REMOTE_PROJECT = "correlate-sump";
 
+/**
+ * Lists a Sump already on the host, whoever installed it (BUG-000118-sJpO9KMY):
+ * the containers, running or not, and the data volumes of Compose project
+ * `REMOTE_PROJECT`. Docker's, so host-wide, not one OS user's folder. A
+ * sub-Sump's install (`correlate-sump-secondary`) may share the host.
+ */
+export const SUMP_ON_HOST =
+  `docker ps -aq --filter label=com.docker.compose.project=${REMOTE_PROJECT}; ` +
+  `docker volume ls -q --filter label=com.docker.compose.project=${REMOTE_PROJECT}`;
+
+/** Why New Log Sump… stops on a host that already has a Sump. */
+export function sumpAlreadyThere(host: string): string {
+  return (
+    `${host} already has a Log Sump (Docker Compose project "${REMOTE_PROJECT}", ` +
+    "its containers or its data), installed by you or by another user there. " +
+    "Nothing was changed on the host. To use that Sump, ask its owner."
+  );
+}
+
 /** A Sump's install on a host: its folder and its compose project. */
 export interface RemoteInstall {
   dir: string;
@@ -411,6 +430,17 @@ export async function provisionRemote(
         "check Docker Compose on the host",
         composeCheck.timedOut ? "timed out" : composeMissing(`on ${host}`),
       );
+    }
+    // A Sump already on the host, whoever installed it (BUG-000118-sJpO9KMY,
+    // br-SUMP-000002-sJpO9KMY): every remote install is Compose project
+    // `correlate-sump`, so another would restart it and, failing, take it
+    // down with its data. Its containers or its data volume refuse the
+    // install before anything changes there.
+    const existing = await must(shell, "use this host", SUMP_ON_HOST, {
+      timeoutMs: 20_000,
+    });
+    if (existing.stdout.trim()) {
+      throw new ProvisionError("use this host", sumpAlreadyThere(host));
     }
     const prepared = await must(
       shell,
