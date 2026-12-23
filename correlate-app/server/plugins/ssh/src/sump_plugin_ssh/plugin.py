@@ -750,7 +750,9 @@ class SumpPluginSSH:
         if secondary is None or stream is None:
             return None
         if stream_id not in self._secondaries:
-            transport = self.ssh_transport(stream)
+            # The stream's own transport: a key its host refused holds the
+            # forward back too (BUG-000120-sJpO9KMY).
+            transport = self.transport_for(stream_id)
             forward = Forward(
                 ssh_channel_opener(transport.connect, int(secondary["sump_port"])),
                 label=stream_id,

@@ -12,6 +12,12 @@ rules need:
 - `docker` runs as `sudo -n docker` only when the SSH user may not use
   Docker (found once per transport), never prompting for a password;
   correlator always prepended `sudo`.
+- Once a host refuses the Sump's key, the transport tries it again only
+  after `KEY_RETRY_START_S`, then twice as long each time up to
+  `KEY_RETRY_CAP_S`, one try at a time, whichever reader, listing or
+  forward asks (br-STREAM-000015-sJpO9KMY, BUG-000120-sJpO9KMY): OpenSSH's
+  default `PerSourcePenalties` block an address after about three failed
+  logins within 15 s, and with it every other client of that address.
 
 A failure to connect or run is never raised: it is reported as exit code 255
 with its reason, as a failed `ssh` process would.
@@ -25,7 +31,8 @@ import logging
 import select
 import shlex
 import threading
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+import time
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from typing import Literal
 
 import paramiko
@@ -102,6 +109,18 @@ def connect_failed(text: str) -> bool:
     return text.startswith(CONNECT_FAILED)
 
 
+#: How long after a host refuses the Sump's key it is tried again, doubling
+#: up to the cap (BUG-000120-sJpO9KMY): one failed login in any 15 s at most,
+#: below what OpenSSH's default `PerSourcePenalties` (`authfail:5`, `min:15`)
+#: punish.
+KEY_RETRY_START_S = 30.0
+KEY_RETRY_CAP_S = 300.0
+
+
+class KeyRefused(paramiko.AuthenticationException):
+    """The host refused the Sump's key lately: not tried again yet."""
+
+
 #: One connection at a time reads and writes `known_hosts`, so no recorded
 #: host key is lost to another connection's write.
 _known_hosts_lock = threading.Lock()
@@ -126,13 +145,29 @@ class HostKeyChanged(paramiko.SSHException):
 class SSHTransport(Transport):
     """Reaches a host over SSH with `paramiko`, never the `ssh` binary."""
 
-    def __init__(self, host: str, user: str, *, port: int = 22, identity: SumpIdentity) -> None:
+    def __init__(
+        self,
+        host: str,
+        user: str,
+        *,
+        port: int = 22,
+        identity: SumpIdentity,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._host = host
         self._user = user
         self._port = port
         self._identity = identity
+        self._clock = clock
         #: Whether `docker` needs `sudo -n` on this host; found on first use.
         self._sudo: bool | None = None
+        #: Refusals of the Sump's key since the host last let it in.
+        self._refusals = 0
+        #: When the host may be tried again after a refusal (`clock` time).
+        self._retry_at = 0.0
+        #: Whether a try after a refusal is under way: the others wait.
+        self._trying = False
+        self._refusal_lock = threading.Lock()
 
     @property
     def target(self) -> str:
@@ -145,6 +180,36 @@ class SSHTransport(Transport):
         return [script]
 
     def _connect(self) -> paramiko.SSHClient:
+        with self._refusal_lock:
+            if self._refusals:
+                wait = self._retry_at - self._clock()
+                if wait > 0 or self._trying:
+                    raise KeyRefused(
+                        f"{self.target} refused the Sump's key; not tried again for "
+                        f"{max(wait, 0):.0f} s"
+                    )
+                self._trying = True
+        try:
+            client = self._connect_once()
+        except paramiko.AuthenticationException:
+            with self._refusal_lock:
+                self._refusals += 1
+                wait = min(KEY_RETRY_START_S * 2 ** (self._refusals - 1), KEY_RETRY_CAP_S)
+                self._retry_at = self._clock() + wait
+                self._trying = False
+            logger.warning("%s refused the Sump's key; trying again in %.0f s", self.target, wait)
+            raise
+        except BaseException:
+            with self._refusal_lock:
+                self._trying = False
+            raise
+        with self._refusal_lock:
+            self._refusals = 0
+            self._trying = False
+        return client
+
+    def _connect_once(self) -> paramiko.SSHClient:
+        """One connection attempt with the Sump's key, its host key pinned."""
         client = paramiko.SSHClient()
         key = paramiko.Ed25519Key.from_private_key_file(str(self._identity.private_key))
         with _known_hosts_lock:

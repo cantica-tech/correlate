@@ -20,7 +20,9 @@ A stream's readers share one `HostGate` (br-STREAM-000015-sJpO9KMY): once a
 connection to the stream's host fails, none connects again until a single
 probe gets through, the probes 1 s apart, then twice as long each time up to
 5 minutes (replication's `Backoff`), so a host that refuses the Sump's key
-is not flooded with connections.
+is not flooded with connections. A refused key also holds the stream's
+transport back 30 s, then longer (`transport.py`, BUG-000120-sJpO9KMY):
+a probe before then fails without connecting.
 
 `apply` makes one stream's running followers exactly its followed set
 (br-STREAM-000002-sJpO9KMY); other streams are untouched. Records go to the

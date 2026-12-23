@@ -8,7 +8,13 @@ import sys
 import paramiko
 import pytest
 from sump_plugin_ssh.identity import SumpIdentity
-from sump_plugin_ssh.transport import SSH_FAILURE_RETURNCODE, LocalTransport, SSHTransport
+from sump_plugin_ssh.transport import (
+    KEY_RETRY_CAP_S,
+    KEY_RETRY_START_S,
+    SSH_FAILURE_RETURNCODE,
+    LocalTransport,
+    SSHTransport,
+)
 
 PY = sys.executable
 
@@ -98,13 +104,65 @@ async def test_ssh_closes_a_connection_whose_key_was_refused(
             clients.append(self)
 
     monkeypatch.setattr(paramiko, "SSHClient", Kept)
-    transport = SSHTransport("127.0.0.1", "ops", port=server.port, identity=identity)
+    now = [0.0]
+    transport = SSHTransport(
+        "127.0.0.1", "ops", port=server.port, identity=identity, clock=lambda: now[0]
+    )
     for _ in range(3):
         assert (await transport.run(["uptime"])).returncode == SSH_FAILURE_RETURNCODE
+        now[0] += KEY_RETRY_CAP_S  # past each refusal's wait
     async with transport.stream_lines(["uptime"]) as lines:
         assert [line.text async for line in lines][0].startswith("ssh connect failed")
     assert len(clients) == 4
     assert all(client.get_transport() is None for client in clients)
+
+
+async def test_a_refused_key_is_tried_again_after_30_s_then_twice_as_long(
+    identity: SumpIdentity, ssh_server, monkeypatch
+) -> None:
+    """BUG-000120-sJpO9KMY: after a host refuses the Sump's key, it gets at
+    most one login in any 15 s whoever asks, so OpenSSH's per-source penalty
+    never blocks the Sump's address (br-STREAM-000015-sJpO9KMY)."""
+    server = ssh_server(_docker({}), user="someone-else")
+    tries: list[float] = []
+    now = [0.0]
+
+    class Counted(paramiko.SSHClient):
+        def connect(self, *args, **kwargs) -> None:  # type: ignore[override]
+            tries.append(now[0])
+            super().connect(*args, **kwargs)
+
+    monkeypatch.setattr(paramiko, "SSHClient", Counted)
+    transport = SSHTransport(
+        "127.0.0.1", "ops", port=server.port, identity=identity, clock=lambda: now[0]
+    )
+    for t in [0, 1, 2, 10, 29, 30, 31, 60, 89, 90, 150, 209, 210, 1000, 1299, 1300]:
+        now[0] = float(t)
+        result = await transport.run(["uptime"])
+        assert result.returncode == SSH_FAILURE_RETURNCODE
+        assert result.stderr.startswith("ssh connect failed")
+    async with transport.stream_lines(["uptime"]) as lines:
+        assert "not tried again for 300 s" in [line.text async for line in lines][0]
+    # Waits of 30, 60, 120, 240 s, then 300 s (the cap); the rest never connected.
+    assert KEY_RETRY_START_S == 30
+    assert tries == [0, 30, 90, 210, 1000, 1300]
+
+
+async def test_a_host_that_lets_the_key_in_again_is_tried_at_once(
+    identity: SumpIdentity, ssh_server
+) -> None:
+    """A refusal's wait ends with the first login that gets through."""
+    server = ssh_server(_docker({"uptime": (["ok"], [], 0)}))
+    now = [0.0]
+    transport = SSHTransport(
+        "127.0.0.1", "ops", port=server.port, identity=identity, clock=lambda: now[0]
+    )
+    transport._refusals, transport._retry_at = 3, 30.0  # as after three refusals
+    assert (await transport.run(["uptime"])).returncode == SSH_FAILURE_RETURNCODE
+    now[0] = 30.0
+    assert (await transport.run(["uptime"])).returncode == 0
+    now[0] = 30.5
+    assert (await transport.run(["uptime"])).returncode == 0
 
 
 async def test_ssh_reports_an_unreachable_host_as_255(identity: SumpIdentity) -> None:
