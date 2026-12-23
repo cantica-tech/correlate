@@ -197,10 +197,16 @@ const shown = (r: LineRow) => ({
 });
 
 function logPage(file: FileData, q: Record<string, unknown>) {
-  const all = lines(rows(file, q));
+  const records = rows(file, q);
+  const all = lines(records);
   const offset = whole(q.offset ?? 0, 0, Number.MAX_SAFE_INTEGER, "offset");
   const limit = whole(q.limit ?? 200, 1, 1000, "limit");
-  return { total: all.length, offset, rows: all.slice(offset, offset + limit).map(shown) };
+  return {
+    total: all.length,
+    records: records.length,
+    offset,
+    rows: all.slice(offset, offset + limit).map(shown),
+  };
 }
 
 function findRow(file: FileData, q: Record<string, unknown>) {

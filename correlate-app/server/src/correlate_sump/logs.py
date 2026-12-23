@@ -92,15 +92,22 @@ async def log_page(
     order: str = "newest",
 ) -> dict[str, Any]:
     """The rows (lines) at `[offset, offset + limit)` of `source`'s log in
-    `order`, and their total."""
+    `order`, their total, and how many records they are (`records`: a record
+    of several lines is one entry, br-RECORD-000005-sJpO9KMY)."""
     _check_range(start, end)
     _check_order(order)
     if offset < 0:
         raise QueryError("offset is 0 or more")
     if not 1 <= limit <= MAX_PAGE:
         raise QueryError(f"limit must be between 1 and {MAX_PAGE}, got {limit}")
-    rows = await _line_rows(redis_client, source, start, end, order)
-    return {"total": len(rows), "offset": offset, "rows": rows[offset : offset + limit]}
+    records = await _rows(redis_client, source, start, end, order)
+    rows = _lines(records)
+    return {
+        "total": len(rows),
+        "records": len(records),
+        "offset": offset,
+        "rows": rows[offset : offset + limit],
+    }
 
 
 async def find_row(

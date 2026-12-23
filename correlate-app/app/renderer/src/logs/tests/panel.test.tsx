@@ -4,6 +4,7 @@
  * (br-RECORD-000005-sJpO9KMY) comes as a row per line, the further ones
  * `cont`; the panel shows its time once, on the first line, keeps the
  * further lines' indentation, and marks them with the first line's level.
+ * Its head counts records, not lines.
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -30,7 +31,7 @@ const ROWS = [
 /** A Sump answering the panel's log page with `ROWS`. */
 const request: SumpRequester = async (m) =>
   m.path === "/records/logs"
-    ? { ok: true, value: { total: ROWS.length, offset: 0, rows: ROWS } }
+    ? { ok: true, value: { total: ROWS.length, records: 3, offset: 0, rows: ROWS } }
     : { ok: true, value: { index: null, total: ROWS.length } };
 
 let host: HTMLDivElement;
@@ -85,5 +86,24 @@ describe("BUG-000117-sJpO9KMY: a record of several lines in a log panel", () => 
       true,
       false,
     ]);
+  });
+
+  it("counts a record of several lines as one entry", async () => {
+    await act(async () => {
+      root.render(
+        <LogPanel
+          request={request}
+          source="self/app"
+          name="app"
+          view={{ t0: T - 60_000, t1: T + 60_000 }}
+          order="oldest"
+          onOrder={() => {}}
+          onExport={() => {}}
+        />,
+      );
+    });
+    await act(async () => {});
+    expect(host.querySelector(".panel-head-controls")?.textContent).toBe("3 entries");
+    expect(host.querySelector(".panel-body")?.getAttribute("aria-label")).toBe("app: 3 entries");
   });
 });

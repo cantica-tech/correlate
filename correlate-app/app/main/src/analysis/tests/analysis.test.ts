@@ -179,6 +179,7 @@ describe("br-ANLYS-000001-sJpO9KMY: the file answers the views", () => {
       ok: true,
       value: {
         total: 6,
+        records: 6,
         offset: 0,
         rows: [
           { ts: iso(T0 + 129_000), text: "GET /health 200" },
@@ -415,6 +416,7 @@ describe("BUG-000117-sJpO9KMY: a file's row of several lines", () => {
       ok: true,
       value: {
         total: 5,
+        records: 3,
         offset: 0,
         rows: [
           { ts: iso(1000), text: "before" },

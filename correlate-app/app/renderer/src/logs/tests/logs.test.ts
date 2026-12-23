@@ -39,6 +39,8 @@ describe("REQ-000029-sJpO9KMY: pages", () => {
     expect(asked).toEqual([0, 1]);
     expect(cache.row(0)?.text).toBe("p0");
     expect(cache.total).toBe(1000);
+    // A Sump without `records` (before br-RECORD-000005-sJpO9KMY): a line is an entry.
+    expect(cache.records).toBe(1000);
   });
 
   it("keep the last read's rows on show until their page comes again", async () => {
@@ -55,6 +57,7 @@ describe("REQ-000029-sJpO9KMY: pages", () => {
     cache.clear();
     expect(cache.row(0)).toBeUndefined();
     expect(cache.total).toBeNull();
+    expect(cache.records).toBeNull();
   });
 
   it("are retried after 1, 2, 4 ... up to 30 s", () => {

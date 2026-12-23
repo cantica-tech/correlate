@@ -32,7 +32,10 @@ export interface LogRow {
 /** One page's answer. */
 export interface PageReply {
   rows: LogRow[];
+  /** How many rows (lines) there are. */
   total: number;
+  /** How many records those lines are; a Sump older than br-RECORD-000005-sJpO9KMY's joining leaves it out. */
+  records?: number;
 }
 
 /** Fetch page `page` (rows `page*PAGE` onwards); rejects when it cannot. */
@@ -64,6 +67,8 @@ export function pagesOf(i0: number, i1: number): number[] {
 export class PageCache {
   /** The rows' total, from the last page that came; null before any. */
   total: number | null = null;
+  /** How many records those rows are (a record of several lines is one), from the last page; null before any. */
+  records: number | null = null;
   private pages = new Map<number, LogRow[]>();
   private stale = new Map<number, LogRow[]>();
   private loading = new Set<number>();
@@ -126,6 +131,7 @@ export class PageCache {
     this.reset(fetchPage);
     this.stale.clear();
     this.total = null;
+    this.records = null;
   }
 
   /** Stop the retries. */
@@ -146,6 +152,7 @@ export class PageCache {
       this.pages.set(p, reply.rows);
       this.stale.delete(p);
       this.total = reply.total;
+      this.records = reply.records ?? reply.total;
       this.options.onChange?.();
     } catch (error) {
       if (generation !== this.generation) return;

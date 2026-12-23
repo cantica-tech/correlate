@@ -133,6 +133,8 @@ export function LogPanel({
 
   // Before the first page comes, page 0 is wanted so the total is known.
   const total = cache.total ?? 0;
+  // The head counts records: a traceback is one entry, however many lines.
+  const recordCount = cache.records ?? 0;
   const { i0, i1 } =
     cache.total === null
       ? { i0: 0, i1: 0 }
@@ -384,7 +386,7 @@ export function LogPanel({
           </div>
         </div>
         <div className="panel-head-controls">
-          <span className="muted">{`${total.toLocaleString()} entries`}</span>
+          <span className="muted">{`${recordCount.toLocaleString()} entries`}</span>
         </div>
       </div>
       <div className="panel-search" hidden={!searching}>
@@ -415,7 +417,7 @@ export function LogPanel({
         className="panel-body"
         ref={bodyRef}
         role="list"
-        aria-label={`${name}: ${total} entries`}
+        aria-label={`${name}: ${recordCount} entries`}
         onScroll={(e) => {
           setScrollTop(e.currentTarget.scrollTop);
           scrollKept.set(e.currentTarget.scrollTop);

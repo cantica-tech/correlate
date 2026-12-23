@@ -570,8 +570,9 @@ def create_app(
         limit: int = 200,
         order: str = "newest",
     ) -> dict[str, Any]:
-        """`source`'s log rows by index, newest or oldest first, and their total
-        (REQ-000029-sJpO9KMY), for a log panel's pages."""
+        """`source`'s log rows by index, newest or oldest first, their total
+        (REQ-000029-sJpO9KMY) and how many records they are, for a log
+        panel's pages."""
         try:
             return await log_page(
                 queries, source, start=start, end=end, offset=offset, limit=limit, order=order

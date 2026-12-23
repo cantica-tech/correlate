@@ -164,7 +164,7 @@ async def test_a_record_of_several_lines_is_a_row_per_line_in_either_order() -> 
     oldest = await log_page(
         redis, "self/web", start=at(0), end=at(60), offset=0, limit=10, order="oldest"
     )
-    assert oldest["total"] == 5
+    assert (oldest["total"], oldest["records"]) == (5, 3)  # 5 lines, 3 entries
     assert [(r["text"], r.get("cont", False)) for r in oldest["rows"]] == [
         ("before", False),
         ("boom", False),
