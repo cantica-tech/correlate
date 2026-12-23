@@ -486,6 +486,8 @@ def create_app(
                 streams.remove(stream)
             except StreamRefused as exc:
                 logger.warning("%s leaving: %s not removed: %s", user, stream.id, exc.detail)
+        # Their followed set of "self" too (FR-000369, FR-000372-sJpO9KMY).
+        streams.forget_user(user)
         try:
             new_owner = users.leave(user, ignore)
         except (LookupError, UserError) as exc:

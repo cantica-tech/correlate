@@ -37,7 +37,7 @@ import { ContextMenu, type MenuEntry } from "../../components/index.js";
 import { deleteEvent, type SumpEvent } from "../../events/api.js";
 import { Icon, type IconName } from "../../icons/Icon.js";
 import { clock } from "../../logs/api.js";
-import { pauseStream } from "../../streams/api.js";
+import { listStreams, pauseStream } from "../../streams/api.js";
 import type {
   ChildChoice,
   PanelNamedView,
@@ -507,6 +507,11 @@ export function ProjectsArea({
   const [menu, setMenu] = useState<{ row: string; x: number; y: number } | null>(null);
   /** Who use each Sump, as its Sump answered when its menu last opened (FR-000370-sJpO9KMY). */
   const [sharing, setSharing] = useState<Record<string, SumpUsers>>({});
+  /**
+   * Whether each data stream is closed, as its Sump answered when the
+   * stream's menu last opened (FR-000374-sJpO9KMY); keyed `<sump> <stream>`.
+   */
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [failedSteps, setFailedSteps] = useState<FailedSteps | null>(null);
   /** What the open confirmation has chosen for each sub-Sump it lists (FR-000340-sJpO9KMY). */
@@ -1207,13 +1212,17 @@ export function ProjectsArea({
       },
       back,
     });
-  /** Close Data Stream: paused on its Sump, its selection kept. */
-  const closeStream = async (sump: PanelSumpView, stream: PanelNamedView) => {
-    const r = await pauseStream(onSump(sump.id), stream.id, true);
+  /**
+   * Close Data Stream or Open Data Stream: paused on its Sump, or collected
+   * again, its selection kept either way.
+   */
+  const closeStream = async (sump: PanelSumpView, stream: PanelNamedView, close = true) => {
+    const r = await pauseStream(onSump(sump.id), stream.id, close);
+    if (r.ok) setClosed((all) => ({ ...all, [`${sump.id} ${stream.id}`]: close }));
     say(
       r.ok
-        ? `Closed data stream ${stream.name}; its selection is kept`
-        : `Could not close ${stream.name}: ${r.message}`,
+        ? `${close ? "Closed" : "Opened"} data stream ${stream.name}; its selection is kept`
+        : `Could not ${close ? "close" : "open"} ${stream.name}: ${r.message}`,
     );
   };
   const revalidate = async (sump: PanelSumpView) => {
@@ -1525,6 +1534,16 @@ export function ProjectsArea({
       },
       "separator",
       {
+        label: "New Data Stream…",
+        disabled: Boolean(busy) || imported,
+        title:
+          busy ??
+          (imported
+            ? `Reconnect ${sump.label} first`
+            : `A data stream ${sump.label} collects; it is yours alone (FR-000374-sJpO9KMY)`),
+        onSelect: () => node("new-data-stream", target),
+      },
+      {
         label: "Create Event…",
         disabled: Boolean(busy),
         title: busy ?? `An event ${sump.label} evaluates`,
@@ -1626,6 +1645,16 @@ export function ProjectsArea({
     if (!menuFor(row)) return;
     setMenu({ row, x, y });
     const n = nodeOf(row);
+    if (n?.parts.kind === "st" && n.item && !n.item.disabled) {
+      const key = `${n.sump.id} ${n.item.id}`;
+      const id = n.item.id;
+      void listStreams(onSump(n.sump.id)).then((r) => {
+        const listed = r.ok && Array.isArray(r.value) ? r.value : [];
+        const paused = listed.find((x) => x.id === id)?.paused;
+        if (paused !== undefined) setClosed((all) => ({ ...all, [key]: paused }));
+      });
+      return;
+    }
     if (n?.parts.kind !== "s" || n.sump.state !== "active" || !store?.sumpUsers) return;
     const id = n.sump.id;
     void store.sumpUsers(id).then((users) => setSharing((all) => ({ ...all, [id]: users })));
@@ -1706,10 +1735,26 @@ export function ProjectsArea({
           label: `Data stream ${item.name}`,
           entries: [
             {
-              label: "Close Data Stream",
-              title: "Stop collecting; what it follows is kept",
-              onSelect: () => void closeStream(sump, item),
+              label: "Use Data Stream",
+              title: "Show this data stream in the live view",
+              onSelect: () => node("use-stream", { sump: sump.id, stream: item.id }),
             },
+            {
+              label: "Edit Followed Containers…",
+              title: "Choose the containers and services this data stream follows",
+              onSelect: () => node("edit-data-streams", { sump: sump.id, stream: item.id }),
+            },
+            closed[`${sump.id} ${item.id}`]
+              ? {
+                  label: "Open Data Stream",
+                  title: "Collect it again, what it follows as it was",
+                  onSelect: () => void closeStream(sump, item, false),
+                }
+              : {
+                  label: "Close Data Stream",
+                  title: "Stop collecting; what it follows is kept",
+                  onSelect: () => void closeStream(sump, item),
+                },
             {
               label: "Remove Data Stream…",
               danger: true,

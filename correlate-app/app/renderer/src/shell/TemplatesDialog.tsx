@@ -235,21 +235,6 @@ export function TemplatesDialog({ bridge, open, onClose, say }: TemplatesDialogP
               {draft.streams.map((s, i) => (
                 <li key={`${s.kind}-${streamText(s)}`}>
                   <span>{streamText(s)}</span>{" "}
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={s.private}
-                      onChange={(e) => {
-                        const on = e.currentTarget.checked;
-                        change({
-                          streams: draft.streams.map((x, j) =>
-                            j === i ? { ...x, private: on } : x,
-                          ),
-                        });
-                      }}
-                    />{" "}
-                    Private
-                  </label>{" "}
                   <Button
                     title="Remove this data stream from the template"
                     onClick={() => change({ streams: draft.streams.filter((_, j) => j !== i) })}

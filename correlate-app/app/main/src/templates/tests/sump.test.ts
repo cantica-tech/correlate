@@ -46,7 +46,6 @@ const LISTED = {
       kind: "self",
       label: "this host",
       followed: { containers: ["api"], services: [] },
-      private: false,
     },
     {
       id: "ssh:ops@db1:2222",
@@ -55,7 +54,6 @@ const LISTED = {
       user: "ops",
       host: "db1",
       port: 2222,
-      private: true,
       created_by: "olivier",
       followed: { containers: ["pg"], services: [] },
     },
@@ -65,7 +63,6 @@ const LISTED = {
       label: "edge",
       host: "edge",
       server: "http://logs:8080",
-      private: false,
       followed: { containers: [], services: ["web"] },
     },
     {
@@ -119,14 +116,12 @@ describe("TEST-000363-sJpO9KMY: Save as Template… copies a Sump", () => {
           kind: "ssh",
           target: "ops@db1",
           port: 2222,
-          private: true,
           followed: { containers: ["pg"], services: [] },
         },
         {
           kind: "logsump",
           url: "http://logs:8080",
           dockerHost: "edge",
-          private: false,
           followed: { containers: [], services: ["web"] },
         },
       ],
@@ -193,7 +188,6 @@ describe("TEST-000364-sJpO9KMY: a template set up on a new Sump", () => {
     expect(calls.find((c) => c.method === "POST" && c.path === "/streams")?.body).toEqual({
       target: "ops@db1",
       port: 2222,
-      private: true,
     });
     expect(calls.find((c) => c.path === "/events")?.body).toEqual(TEMPLATE.events[0]);
   });

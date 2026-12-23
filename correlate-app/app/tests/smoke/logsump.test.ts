@@ -369,13 +369,8 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
         throw new Error(`${(error as Error).message}\n${said}\n${await sumpLog()}`);
       });
       await main.locator("#logsump-host").selectOption(DOCKER_HOST);
-      // br-STREAM-000009: the real Sump tells who added its streams, so the
-      // dialog offers Private, off; this stream is added private.
-      const privateSwitch = main.locator("#stream-private");
-      expect(await privateSwitch.isChecked()).toBe(false);
-      // Its label, as a user clicks it: the box itself lies under the drawn track.
-      await main.locator("label:has(#stream-private)").click();
-      expect(await privateSwitch.isChecked()).toBe(true);
+      // REQ-000120: a stream is its creator's alone, so no Private switch.
+      expect(await main.locator("#stream-private").count()).toBe(0);
       await main.locator("#btn-ps-refresh").click();
       // Added: the stream is chosen and its container listed, to follow.
       const box = main.locator(`#docker-targets input[type="checkbox"][value="${TARGET}"]`);
@@ -386,11 +381,8 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
       expect(await main.locator("#stream-select").inputValue()).toBe(stream);
       // The key is kept by the Sump; the dialog forgets it.
       expect(await main.locator("#logsump-key").count()).toBe(0);
-      // The added stream as the Sump tells it: private, added by this user,
-      // who may change it (br-STREAM-000009).
-      expect(await main.locator("#stream-added-by").textContent()).toBe("Added by smoke");
-      expect(await privateSwitch.isChecked()).toBe(true);
-      expect(await privateSwitch.isEnabled()).toBe(true);
+      // The added stream as the Sump tells it: added by this user, who may
+      // change it (REQ-000120).
       const listed = await handleSumpRequest(
         { sump: "local", method: "GET", path: "/streams" },
         reach,
@@ -398,7 +390,7 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
       expect(listed.ok, JSON.stringify(listed)).toBe(true);
       expect(
         (listed as { value: { streams: Stream[] } }).value.streams.find((x) => x.id === stream),
-      ).toMatchObject({ private: true, created_by: "smoke" });
+      ).toMatchObject({ created_by: "smoke", may_change: true });
       await box.check();
       await main.locator("#dlg-ok").click();
       await dialog.waitFor({ state: "hidden", timeout: 30_000 });

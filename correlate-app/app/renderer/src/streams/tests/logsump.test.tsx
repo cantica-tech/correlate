@@ -36,9 +36,9 @@ describe("br-STREAM-000012-sJpO9KMY: a log-sump stream from the app", () => {
     ]);
   });
 
-  it("adds the chosen host as a logsump stream, private if asked", async () => {
+  it("adds the chosen host as a logsump stream, with no Private flag (REQ-000120-sJpO9KMY)", async () => {
     const { sent, request } = requester({ id: "logsump:prod@logs:8080" });
-    await addLogSumpStream(request, "https://logs:8080", "k1", "prod", true);
+    await addLogSumpStream(request, "https://logs:8080", "k1", "prod");
     expect(sent).toEqual([
       expect.objectContaining({
         method: "POST",
@@ -48,7 +48,6 @@ describe("br-STREAM-000012-sJpO9KMY: a log-sump stream from the app", () => {
           url: "https://logs:8080",
           api_key: "k1",
           docker_host: "prod",
-          private: true,
         },
       }),
     ]);

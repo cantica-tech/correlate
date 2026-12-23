@@ -151,7 +151,8 @@ async def test_a_non_container_stream_gets_every_stream_rule_from_the_core(sump)
     assert kind.applied["es:prod"] == Followed(["logs-app"], [])
     await http.put("/streams/es:prod/paused", json={"paused": True}, headers=alice)
     assert kind.applied["es:prod"] == Followed()
-    # Its records are queried like any other, and hidden when private.
+    # Its records are queried like any other, and only its creator sees
+    # them or it: carol's is a 404, as for no stream (FR-000371-sJpO9KMY).
     record = {"ts": (T0 + timedelta(minutes=1)).isoformat(), "kind": "log"}
     record |= {"source": "es:prod/logs-app", "text": "GET /search 200"}
     await redis.xadd(stream_key("es:prod/logs-app", "log"), {"json": json.dumps(record)})
@@ -160,15 +161,11 @@ async def test_a_non_container_stream_gets_every_stream_rule_from_the_core(sump)
         "from": T0.isoformat(),
         "to": (T0 + timedelta(hours=1)).isoformat(),
     }
-    page = await http.get("/records/logs", params=params, headers=carol)
-    assert page.json()["total"] == 1
-    # Carol may see it, not change it (br-STREAM-000008).
-    refused = await http.put("/streams/es:prod/followed", json={"containers": []}, headers=carol)
-    assert refused.status_code == 403
-    await http.put("/streams/es:prod/private", json={"private": True}, headers=alice)
-    assert (await http.get("/streams", headers=carol)).json()["streams"] == []
-    assert (await http.get("/records/logs", params=params, headers=carol)).json()["total"] == 0
     assert (await http.get("/records/logs", params=params, headers=alice)).json()["total"] == 1
+    assert (await http.get("/records/logs", params=params, headers=carol)).json()["total"] == 0
+    assert (await http.get("/streams", headers=carol)).json()["streams"] == []
+    refused = await http.put("/streams/es:prod/followed", json={"containers": []}, headers=carol)
+    assert refused.status_code == 404
     gone = await http.get("/streams/es:prod/targets", headers=carol)
     assert gone.status_code == 404
     # An event of carol's sees nothing of it; alice's does.

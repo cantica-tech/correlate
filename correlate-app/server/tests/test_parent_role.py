@@ -4,10 +4,11 @@ for every route, the events plugin's included.
 
 In the real Sump app: a stub plugin gives it a "self" stream and a stream
 kind of its own; the events plugin is registered as the image loads it.
-The parent user reads every stream, private ones too, and their records;
+The parent user reads every stream, other users' too, and their records;
 sets "self"'s followed set and pause; and logs out. Anything else it asks is
-refused 403. The owner's and other users' rights are unchanged, and without
-`parent.json` a user named like a parent is an ordinary user.
+refused 403. Every other user sees and changes their own streams and their
+own "self" set only, the owner included (FR-000371, FR-000372-sJpO9KMY), and
+without `parent.json` a user named like a parent is an ordinary user.
 """
 
 from __future__ import annotations
@@ -167,12 +168,12 @@ def test_TEST_000335_the_parent_s_requests_are_one_list() -> None:
 async def test_TEST_000335_the_parent_reads_every_stream_and_follows_and_pauses_self(
     child: Child,
 ) -> None:
-    """TEST-000335-sJpO9KMY: bob's private stream is listed for the parent and
+    """TEST-000335-sJpO9KMY: bob's stream is listed for the parent and
     its records read (`/records/since`, `/records/logs`); "self"'s followed
     set and pause are the parent's to change; logging out works."""
     http, parent = child.http, child.headers[PARENT]
     listed = (await http.get("/streams", headers=parent)).json()["streams"]
-    assert {s["id"]: s["private"] for s in listed} == {"self": False, "stub:web1": True}
+    assert [s["id"] for s in listed] == ["self", "stub:web1"]
     record = {"ts": (T0 + timedelta(minutes=1)).isoformat(), "kind": "log"}
     record |= {"source": "stub:web1/api", "text": "private line"}
     await child.redis.xadd(stream_key("stub:web1/api", "log"), {"json": json.dumps(record)})
@@ -201,8 +202,8 @@ async def test_TEST_000335_the_parent_reads_every_stream_and_follows_and_pauses_
 
 
 async def test_TEST_000335_the_parent_is_refused_everything_else(child: Child) -> None:
-    """TEST-000335-sJpO9KMY: adding or removing a stream, making one private,
-    another stream's followed set, the events routes that change anything,
+    """TEST-000335-sJpO9KMY: adding or removing a stream, another stream's
+    followed set, the events routes that change anything,
     `/users` (the owner's, read or written), and making a sub-Sump: 403."""
     http, parent, alice = child.http, child.headers[PARENT], child.headers["alice"]
     made = await http.post("/events", json=EVENT, headers=alice)
@@ -211,8 +212,6 @@ async def test_TEST_000335_the_parent_is_refused_everything_else(child: Child) -
     refused = [
         await http.post("/streams", json={"kind": "stub", "name": "web2"}, headers=parent),
         await http.delete("/streams/stub:web1", headers=parent),
-        await http.put("/streams/stub:web1/private", json={"private": False}, headers=parent),
-        await http.put("/streams/self/private", json={"private": True}, headers=parent),
         await http.put("/streams/stub:web1/followed", json={"containers": []}, headers=parent),
         await http.put("/streams/stub:web1/paused", json={"paused": True}, headers=parent),
         await http.post("/events", json=EVENT, headers=parent),
@@ -230,27 +229,33 @@ async def test_TEST_000335_the_parent_is_refused_everything_else(child: Child) -
     # Reads of the events stay open to it.
     assert (await http.get("/events", headers=parent)).status_code == 200
     # Nothing changed.
-    streams = (await http.get("/streams", headers=alice)).json()["streams"]
-    assert [(s["id"], s["private"]) for s in streams] == [("self", False), ("stub:web1", True)]
+    streams = (await http.get("/streams", headers=child.headers["bob"])).json()["streams"]
+    assert [s["id"] for s in streams] == ["self", "stub:web1"]
     assert (await http.get(f"/events/{event['id']}", headers=alice)).status_code == 200
 
 
 async def test_TEST_000335_the_owner_and_others_keep_their_rights(child: Child) -> None:
-    """TEST-000335-sJpO9KMY: alice (owner) and bob (creator) change what is
-    theirs; bob cannot change "self" (the owner's), nor see a stream of
-    alice's that is private."""
+    """TEST-000335-sJpO9KMY, FR-000371 and FR-000372-sJpO9KMY: alice (owner)
+    and bob each follow their own set of "self", and change their own
+    streams only: another user's, the owner's included, is absent (404)."""
     http, alice, bob = child.http, child.headers["alice"], child.headers["bob"]
     put = await http.put("/streams/self/followed", json={"containers": ["api"]}, headers=alice)
     assert put.status_code == 200
-    assert (await http.put("/streams/self/followed", json={}, headers=bob)).status_code == 403
+    bob_self = await http.put("/streams/self/followed", json={"containers": ["db"]}, headers=bob)
+    assert bob_self.json() == {"containers": ["db"], "services": []}
+    assert child.kind.applied["self"] == Followed(["api", "db"], [])
     bob_put = await http.put("/streams/stub:web1/followed", json={"containers": []}, headers=bob)
     assert bob_put.status_code == 200
+    owner_put = await http.put(
+        "/streams/stub:web1/followed", json={"containers": []}, headers=alice
+    )
+    assert owner_put.status_code == 404
     made = await http.post("/streams", json={"kind": "stub", "name": "web3"}, headers=alice)
     assert made.status_code == 201
-    private = await http.put("/streams/stub:web3/private", json={"private": True}, headers=alice)
-    assert private.status_code == 200
     bob_sees = [s["id"] for s in (await http.get("/streams", headers=bob)).json()["streams"]]
     assert bob_sees == ["self", "stub:web1"]
+    alice_sees = [s["id"] for s in (await http.get("/streams", headers=alice)).json()["streams"]]
+    assert alice_sees == ["self", "stub:web3"]
     assert (await http.get("/users", headers=alice)).status_code == 200
     assert (await http.post("/events", json=EVENT, headers=bob)).status_code == 201
     assert (await http.delete("/streams/stub:web3", headers=alice)).status_code == 204
@@ -260,13 +265,14 @@ async def test_TEST_000335_without_parent_json_a_parent_named_user_is_ordinary(
     child: Child,
 ) -> None:
     """TEST-000335-sJpO9KMY: once `parent.json` is gone (a detached child),
-    the same user may add a stream and make an event, and no longer sees
-    bob's private stream nor changes "self"."""
+    the same user may add a stream and make an event, no longer sees bob's
+    stream, and follows "self" as any user: their own set."""
     (child.data_dir / "parent.json").unlink()
     http, parent = child.http, child.headers[PARENT]
     listed = [s["id"] for s in (await http.get("/streams", headers=parent)).json()["streams"]]
     assert listed == ["self"]
-    assert (await http.put("/streams/self/followed", json={}, headers=parent)).status_code == 403
+    own = await http.put("/streams/self/followed", json={"containers": ["x"]}, headers=parent)
+    assert own.json() == {"containers": ["x"], "services": []}
     made = await http.post("/streams", json={"kind": "stub", "name": "web4"}, headers=parent)
     assert made.status_code == 201, made.text
     assert (await http.post("/events", json=EVENT, headers=parent)).status_code == 201

@@ -9,7 +9,7 @@
  * (FR-000336-sJpO9KMY).
  */
 import { useEffect, useState } from "react";
-import { Button, Dialog, Switch } from "../components/index.js";
+import { Button, Dialog } from "../components/index.js";
 import { Icon } from "../icons/Icon.js";
 import { useConfirmAbandon } from "../recording/Abandon.js";
 import type { ShellBridge } from "../shell/bridge.js";
@@ -21,7 +21,6 @@ import {
   logSumpHosts,
   type Stream,
   setFollowed,
-  setPrivate,
   streamTargets,
   sumpPublicKey,
   type Targets,
@@ -44,11 +43,13 @@ export interface StreamsDialogProps {
   bridge: ShellBridge;
   /** Open, as New Data Stream… (a new stream first) or Edit Data Streams…. */
   mode: "new" | "edit" | null;
+  /** Edit opens on this stream, as a stream node's menu asks (FR-000374-sJpO9KMY). */
+  stream?: string | null;
   onClose: () => void;
 }
 
 /** The picker. */
-export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
+export function StreamsDialog({ bridge, mode, stream, onClose }: StreamsDialogProps) {
   const confirmAbandon = useConfirmAbandon();
   const request = bridge.sump.request;
   const [streams, setStreams] = useState<Stream[]>([]);
@@ -68,8 +69,6 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
   const [lsKey, setLsKey] = useState("");
   const [lsHosts, setLsHosts] = useState<LogSumpHost[]>([]);
   const [lsHost, setLsHost] = useState("");
-  /** A new stream's Private switch (br-STREAM-000009-sJpO9KMY): off, shared. */
-  const [newPrivate, setNewPrivate] = useState(false);
 
   const fetchTargets = async (id: string) => {
     setBusy(true);
@@ -95,7 +94,6 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
     setTargets(null);
     setStatus("");
     setError("");
-    setNewPrivate(false);
     setLsKey("");
     setLsHosts([]);
     setLsHost("");
@@ -112,11 +110,14 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
       const first =
         mode !== "edit"
           ? NEW_STREAM
-          : (list.value.find((s) => s.id === last)?.id ?? list.value[0]?.id ?? NEW_STREAM);
+          : (list.value.find((s) => s.id === stream)?.id ??
+            list.value.find((s) => s.id === last)?.id ??
+            list.value[0]?.id ??
+            NEW_STREAM);
       setChosen(first);
       if (first !== NEW_STREAM) await fetchTargets(first);
     })();
-  }, [mode]);
+  }, [mode, stream]);
 
   /** The log-sump's Docker hosts this key may read. */
   const fetchHosts = async () => {
@@ -137,7 +138,7 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
     setBusy(true);
     setError("");
     setStatus(`Adding ${lsHost} from the log-sump…`);
-    const added = await addLogSumpStream(request, lsUrl.trim(), lsKey, lsHost, newPrivate);
+    const added = await addLogSumpStream(request, lsUrl.trim(), lsKey, lsHost);
     setBusy(false);
     if (!added.ok) {
       setStatus("");
@@ -158,7 +159,7 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
     setBusy(true);
     setError("");
     setStatus(`Reaching Docker on ${target} over SSH…`);
-    const added = await addStream(request, target.trim(), port, newPrivate);
+    const added = await addStream(request, target.trim(), port);
     setBusy(false);
     if (!added.ok) {
       setStatus("");
@@ -199,45 +200,6 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
 
   const isNew = chosen === NEW_STREAM;
   const isNewLogSump = chosen === NEW_LOGSUMP;
-  const current = streams.find((s) => s.id === chosen);
-  /** Make the chosen stream private or shared; a refusal is said in the Sump's words. */
-  const changePrivate = async (stream: Stream, isPrivate: boolean) => {
-    setError("");
-    const r = await setPrivate(request, stream.id, isPrivate);
-    if (!r.ok) return setError(r.message);
-    setStreams((list) =>
-      list.map((s) => (s.id === stream.id ? { ...s, private: r.value.private } : s)),
-    );
-  };
-  // Drawn only when the Sump tells who added its streams (br-STREAM-000009):
-  // a concept new to correlate-app, not in cttc's #dlg-set.
-  const privacy =
-    (isNew || isNewLogSump) && streams.some((s) => s.private !== undefined) ? (
-      <Switch id="stream-private" checked={newPrivate} onChange={setNewPrivate}>
-        Private: only you and the Sump's owner see it
-      </Switch>
-    ) : !isNew && current?.private !== undefined ? (
-      <div className="ctl stream-owner-row">
-        <Switch
-          id="stream-private"
-          checked={current.private}
-          disabled={busy || current.may_change === false}
-          title={
-            current.may_change === false
-              ? "Only who added it, or the Sump's owner, can change this"
-              : undefined
-          }
-          onChange={(on) => void changePrivate(current, on)}
-        >
-          Private: only who added it and the Sump's owner see it
-        </Switch>
-        {current.created_by ? (
-          <span id="stream-added-by" className="muted">
-            Added by {current.created_by}
-          </span>
-        ) : null}
-      </div>
-    ) : null;
   return (
     <Dialog
       id="dlg-set"
@@ -287,7 +249,6 @@ export function StreamsDialog({ bridge, mode, onClose }: StreamsDialogProps) {
             <option value={NEW_LOGSUMP}>New, from a log-sump…</option>
           </select>
         </label>
-        {privacy}
         {isNew ? (
           <>
             <label className="ctl block">

@@ -24,12 +24,11 @@ export interface TemplateFollowed {
  * or a log-sump Docker host (`url`, `dockerHost`; its API key never kept).
  */
 export type TemplateStream =
-  | { kind: "ssh"; target: string; port: number; private: boolean; followed: TemplateFollowed }
+  | { kind: "ssh"; target: string; port: number; followed: TemplateFollowed }
   | {
       kind: "logsump";
       url: string;
       dockerHost: string;
-      private: boolean;
       followed: TemplateFollowed;
     };
 
@@ -116,7 +115,6 @@ export function imageProblem(value: unknown): string | undefined {
 /** Why `value` is not a template's data stream, or undefined. */
 function streamProblem(value: unknown): string | undefined {
   if (!isRecord(value)) return "a data stream must be an object";
-  if (typeof value.private !== "boolean") return "a data stream's private must be true or false";
   const followed = followedProblem(value.followed);
   if (followed) return followed;
   if (value.kind === "ssh") {

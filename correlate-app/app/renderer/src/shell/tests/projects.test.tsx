@@ -336,10 +336,17 @@ const props = {
   onNode: vi.fn(),
 };
 
-/** Requests to a node's Sump: an event's GET answers it, anything else is accepted. */
+/** Streams the node's Sump lists, with whether each is closed (FR-000374-sJpO9KMY). */
+let listedStreams: { id: string; paused?: boolean }[] = [];
+/** Requests to a node's Sump: an event's GET and the stream list answer them, anything else is accepted. */
 const sumpRequest = vi.fn(async (m: { method: string; path: string }) => ({
   ok: true as const,
-  value: m.method === "GET" && m.path.startsWith("/events/") ? { id: "evt-1", version: 3 } : {},
+  value:
+    m.method === "GET" && m.path.startsWith("/events/")
+      ? { id: "evt-1", version: 3 }
+      : m.method === "GET" && m.path === "/streams"
+        ? { streams: listedStreams }
+        : {},
 }));
 
 const flush = () => act(async () => {});
@@ -678,6 +685,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       "Capture Metrics",
       "Take Snapshot…",
       "Import Metrics File…",
+      "New Data Stream…",
       "Create Event…",
     ]);
     expect(entries[1]?.dataset.danger).toBe("true");
@@ -844,6 +852,8 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       ["Edit Data Streams…", false],
     ]);
     expect(await labels(`st:${id}:s1:str-api`)).toEqual([
+      ["Use Data Stream", false],
+      ["Edit Followed Containers…", false],
       ["Close Data Stream", false],
       ["Remove Data Stream…", true],
       ["Create Sub-Sump on This Host…", false],
@@ -905,6 +915,71 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       }),
     );
     expect(said).toContain("Deleted the event slow.");
+  });
+
+  it("TEST-000375-sJpO9KMY: New Data Stream… on the Sump's node makes a stream on that Sump", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "New Data Stream…");
+    expect(entry?.disabled).toBe(false);
+    await act(async () => entry?.click());
+    expect(props.onNode).toHaveBeenLastCalledWith("new-data-stream", { sump: "s1" });
+  });
+
+  it("TEST-000375-sJpO9KMY: a stream's menu uses it, edits what it follows, and opens it when closed", async () => {
+    listedStreams = [{ id: "str-api", paused: true }];
+    const id = store.seed("Payments", true);
+    await mount();
+    const menu = async () => {
+      const entries = await menuOf(`st:${id}:s1:str-api`);
+      await flush();
+      return entries;
+    };
+    await menu();
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    expect(entries.map((e) => e.textContent)).toContain("Open Data Stream");
+    expect(entries.map((e) => e.textContent)).not.toContain("Close Data Stream");
+    const open = entries.find((e) => e.textContent === "Open Data Stream");
+    await act(async () => open?.click());
+    await flush();
+    expect(sumpRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: "PUT",
+        path: "/streams/str-api/paused",
+        body: { paused: false },
+      }),
+    );
+    expect(said.slice(-1)[0]).toBe("Opened data stream api; its selection is kept");
+    for (const [label, action] of [
+      ["Use Data Stream", "use-stream"],
+      ["Edit Followed Containers…", "edit-data-streams"],
+    ] as const) {
+      listedStreams = [{ id: "str-api", paused: false }];
+      const entry = (await menu()).find((e) => e.textContent === label);
+      await act(async () => entry?.click());
+      expect(props.onNode).toHaveBeenLastCalledWith(action, { sump: "s1", stream: "str-api" });
+    }
+    listedStreams = [];
+  });
+
+  it("TEST-000375-sJpO9KMY: the Sump's and a stream's menus open from the keyboard, named for screen readers", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    for (const [row, name, how] of [
+      [`s:${id}:s1`, "Sump deploy@host", { key: "ContextMenu" }],
+      [`st:${id}:s1:str-api`, "Data stream api", { key: "F10", shiftKey: true }],
+    ] as const) {
+      const item = host.querySelector<HTMLElement>(`[data-id="${row}"]`);
+      await act(async () => item?.focus());
+      await act(async () => {
+        item?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...how }));
+      });
+      await flush();
+      const menu = document.querySelector("#ctxmenu");
+      expect(menu?.getAttribute("role")).toBe("menu");
+      expect(menu?.getAttribute("aria-label")).toBe(name);
+      await key(menu, "Escape");
+    }
   });
 
   it("lists each step when a project's deletion fails part-way; the project stays", async () => {

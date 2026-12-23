@@ -35,7 +35,6 @@ const WEB: SumpTemplate = {
       kind: "ssh",
       target: "ops@db1",
       port: 22,
-      private: false,
       followed: { containers: ["pg"], services: [] },
     },
   ],
@@ -193,7 +192,6 @@ describe("TEST-000365-sJpO9KMY: Sump Templates…", () => {
     const say = await open(templates);
     await act(async () => type($<HTMLInputElement>("#tpl-name") as HTMLInputElement, "web 2"));
     await act(async () => type($<HTMLInputElement>("#tpl-sump-port") as HTMLInputElement, "9000"));
-    await act(async () => $<HTMLInputElement>('#tpl-streams input[type="checkbox"]')?.click());
     await act(async () => $<HTMLButtonElement>("#tpl-events button")?.click());
     await act(async () => $<HTMLButtonElement>("#tpl-save")?.click());
     expect(templates.update).toHaveBeenCalledWith({
@@ -203,7 +201,7 @@ describe("TEST-000365-sJpO9KMY: Sump Templates…", () => {
         image: WEB.image,
         sumpPort: 9000,
         sshPort: 2022,
-        streams: [{ ...WEB.streams[0], private: true }],
+        streams: WEB.streams,
         events: [],
       },
     });

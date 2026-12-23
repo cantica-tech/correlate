@@ -63,8 +63,11 @@ class LogSumpStreamKind:
     def detected(self) -> list[StreamDef]:
         return []
 
-    async def create(self, body: dict[str, Any]) -> StreamDef:
-        """A Docker host of a log-sump, once its catalog lists it for this key."""
+    async def create(
+        self, body: dict[str, Any], id_for: Callable[[str], str] | None = None
+    ) -> StreamDef:
+        """A Docker host of a log-sump, once its catalog lists it for this key;
+        its ID `id_for` of the source's (FEAT-000097 decision 14)."""
         url, key = check_server(body.get("url"), body.get("api_key"))
         docker_host = body.get("docker_host")
         if not isinstance(docker_host, str) or not _HOST_ID.match(docker_host):
@@ -77,6 +80,8 @@ class LogSumpStreamKind:
         if docker_host not in {str(h.get("id")) for h in hosts}:
             raise StreamRefused(403, f"this API key may not read {docker_host} on that log-sump")
         stream_id = stream_id_for(url, docker_host)
+        if id_for is not None:
+            stream_id = id_for(stream_id)
         server = urlsplit(url).netloc
         stream = StreamDef(
             stream_id, KIND, host=docker_host, name=f"{docker_host} (log-sump {server})"

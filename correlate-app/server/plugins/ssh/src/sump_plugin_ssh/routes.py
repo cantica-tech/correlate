@@ -3,24 +3,26 @@ streams' routes are the core's (`correlate_sump.stream_routes`,
 br-PLUGIN-000010-sJpO9KMY):
 
 - `POST /children` (`stream`, `owner_key`): create a sub-Sump on an SSH
-  stream's host (br-FED-000001, FR-000319, FR-000321); the Sump's owner
-  only, and never on a sub-Sump (br-FED-000006, FR-000320). Answers
+  stream's host (br-FED-000001 as amended, FR-000319, FR-000321, FR-000371);
+  the stream's creator only, and never on a sub-Sump (br-FED-000006, FR-000320). Answers
   `{"child": Child}`.
 - `POST /streams/{id}/promote` (`owner_key`): the same, kept as an alias for
   one release; answers `{"secondary": Child}`.
 - `GET /children`, `GET /children/{id}`: the sub-Sumps whose stream the
   caller may see, with their state (FR-000321, br-FED-000004).
 - `DELETE /children/{id}?mode=uninstall`: take one down on its host and
-  collect its stream here again; the owner only (FR-000322, br-FED-000008,
+  collect its stream here again; its stream's creator only (FR-000322, br-FED-000008,
   br-SUMP-000004). Answers 204.
 - `DELETE /children/{id}?mode=detach`: leave it running on its own, without
-  this Sump's user or marker, and collect its stream here again; the owner
-  only (FR-000334, br-FED-000009, br-FED-000011). Answers 204.
+  this Sump's user or marker, and collect its stream here again; its
+  stream's creator only (FR-000334, br-FED-000009, br-FED-000011). Answers 204.
 - `POST /children/{id}/upgrade`: bring it to this Sump's version, its data
-  kept; the owner only (FR-000333, br-FED-000010). Answers `{"child": Child}`.
+  kept; its stream's creator only (FR-000333, br-FED-000010). Answers `{"child": Child}`.
 - `PUT /children/{id}/followed` (`containers`, `services`): what it follows
-  on its host, set through this Sump; the stream's creator or the owner
+  on its host, set through this Sump; the stream's creator
   (FR-000336, br-STREAM-000008). Answers the child's `{containers, services}`.
+
+For anyone else, a sub-Sump is as absent as its stream (404, FR-000371).
 
 Lifecycle steps (upgrade, detach, uninstall) run one at a time per child:
 409 while another runs or waits to be finished (FR-000337). A host failure
@@ -49,8 +51,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: Who may create or delete a sub-Sump (Decision 5).
-OWNER_ONLY = "only the Sump's owner can create a sub-Sump"
+#: Who may create or change a sub-Sump: its stream's creator (br-FED-000001 as amended).
+CREATOR_ONLY = "only who added this data stream can {what}"
 
 
 class Promote(BaseModel):
@@ -78,8 +80,10 @@ def add_promote_routes(app: Any, plugin: SumpPluginSSH) -> None:
             raise HTTPException(status_code=409, detail=SUB_SUMP_REFUSAL)
         user = request_user(request)
         visible(plugin.registry(), stream_id, user)
-        if not user or user != plugin.sump_owner():
-            raise HTTPException(status_code=403, detail=OWNER_ONLY)
+        if not user or not plugin.may_change(stream_id, user):
+            raise HTTPException(
+                status_code=403, detail=CREATOR_ONLY.format(what="create a sub-Sump")
+            )
         try:
             await plugin.promote_stream(stream_id, user, owner_key)
         except PromoteError as exc:
@@ -95,7 +99,7 @@ def add_promote_routes(app: Any, plugin: SumpPluginSSH) -> None:
     @app.post("/children")
     async def create_child(body: NewChild, request: Request) -> dict[str, Any]:
         """Create a sub-Sump on an SSH stream's host (br-FED-000001, FR-000319
-        to FR-000321); this Sump's owner only, who owns the sub-Sump."""
+        to FR-000321); the stream's creator only, who owns the sub-Sump."""
         return {"child": await create(body.stream, body.owner_key, request)}
 
     @app.post("/streams/{stream_id}/promote")
@@ -123,11 +127,12 @@ def add_promote_routes(app: Any, plugin: SumpPluginSSH) -> None:
             raise HTTPException(status_code=404, detail=f"no sub-Sump {child_id}")
         return child
 
-    def owner_only(request: Request, what: str) -> str:
-        """The caller, if this Sump's owner; 403 otherwise (Decision 5)."""
+    def creator_only(sid: str, request: Request, what: str) -> str:
+        """The caller, if they made the child's stream (br-FED-000001 as
+        amended, FR-000371); 403 otherwise."""
         user = request_user(request)
-        if not user or user != plugin.sump_owner():
-            raise HTTPException(status_code=403, detail=f"only the Sump's owner can {what}")
+        if not user or not plugin.may_change(sid, user):
+            raise HTTPException(status_code=403, detail=CREATOR_ONLY.format(what=what))
         return user
 
     def failed(exc: LifecycleError) -> HTTPException:
@@ -146,12 +151,12 @@ def add_promote_routes(app: Any, plugin: SumpPluginSSH) -> None:
     async def delete_child(child_id: str, request: Request, mode: str | None = None) -> Response:
         """Uninstall (`mode=uninstall`, FR-000322, br-FED-000008,
         br-SUMP-000004) or detach (`mode=detach`, FR-000334, br-FED-000009)
-        a sub-Sump through this Sump; this Sump's owner only; 204 once done.
+        a sub-Sump through this Sump; its stream's creator only; 204 once done.
         409 while another step runs on it (FR-000337). On failure the child
         is kept and the answer says the step and whether its container
         remains."""
         sid = found(child_id, request)
-        user = owner_only(request, "delete a sub-Sump")
+        user = creator_only(sid, request, "delete a sub-Sump")
         if mode is None:
             raise HTTPException(status_code=422, detail="mode is needed: uninstall or detach")
         if mode not in ("uninstall", "detach"):
@@ -168,13 +173,13 @@ def add_promote_routes(app: Any, plugin: SumpPluginSSH) -> None:
     @app.post("/children/{child_id}/upgrade")
     async def upgrade_child(child_id: str, request: Request) -> dict[str, Any]:
         """Bring a sub-Sump to this Sump's version, its data volume kept
-        (FR-000333, br-FED-000010, br-FED-000008); this Sump's owner only.
+        (FR-000333, br-FED-000010, br-FED-000008); its stream's creator only.
         Answers `{"child": Child}` once it is healthy and of this Sump's
         major and minor version; 409 while another step runs on it or when
         this Sump cannot tell its own image; 502 with the step and whether
         its container remains."""
         sid = found(child_id, request)
-        user = owner_only(request, "update a sub-Sump")
+        user = creator_only(sid, request, "update a sub-Sump")
         try:
             await plugin.upgrade_child(sid, user)
         except PromoteError as exc:
@@ -191,17 +196,13 @@ def add_promote_routes(app: Any, plugin: SumpPluginSSH) -> None:
         child_id: str, body: FollowedSet, request: Request
     ) -> dict[str, Any]:
         """What a sub-Sump follows on its host (FR-000336, br-FED-000011):
-        the stream's creator or this Sump's owner (br-STREAM-000008), the
+        the stream's creator (br-STREAM-000008), the
         names checked as `PUT /streams/{id}/followed` checks them (422)
         before anything is sent; then set on the child's "self" through this
         Sump. Answers the child's `{containers, services}`; 502 when it
         cannot be reached or refuses; 409 while a step runs on it."""
         sid = found(child_id, request)
-        if not plugin.may_change(sid, request_user(request)):
-            raise HTTPException(
-                status_code=403,
-                detail="only who added this data stream, or the Sump's owner, can change it",
-            )
+        creator_only(sid, request, "change it")
         try:
             wanted = Followed(
                 check_names(body.containers, "containers"), check_names(body.services, "services")

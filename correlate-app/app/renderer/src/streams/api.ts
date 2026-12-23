@@ -22,10 +22,11 @@ export interface Stream {
   followed?: FollowedSet;
   /** Promoted: the secondary Sump that collects it (REQ-000052-sJpO9KMY). */
   secondary?: SecondaryInfo;
-  /** Who added it (br-STREAM-000006-sJpO9KMY); the Sump's owner for "self". */
+  /**
+   * Who added it (br-STREAM-000006-sJpO9KMY): the only one who sees it
+   * (FR-000371-sJpO9KMY); for "self", the caller, whose own set it shows.
+   */
   created_by?: string | null;
-  /** Seen only by who added it and the Sump's owner (br-STREAM-000007-sJpO9KMY). */
-  private?: boolean;
   /** Whether this user may change it (br-STREAM-000008-sJpO9KMY). */
   may_change?: boolean;
 }
@@ -97,9 +98,12 @@ export async function listStreams(request: SumpRequester): Promise<Outcome<Strea
   return r.ok ? { ok: true, value: r.value.streams } : r;
 }
 
-/** Add a stream over SSH; the Sump first reaches Docker there with its own key. */
-export function addStream(request: SumpRequester, target: string, port: number, isPrivate = false) {
-  return call<Stream>(request, "POST", "/streams", { target, port, private: isPrivate });
+/**
+ * Add a stream over SSH; the Sump first reaches Docker there with its own
+ * key. It is this user's alone (FR-000371-sJpO9KMY).
+ */
+export function addStream(request: SumpRequester, target: string, port: number) {
+  return call<Stream>(request, "POST", "/streams", { target, port });
 }
 
 /** A log-sump's Docker host, as its catalog lists it for a key. */
@@ -129,21 +133,12 @@ export function addLogSumpStream(
   url: string,
   apiKey: string,
   dockerHost: string,
-  isPrivate = false,
 ) {
   return call<Stream>(request, "POST", "/streams", {
     kind: "logsump",
     url,
     api_key: apiKey,
     docker_host: dockerHost,
-    private: isPrivate,
-  });
-}
-
-/** Make a stream private or shared (br-STREAM-000007-sJpO9KMY); its creator's and the owner's. */
-export function setPrivate(request: SumpRequester, id: string, isPrivate: boolean) {
-  return call<{ private: boolean }>(request, "PUT", `${streamPath(id)}/private`, {
-    private: isPrivate,
   });
 }
 

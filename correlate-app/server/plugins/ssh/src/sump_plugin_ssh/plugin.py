@@ -210,9 +210,18 @@ class SumpPluginSSH:
         return stream
 
     def forget_stream(self, stream: StreamDef) -> None:
-        """A removed SSH stream's transport and host key, forgotten."""
+        """A removed SSH stream's transport, and its host key unless another
+        user's stream reaches that host too (FEAT-000097 decision 14)."""
         self._ssh.pop(stream.id, None)
-        forget_host_key(self.identity(), stream.host, stream.port)
+        others = [
+            s
+            for s in self.store().streams()
+            if s.id != stream.id
+            and s.kind == "ssh"
+            and (s.host, s.port) == (stream.host, stream.port)
+        ]
+        if not others:
+            forget_host_key(self.identity(), stream.host, stream.port)
 
     def is_sub_sump(self) -> bool:
         """Whether this Sump is a sub-Sump: its parent marked it at creation

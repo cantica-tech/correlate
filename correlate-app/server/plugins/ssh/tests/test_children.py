@@ -424,14 +424,14 @@ async def test_TEST_000321_the_promote_route_is_an_alias(env: Env) -> None:
 
 
 async def test_TEST_000321_rights_and_refusals(env: Env) -> None:
-    """TEST-000321-sJpO9KMY: 403 for a user not the owner, 404 for a stream
-    unknown, 409 for one not over SSH, one with a child, a host with one,
-    502 with the step when provisioning fails."""
+    """TEST-000321-sJpO9KMY: 404 for another user's stream, the owner's
+    included, as for one unknown (FR-000371), 409 for one not over SSH, one
+    with a child, a host with one, 502 with the step when provisioning
+    fails."""
     sid = await _add_stream(env)
     env.caller["user"] = "bob"
     refused = await _create(env, sid)
-    assert refused.status_code == 403
-    assert refused.json()["detail"] == "only the Sump's owner can create a sub-Sump"
+    assert refused.status_code == 404
     env.caller["user"] = "alice"
     assert (await _create(env, "ssh:nobody@gone:22")).status_code == 404
     assert (await _create(env, "self")).status_code == 409
@@ -453,15 +453,19 @@ async def test_TEST_000321_rights_and_refusals(env: Env) -> None:
 
 
 async def test_TEST_000321_lists_only_children_the_caller_may_see(env: Env) -> None:
-    """TEST-000321-sJpO9KMY (br-STREAM-000007): bob's private stream's child
-    is hidden from carol (404, as unknown), seen by bob and the owner."""
+    """TEST-000321-sJpO9KMY (br-STREAM-000007 and br-FED-000001 as amended):
+    bob makes his stream's child; it is hidden from carol and from alice,
+    the owner (404, as unknown), seen by bob."""
     env.caller["user"] = "bob"
-    sid = await _add_stream(env, private=True)
+    sid = await _add_stream(env)
     env.caller["user"] = "alice"
+    assert (await _create(env, sid)).status_code == 404
+    env.caller["user"] = "bob"
     assert (await _create(env, sid)).status_code == 200
-    env.caller["user"] = "carol"
-    assert (await env.client.get("/children")).json() == {"children": []}
-    assert (await env.client.get(f"/children/{CHILD}")).status_code == 404
+    for other in ("carol", "alice"):
+        env.caller["user"] = other
+        assert (await env.client.get("/children")).json() == {"children": []}
+        assert (await env.client.get(f"/children/{CHILD}")).status_code == 404
     env.caller["user"] = "bob"
     assert [c["id"] for c in (await env.client.get("/children")).json()["children"]] == [CHILD]
     assert (await env.client.get(f"/children/{CHILD}")).status_code == 200
@@ -691,13 +695,13 @@ async def test_TEST_000322_a_child_being_uninstalled_is_listed_as_uninstalling(e
 
 
 async def test_TEST_000322_rights_and_modes(env: Env) -> None:
-    """TEST-000322-sJpO9KMY: the owner only; 404 unknown; a mode missing
+    """TEST-000322-sJpO9KMY: its stream's creator only, anyone else 404; a mode missing
     (422) or unknown (400); nothing runs."""
     sid = await _add_stream(env)
     await _create(env, sid)
     env.caller["user"] = "bob"
     refused = await env.client.delete(f"/children/{CHILD}", params={"mode": "uninstall"})
-    assert refused.status_code == 403
+    assert refused.status_code == 404
     env.caller["user"] = "alice"
     unknown = await env.client.delete("/children/ch-000000000000", params={"mode": "uninstall"})
     assert unknown.status_code == 404
@@ -851,16 +855,15 @@ async def test_TEST_000333_upgrades_in_its_own_place_with_the_parent_s_image(
 
 
 async def test_TEST_000333_rights_and_a_step_already_running(env: Env) -> None:
-    """TEST-000333-sJpO9KMY: 403 for a user not the owner, 404 for an
-    unknown child, nothing run; `upgrading` while it runs, and 409 for any
+    """TEST-000333-sJpO9KMY: 404 for a user not its stream's creator, as for
+    an unknown child, nothing run; `upgrading` while it runs, and 409 for any
     other step on that child meanwhile."""
     await _add_stream(env)
     await _create(env)
     _upgradable(env)
     env.caller["user"] = "bob"
     refused = await env.client.post(f"/children/{CHILD}/upgrade")
-    assert refused.status_code == 403
-    assert refused.json()["detail"] == "only the Sump's owner can update a sub-Sump"
+    assert refused.status_code == 404
     env.caller["user"] = "alice"
     assert (await env.client.post("/children/ch-000000000000/upgrade")).status_code == 404
     assert env.host.scripts == []
@@ -1028,13 +1031,13 @@ async def test_TEST_000334_detaches_and_collects_the_stream_here_again(env: Env,
 
 
 async def test_TEST_000334_rights(env: Env) -> None:
-    """TEST-000334-sJpO9KMY: 403 for a user not the owner, 404 for an
-    unknown child; nothing run, the child kept."""
+    """TEST-000334-sJpO9KMY: 404 for a user not its stream's creator, as for
+    an unknown child; nothing run, the child kept."""
     await _add_stream(env)
     await _create(env)
     env.caller["user"] = "bob"
     refused = await env.client.delete(f"/children/{CHILD}", params={"mode": "detach"})
-    assert refused.status_code == 403
+    assert refused.status_code == 404
     env.caller["user"] = "alice"
     unknown = await env.client.delete("/children/ch-000000000000", params={"mode": "detach"})
     assert unknown.status_code == 404
@@ -1088,13 +1091,13 @@ async def test_TEST_000334_a_child_being_detached_is_listed_as_detaching(env: En
 # TEST-000336-sJpO9KMY: the child's followed set through the parent.
 
 
-async def test_TEST_000336_the_creator_or_owner_sets_what_the_child_follows(env: Env) -> None:
-    """TEST-000336-sJpO9KMY: bob added the stream: bob and alice (owner) get
-    the child's set back, sent to its `self` as the parent; the parent's
-    stream shows it; carol is refused 403 and nothing is sent."""
+async def test_TEST_000336_the_creator_sets_what_the_child_follows(env: Env) -> None:
+    """TEST-000336-sJpO9KMY: bob added the stream and made its child: bob
+    gets the child's set back, sent to its `self` as the parent; the
+    parent's stream shows it; carol and alice (owner) find no such child
+    (404) and nothing is sent."""
     env.caller["user"] = "bob"
     sid = await _add_stream(env)
-    env.caller["user"] = "alice"
     await _create(env, sid)
     fake = env.clients[sid]
     env.caller["user"] = "bob"
@@ -1110,13 +1113,13 @@ async def test_TEST_000336_the_creator_or_owner_sets_what_the_child_follows(env:
     )
     listed = {s["id"]: s for s in (await env.client.get("/streams")).json()["streams"]}
     assert listed[sid]["followed"] == {"containers": ["db", "web"], "services": []}
-    env.caller["user"] = "alice"
-    owner = await env.client.put(f"/children/{CHILD}/followed", json={"services": ["api"]})
-    assert owner.json() == {"containers": [], "services": ["api"]}
+    again = await env.client.put(f"/children/{CHILD}/followed", json={"services": ["api"]})
+    assert again.json() == {"containers": [], "services": ["api"]}
     sent = len(fake.sent)
-    env.caller["user"] = "carol"
-    refused = await env.client.put(f"/children/{CHILD}/followed", json={"containers": []})
-    assert refused.status_code == 403
+    for other in ("carol", "alice"):
+        env.caller["user"] = other
+        refused = await env.client.put(f"/children/{CHILD}/followed", json={"containers": []})
+        assert refused.status_code == 404
     assert len(fake.sent) == sent
 
 

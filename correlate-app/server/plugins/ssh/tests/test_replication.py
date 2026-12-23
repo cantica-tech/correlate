@@ -187,6 +187,9 @@ async def world(tmp_path: Path) -> AsyncIterator[World]:
     users = UserStore(tmp_path / "child")
     users.set_owner("alice", ensure_identity(tmp_path / "owner").public_key())
     users.add_key(PARENT_USER, parent_key.public_key())
+    # A sub-Sump's marker names its parent's user, who reads every record of
+    # "self" (br-FED-000011), not only what a user follows (FR-000372).
+    (tmp_path / "child" / "parent.json").write_text(json.dumps({"parent_user": PARENT_USER}))
     child_redis = fakeredis.aioredis.FakeRedis()
     app = create_app(
         redis_client=child_redis, env={"SUMP_DATA_DIR": str(tmp_path / "child")}, start_ingest=False

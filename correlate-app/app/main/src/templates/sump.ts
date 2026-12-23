@@ -25,7 +25,6 @@ interface ListedStream {
   host?: string | null;
   port?: number | null;
   server?: string;
-  private?: boolean;
   followed?: { containers?: string[]; services?: string[] };
   /** Collected by a sub-Sump: not this Sump's own to copy. */
   secondary?: unknown;
@@ -69,7 +68,6 @@ function templateStream(stream: ListedStream): TemplateStream | undefined {
       kind: "ssh",
       target: stream.user ? `${stream.user}@${stream.host}` : stream.host,
       port: stream.port ?? 22,
-      private: stream.private === true,
       followed: followedOf(stream),
     };
   }
@@ -78,7 +76,6 @@ function templateStream(stream: ListedStream): TemplateStream | undefined {
       kind: "logsump",
       url: stream.server,
       dockerHost: stream.host,
-      private: stream.private === true,
       followed: followedOf(stream),
     };
   }
@@ -176,7 +173,6 @@ export async function applyTemplate(
     const added = await ask<{ id: string }>(call, sump, "POST", "/streams", {
       target: stream.target,
       port: stream.port,
-      private: stream.private,
     });
     if (!added.ok) {
       done.failed.push(`${label}: ${added.message}`);

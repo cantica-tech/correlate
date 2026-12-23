@@ -762,7 +762,6 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
       for (const [method, apiPath, body] of [
         ["POST", "/streams", { kind: "ssh", target: "nobody@example.invalid" }],
         ["DELETE", "/streams/self", undefined],
-        ["PUT", "/streams/self/private", { private: true }],
         ["GET", "/users", undefined],
       ] as const) {
         expect(

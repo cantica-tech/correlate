@@ -2,33 +2,39 @@
 (br-PLUGIN-000010-sJpO9KMY, REQ-000056-sJpO9KMY; moved from the SSH plugin,
 REQ-000025-sJpO9KMY), each behind the Sump's session:
 
-- `GET /streams`: the streams the caller may see (br-STREAM-000007), each
-  with its kind, what it follows, who added it, whether it is private and
-  whether the caller may change it.
-- `POST /streams` (`kind`, `ssh` by default, its own fields, `private`):
-  add a stream; its kind makes it once it answers (br-STREAM-000006).
+- `GET /streams`: the caller's streams, and "self" with what they follow
+  on it (br-STREAM-000007 as amended, FR-000371 and FR-000372-sJpO9KMY),
+  each with its kind, what it follows, who added it and whether the caller
+  may change it.
+- `POST /streams` (`kind`, `ssh` by default, its own fields): add a
+  stream; its kind makes it once it answers (br-STREAM-000006). A source
+  another user collects is a stream of this caller's own.
 - `GET /streams/{id}/targets`: what runs there, and what is followed.
 - `PUT /streams/{id}/followed`: make the followed set exactly the given one
   (br-STREAM-000002), collection following; it resumes a paused stream.
-- `PUT /streams/{id}/paused`, `PUT /streams/{id}/private`,
-  `DELETE /streams/{id}` (br-STREAM-000004).
+- `PUT /streams/{id}/paused`, `DELETE /streams/{id}` (br-STREAM-000004).
 
-A stream hidden from the caller answers 404, as one that does not exist; a
-change by someone who may only see it, 403 (br-STREAM-000008).
+Another user's stream answers 404, as one that does not exist; a change by
+someone who may only see it (a sub-Sump's parent), 403 (br-STREAM-000008).
+"self"'s followed set and pause are the caller's own.
 """
 
 from __future__ import annotations
 
+import inspect
 import logging
+from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import Body, HTTPException, Request
 from pydantic import BaseModel
 
 from correlate_sump.streams import (
+    SELF_ID,
     Followed,
     StreamDef,
     StreamError,
+    StreamKind,
     StreamRefused,
     StreamRegistry,
     check_names,
@@ -39,10 +45,6 @@ logger = logging.getLogger(__name__)
 
 class Paused(BaseModel):
     paused: bool
-
-
-class Private(BaseModel):
-    private: bool
 
 
 class FollowedSet(BaseModel):
@@ -74,25 +76,24 @@ def changeable(registry: StreamRegistry, stream_id: str, user: str | None) -> St
         logger.info("streams: %s may not change %s", user, stream_id)
         raise HTTPException(
             status_code=403,
-            detail="only who added this data stream, or the Sump's owner, can change it",
+            detail="only who added this data stream can change it",
         )
     return stream
 
 
 def stream_dict(registry: StreamRegistry, stream: StreamDef, user: str | None) -> dict[str, Any]:
-    """A stream as `GET /streams` lists it."""
+    """A stream as `GET /streams` lists it; "self" with the caller's own set."""
     store = registry.store()
-    followed = store.followed(stream.id)
+    followed = store.followed(stream.id, user)
     kind = registry.kind_of(stream)
     return {
-        "paused": store.paused(stream.id),
+        "paused": store.paused(stream.id, user),
         "following": len(followed.containers) + len(followed.services),
         # What the charts draw (REQ-000028-sJpO9KMY), without asking the source.
         "followed": {"containers": followed.containers, "services": followed.services},
-        # br-STREAM-000006/-000009: who added it, and whether it is private.
-        "created_by": registry.creator(stream.id),
-        "private": store.private(stream.id),
-        # Whether the caller may change it (br-STREAM-000008): the app's switch.
+        # br-STREAM-000006: who added it; "self" is the caller's (FR-000372).
+        "created_by": user if stream.id == SELF_ID else registry.creator(stream.id),
+        # Whether the caller may change it (br-STREAM-000008).
         "may_change": registry.may_change(stream.id, user),
         **(kind.describe(stream) if kind is not None else {}),
         "id": stream.id,
@@ -102,6 +103,17 @@ def stream_dict(registry: StreamRegistry, stream: StreamDef, user: str | None) -
         "host": stream.host or None,
         "port": stream.port if stream.kind == "ssh" else None,
     }
+
+
+async def _create(
+    kind: StreamKind, body: dict[str, Any], id_for: Callable[[str], str]
+) -> StreamDef:
+    """`kind.create`, given `id_for` when it takes it: a kind written before
+    FEAT-000097 makes its stream with its source's ID, which the core then
+    refuses when another user has it."""
+    if "id_for" in inspect.signature(kind.create).parameters:
+        return await kind.create(body, id_for)
+    return await kind.create(body)
 
 
 def _refused(exc: StreamRefused) -> HTTPException:
@@ -127,15 +139,16 @@ def add_stream_routes(app: Any, registry: StreamRegistry) -> None:
     async def add_stream(
         request: Request, body: Annotated[dict[str, Any], Body()]
     ) -> dict[str, Any]:
-        """Add a stream of `kind` (`ssh` by default) once it answers; the caller
-        its creator, private if asked (br-STREAM-000006-sJpO9KMY)."""
+        """Add a stream of `kind` (`ssh` by default) once it answers, the
+        caller its creator and only viewer (br-STREAM-000006, FR-000371); a
+        source another user has is a stream of the caller's own, `<id>~<user>`."""
         user = request_user(request)
         name = str(body.get("kind", "ssh"))
         kind = registry.kind_named(name)
         if kind is None:
             raise HTTPException(status_code=422, detail=f"no data stream kind {name!r} here")
         try:
-            stream = await kind.create(body)
+            stream = await _create(kind, body, lambda base: registry.id_for(base, user))
         except StreamError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except StreamRefused as exc:
@@ -144,9 +157,9 @@ def add_stream_routes(app: Any, registry: StreamRegistry) -> None:
             raise HTTPException(status_code=500, detail="the stream's kind made another kind")
         kept = registry.store().get(stream.id)
         if kept is not None and not registry.may_see(stream.id, user):
-            # Someone else's private stream: not this caller's to add or see.
+            # Another user's: its kind did not take the caller's own ID.
             raise HTTPException(status_code=409, detail=f"{stream.label} cannot be added")
-        added = registry.store().add(stream, created_by=user, private=body.get("private") is True)
+        added = registry.store().add(stream, created_by=user)
         return stream_dict(registry, added, user)
 
     @app.get("/streams/{stream_id}/targets")
@@ -160,7 +173,7 @@ def add_stream_routes(app: Any, registry: StreamRegistry) -> None:
             found = await kind.targets(stream)
         except StreamRefused as exc:
             raise _refused(exc) from exc
-        followed = registry.store().followed(stream_id)
+        followed = registry.store().followed(stream_id, request_user(request))
         return {
             "containers": found.get("containers", []),
             "services": found.get("services"),
@@ -170,12 +183,13 @@ def add_stream_routes(app: Any, registry: StreamRegistry) -> None:
     @app.put("/streams/{stream_id}/followed")
     async def set_followed(stream_id: str, body: FollowedSet, request: Request) -> dict[str, Any]:
         """Make the stream's followed set exactly `body`, saved, collection following."""
-        stream = changeable(registry, stream_id, request_user(request))
+        user = request_user(request)
+        stream = changeable(registry, stream_id, user)
         try:
             wanted = Followed(
                 check_names(body.containers, "containers"), check_names(body.services, "services")
             )
-            followed = registry.set_followed(stream, wanted)
+            followed = registry.set_followed(stream, wanted, user)
         except StreamError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except StreamRefused as exc:
@@ -193,15 +207,9 @@ def add_stream_routes(app: Any, registry: StreamRegistry) -> None:
 
     @app.put("/streams/{stream_id}/paused")
     async def pause_stream(stream_id: str, body: Paused, request: Request) -> dict[str, bool]:
-        """Close Data Streams (`true`): collection stops, the followed set kept."""
-        stream = changeable(registry, stream_id, request_user(request))
-        registry.pause(stream, body.paused)
+        """Close Data Streams (`true`): collection stops, the followed set
+        kept; "self" only for the caller."""
+        user = request_user(request)
+        stream = changeable(registry, stream_id, user)
+        registry.pause(stream, body.paused, user)
         return {"paused": body.paused}
-
-    @app.put("/streams/{stream_id}/private")
-    async def set_private(stream_id: str, body: Private, request: Request) -> dict[str, bool]:
-        """Make a stream private (its creator and the owner only) or shared
-        (br-STREAM-000007-sJpO9KMY); theirs to change (br-STREAM-000008)."""
-        changeable(registry, stream_id, request_user(request))
-        registry.store().set_private(stream_id, body.private)
-        return {"private": body.private}

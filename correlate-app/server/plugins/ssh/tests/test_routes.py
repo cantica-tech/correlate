@@ -88,7 +88,6 @@ def test_lists_self_then_the_ssh_streams(setup) -> None:
                 "following": 0,
                 "followed": {"containers": [], "services": []},
                 "created_by": "alice",
-                "private": False,
                 "may_change": True,
                 "id": "self",
                 "kind": "self",
@@ -191,7 +190,7 @@ def test_pauses_and_a_submit_resumes(setup) -> None:
     client.put("/streams/self/followed", json={"containers": ["web", "db"]})
     assert client.put("/streams/self/paused", json={"paused": True}).json() == {"paused": True}
     assert plugin.collection.applied[-1] == ("self", Followed())
-    assert plugin.store().followed("self") == Followed(["db", "web"], [])
+    assert plugin.store().followed("self", "alice") == Followed(["db", "web"], [])
     listed = client.get("/streams").json()["streams"][0]
     assert (listed["paused"], listed["following"]) == (True, 2)
     assert listed["followed"] == {"containers": ["db", "web"], "services": []}
@@ -200,9 +199,10 @@ def test_pauses_and_a_submit_resumes(setup) -> None:
     assert plugin.collection.applied[-1] == ("self", Followed(["web"], []))
 
 
-def test_promotes_an_ssh_stream_for_the_owner_only(setup, monkeypatch) -> None:
-    """br-FED-000001-sJpO9KMY: the owner promotes; the stream stops being
-    collected here and its secondary is kept."""
+def test_promotes_an_ssh_stream_for_its_creator(setup, monkeypatch) -> None:
+    """br-FED-000001-sJpO9KMY as amended: the stream's creator promotes it,
+    whoever owns the Sump; the stream stops being collected here and its
+    secondary is kept."""
     plugin, _docker, client = setup
     client.post("/streams", json={"target": "ops@lab", "port": 2222})
     sid = "ssh:ops@lab:2222"
@@ -215,8 +215,7 @@ def test_promotes_an_ssh_stream_for_the_owner_only(setup, monkeypatch) -> None:
 
     monkeypatch.setattr("sump_plugin_ssh.plugin.provision_secondary", provision)
     monkeypatch.setenv("SUMP_IMAGE", "ghcr.io/cantica/correlate-sump:1.2.3")
-    owner: list[str | None] = [None]
-    monkeypatch.setattr(plugin, "sump_owner", lambda: owner[0])
+    monkeypatch.setattr(plugin, "sump_owner", lambda: "zoe")
 
     app = FastAPI()
 
@@ -231,8 +230,6 @@ def test_promotes_an_ssh_stream_for_the_owner_only(setup, monkeypatch) -> None:
     client = TestClient(app)
 
     body = {"owner_key": "ssh-ed25519 AAAAowner alice@laptop"}
-    assert client.post(f"/streams/{sid}/promote", json=body).status_code == 403
-    owner[0] = "alice"
     assert client.post("/streams/ssh:nobody@gone:22/promote", json=body).status_code == 404
     assert client.post("/streams/self/promote", json=body).status_code == 409
     done = client.post(f"/streams/{sid}/promote", json=body)
@@ -277,78 +274,97 @@ def test_promotes_an_ssh_stream_for_the_owner_only(setup, monkeypatch) -> None:
     }
 
 
-def test_a_stream_records_who_added_it_and_whether_it_is_private(setup) -> None:
-    """br-STREAM-000006-sJpO9KMY: the caller is its creator; private if asked."""
+def test_a_stream_records_who_added_it(setup) -> None:
+    """br-STREAM-000006-sJpO9KMY: the caller is its creator; "self" is every
+    user's, listed as the caller's (FR-000372-sJpO9KMY)."""
     plugin, _docker, client = setup
     CALLER["user"] = "bob"
     added = client.post("/streams", json={"target": "ops@lab", "port": 22, "private": True})
     assert added.status_code == 201
-    assert (added.json()["created_by"], added.json()["private"]) == ("bob", True)
+    assert added.json()["created_by"] == "bob" and "private" not in added.json()
     assert plugin.store().creator("ssh:ops@lab:22") == "bob"
-    # "self" and streams from before are the owner's.
     listed = {s["id"]: s for s in client.get("/streams").json()["streams"]}
-    assert listed["self"]["created_by"] == "alice"
+    assert listed["self"]["created_by"] == "bob"
 
 
-def test_a_private_stream_is_hidden_from_other_users(setup) -> None:
-    """br-STREAM-000007-sJpO9KMY: for carol, bob's private stream does not exist."""
-    plugin, _docker, client = setup
-    CALLER["user"] = "bob"
-    client.post("/streams", json={"target": "ops@lab", "port": 22, "private": True})
-    sid = "ssh:ops@lab:22"
-    CALLER["user"] = "carol"
-    assert [s["id"] for s in client.get("/streams").json()["streams"]] == ["self"]
-    for method, path, body in [
-        ("GET", f"/streams/{sid}/targets", None),
-        ("PUT", f"/streams/{sid}/followed", {"containers": ["web"]}),
-        ("PUT", f"/streams/{sid}/paused", {"paused": True}),
-        ("PUT", f"/streams/{sid}/private", {"private": False}),
-        ("DELETE", f"/streams/{sid}", None),
-        ("GET", f"/streams/{sid}/secondary", None),
-    ]:
-        answer = client.request(method, path, json=body)
-        assert answer.status_code == 404, (method, path)
-        assert answer.json()["detail"] == f"no data stream {sid}" or "not promoted" in str(
-            answer.json()
-        )
-    assert client.post("/streams", json={"target": "ops@lab", "port": 22}).status_code == 409
-    assert plugin.source_hidden(f"{sid}/web", "carol") is True
-    assert plugin.source_hidden(f"{sid}/web", "bob") is False
-    assert plugin.source_hidden(f"{sid}/web", "alice") is False
-    assert plugin.source_hidden("ssh:nobody@gone:22/web", "carol") is None
-    # The owner sees it; shared again, carol does too.
-    CALLER["user"] = "alice"
-    assert sid in [s["id"] for s in client.get("/streams").json()["streams"]]
-    assert client.put(f"/streams/{sid}/private", json={"private": False}).status_code == 200
-    CALLER["user"] = "carol"
-    assert sid in [s["id"] for s in client.get("/streams").json()["streams"]]
-    assert plugin.source_hidden(f"{sid}/web", "carol") is False
-
-
-def test_only_its_creator_and_the_owner_change_a_stream(setup) -> None:
-    """br-STREAM-000008-sJpO9KMY: carol sees and lists bob's shared stream,
-    and changes nothing."""
+def test_FR_000371_another_users_stream_is_absent_the_owners_too(setup) -> None:
+    """FR-000371-sJpO9KMY: for carol and for alice, the owner, bob's stream
+    does not exist in any route, nor its records; each adding the same
+    source gets a stream of their own (FEAT-000097 decision 14)."""
     plugin, _docker, client = setup
     CALLER["user"] = "bob"
     client.post("/streams", json={"target": "ops@lab", "port": 22})
     sid = "ssh:ops@lab:22"
+    for other in ("carol", "alice"):
+        CALLER["user"] = other
+        assert [s["id"] for s in client.get("/streams").json()["streams"]] == ["self"]
+        for method, path, body in [
+            ("GET", f"/streams/{sid}/targets", None),
+            ("PUT", f"/streams/{sid}/followed", {"containers": ["web"]}),
+            ("PUT", f"/streams/{sid}/paused", {"paused": True}),
+            ("DELETE", f"/streams/{sid}", None),
+            ("GET", f"/streams/{sid}/secondary", None),
+            ("POST", f"/streams/{sid}/promote", {"owner_key": "ssh-ed25519 AAAA"}),
+        ]:
+            answer = client.request(method, path, json=body)
+            assert answer.status_code == 404, (other, method, path)
+        assert plugin.source_hidden(f"{sid}/web", other) is True
+    assert plugin.source_hidden(f"{sid}/web", "bob") is False
+    assert plugin.source_hidden("ssh:nobody@gone:22/web", "carol") is None
+    # The same source, carol's own stream: bob's stays his.
     CALLER["user"] = "carol"
-    assert client.get(f"/streams/{sid}/targets").status_code == 200
-    listed = {x["id"]: x for x in client.get("/streams").json()["streams"]}
-    assert (listed[sid]["may_change"], listed["self"]["may_change"]) == (False, False)
-    for method, path, body in [
-        ("PUT", f"/streams/{sid}/followed", {"containers": ["web"]}),
-        ("PUT", f"/streams/{sid}/paused", {"paused": True}),
-        ("PUT", f"/streams/{sid}/private", {"private": True}),
-        ("DELETE", f"/streams/{sid}", None),
-        ("POST", f"/streams/{sid}/promote", {"owner_key": "ssh-ed25519 AAAA"}),
-        ("PUT", "/streams/self/followed", {"containers": ["web"]}),
-    ]:
-        assert client.request(method, path, json=body).status_code == 403, (method, path)
-    assert plugin.store().followed(sid).containers == []
-    assert not plugin.store().paused(sid) and not plugin.store().private(sid)
+    mine = client.post("/streams", json={"target": "ops@lab", "port": 22})
+    assert mine.status_code == 201 and mine.json()["id"] == f"{sid}~carol"
+    assert [s["id"] for s in client.get("/streams").json()["streams"]] == ["self", f"{sid}~carol"]
+    assert plugin.store().creator(sid) == "bob"
     CALLER["user"] = "bob"
+    assert client.post("/streams", json={"target": "ops@lab", "port": 22}).json()["id"] == sid
+    assert [s["id"] for s in client.get("/streams").json()["streams"]] == ["self", sid]
+
+
+def test_FR_000371_only_its_creator_changes_a_stream(setup) -> None:
+    """br-STREAM-000008-sJpO9KMY as amended: bob changes his stream, the
+    owner cannot; each user changes their own "self" set only (FR-000372)."""
+    plugin, _docker, client = setup
+    CALLER["user"] = "bob"
+    client.post("/streams", json={"target": "ops@lab", "port": 22})
+    sid = "ssh:ops@lab:22"
     assert client.put(f"/streams/{sid}/followed", json={"containers": ["web"]}).status_code == 200
+    assert client.put("/streams/self/followed", json={"containers": ["db"]}).status_code == 200
     CALLER["user"] = "alice"
-    assert client.put(f"/streams/{sid}/paused", json={"paused": True}).status_code == 200
+    assert client.put(f"/streams/{sid}/paused", json={"paused": True}).status_code == 404
+    listed = {x["id"]: x for x in client.get("/streams").json()["streams"]}
+    assert listed["self"]["may_change"] is True and listed["self"]["followed"]["containers"] == []
+    assert client.put("/streams/self/followed", json={"containers": ["web"]}).status_code == 200
+    assert plugin.store().followed("self", "bob") == Followed(["db"], [])
+    assert plugin.collection.applied[-1] == ("self", Followed(["db", "web"], []))
+    # Of "self", each sees the records of what they follow, and the host's own.
+    assert plugin.source_hidden("self/db", "bob") is False
+    assert plugin.source_hidden("self/db", "alice") is True
+    assert plugin.source_hidden("self/__host__", "carol") is False
+    assert not plugin.store().paused(sid)
+    CALLER["user"] = "bob"
     assert client.delete(f"/streams/{sid}").status_code == 204
+
+
+def test_removing_one_users_stream_keeps_the_host_key_another_still_uses(
+    setup, monkeypatch
+) -> None:
+    """FEAT-000097 decision 14: bob's and carol's streams reach one host;
+    removing bob's keeps its host key, removing the last forgets it."""
+    plugin, _docker, client = setup
+    forgotten: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        "sump_plugin_ssh.plugin.forget_host_key",
+        lambda _identity, host, port: forgotten.append((host, port)),
+    )
+    CALLER["user"] = "bob"
+    client.post("/streams", json={"target": "ops@lab", "port": 22})
+    CALLER["user"] = "carol"
+    client.post("/streams", json={"target": "ops@lab", "port": 22})
+    CALLER["user"] = "bob"
+    assert client.delete("/streams/ssh:ops@lab:22").status_code == 204
+    assert forgotten == []
+    CALLER["user"] = "carol"
+    assert client.delete("/streams/ssh:ops@lab:22~carol").status_code == 204
+    assert forgotten == [("lab", 22)]

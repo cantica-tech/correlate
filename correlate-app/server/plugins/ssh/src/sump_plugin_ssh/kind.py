@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from correlate_sump.streams import SELF_ID, Followed, StreamDef, StreamRefused
@@ -37,10 +39,15 @@ class SSHStreamKind:
         """ "self", when the Sump's host runs Docker."""
         return [StreamDef(SELF_ID, "self")] if self._plugin.self_source is not None else []
 
-    async def create(self, body: dict[str, Any]) -> StreamDef:
+    async def create(
+        self, body: dict[str, Any], id_for: Callable[[str], str] | None = None
+    ) -> StreamDef:
         """A stream over SSH (`target` `user@host`, `port`), once Docker answers
-        there with the Sump's key."""
+        there with the Sump's key; its ID `id_for` of the source's
+        (FEAT-000097 decision 14)."""
         stream = parse_target(body.get("target"), body.get("port", 22))
+        if id_for is not None:
+            stream = replace(stream, id=id_for(stream.id))
         transport = self._plugin.ssh_transport(stream)
         try:
             async with asyncio.timeout(ADD_TIMEOUT_S):

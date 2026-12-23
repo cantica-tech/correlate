@@ -386,7 +386,7 @@ async def test_the_summary_says_whether_the_caller_is_alone(sump) -> None:
 async def test_a_user_leaves_with_their_streams_and_sessions(sump) -> None:
     """FR-000369-sJpO9KMY: leaving removes the streams the user made and their
     keys, ends their sessions, and leaves everyone else's alone."""
-    from correlate_sump.streams import StreamDef
+    from correlate_sump.streams import Followed, StreamDef
 
     app, key, _ = sump
     async with app.router.lifespan_context(app):
@@ -395,11 +395,14 @@ async def test_a_user_leaves_with_their_streams_and_sessions(sump) -> None:
         store = app.state.streams.store()
         store.add(StreamDef("ssh:bob@h1:22", "ssh", "bob", "h1"), created_by="bob")
         store.add(StreamDef("ssh:alice@h2:22", "ssh", "alice", "h2"), created_by="alice")
+        store.set_followed("self", Followed(["web"], []), "bob")
         bob = (await log_in(app, "bob", bob_key)).json()["token"]
         left = await send(app, "DELETE", "/users/me", bob)
         assert left.status_code == 200, left.text
         assert left.json() == {"owner": "alice", "new_owner": None}
         assert [s.id for s in store.streams()] == ["ssh:alice@h2:22"]
+        # Their set of "self" goes too (FR-000372-sJpO9KMY).
+        assert store.followed("self", "bob").containers == []
         assert app.state.users.keys("bob") == []
         assert (await send(app, "GET", "/plugins", bob)).status_code == 401
         assert (await log_in(app, "bob", bob_key)).status_code == 401

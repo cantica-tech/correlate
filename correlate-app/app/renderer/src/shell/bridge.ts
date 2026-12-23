@@ -157,12 +157,11 @@ export interface TemplateFollowed {
 
 /** A template's data stream (FEAT-000096-sJpO9KMY): its key never held. */
 export type TemplateStream =
-  | { kind: "ssh"; target: string; port: number; private: boolean; followed: TemplateFollowed }
+  | { kind: "ssh"; target: string; port: number; followed: TemplateFollowed }
   | {
       kind: "logsump";
       url: string;
       dockerHost: string;
-      private: boolean;
       followed: TemplateFollowed;
     };
 

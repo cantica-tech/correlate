@@ -361,6 +361,13 @@ async def test_a_stream_is_made_from_its_catalog_and_its_key_kept_owner_only(
     fake.keys["other"] = ["prod"]
     await kind.create({"url": URL, "api_key": "other", "docker_host": "prod"})
     assert (store.get(stream.id) or {})["api_key"] == KEY
+    # Another user's add of that host: a stream of their own, with their key
+    # (FEAT-000097 decision 14).
+    theirs = await kind.create(
+        {"url": URL, "api_key": "other", "docker_host": "prod"}, lambda base: f"{base}~bob"
+    )
+    assert theirs.id == "logsump:prod@logs.lab:8080~bob"
+    assert (store.get(theirs.id) or {})["api_key"] == "other"
     targets = await kind.targets(stream)
     assert [t["name"] for t in targets["containers"]] == ["db"]
     kind.removed(stream)

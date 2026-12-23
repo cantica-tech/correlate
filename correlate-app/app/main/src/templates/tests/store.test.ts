@@ -44,6 +44,13 @@ describe("TEST-000363-sJpO9KMY: templates.yaml", () => {
     expect(value(store.list())).toEqual([saved]);
   });
 
+  it("still reads a template saved with Private on its streams (REQ-000120-sJpO9KMY)", () => {
+    const saved = value(store.add(sample()));
+    const old = { ...saved, streams: saved.streams.map((s) => ({ ...s, private: true })) };
+    writeFileSync(file, `${JSON.stringify({ version: 1, templates: [old] })}\n`);
+    expect(value(store.list()).map((t) => t.name)).toEqual([saved.name]);
+  });
+
   it("lists by name", () => {
     value(store.add(sample("web")));
     value(store.add(sample("api")));

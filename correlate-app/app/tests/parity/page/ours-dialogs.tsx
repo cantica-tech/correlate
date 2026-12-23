@@ -49,7 +49,6 @@ const TEMPLATE: SumpTemplate = {
       kind: "ssh",
       target: "ops@db1",
       port: 22,
-      private: false,
       followed: { containers: ["pg"], services: [] },
     },
   ],

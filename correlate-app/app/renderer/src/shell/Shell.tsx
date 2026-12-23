@@ -91,6 +91,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [statusBar, setStatusBar] = useState(true);
   const [live, setLive] = useState<LiveSettings | null>(null);
   const [streams, setStreams] = useState<"new" | "edit" | null>(null);
+  /** The stream Edit Data Streams… opens on, from a stream node's menu (FR-000374-sJpO9KMY). */
+  const [streamsOn, setStreamsOn] = useState<string | null>(null);
   /** Remove Data Stream… open, and the stream it was asked for, if any. */
   const [removing, setRemoving] = useState<false | { stream?: string }>(false);
   const [promoting, setPromoting] = useState(false);
@@ -581,7 +583,10 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "take-snapshot")
         setChartCommand((c) => ({ kind: "snapshot", seq: (c?.seq ?? 0) + 1 }));
       if (name === "new-data-stream") setStreams("new");
-      if (name === "edit-data-streams") setStreams("edit");
+      if (name === "edit-data-streams") {
+        setStreamsOn(target.stream ?? null);
+        setStreams("edit");
+      }
       if (name === "remove-data-stream") setRemoving({ stream: target.stream });
       if (name === "promote-data-stream") setPromoting(true);
       if (name === "create-event" || name === "edit-events" || name === "edit-event")
@@ -948,8 +953,10 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       <StreamsDialog
         bridge={bridge}
         mode={streams}
+        stream={streamsOn}
         onClose={() => {
           setStreams(null);
+          setStreamsOn(null);
           streamsChanged();
         }}
       />

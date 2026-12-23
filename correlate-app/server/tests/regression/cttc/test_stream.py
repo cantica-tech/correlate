@@ -95,7 +95,7 @@ async def test_cttc_bug_000028_relaunch_replays_every_historical_set_request(
         Followed(["web"], ["api"]),
         Followed(["db"], []),
     ):
-        plugin.store().set_followed("self", followed)
+        plugin.store().set_followed("self", followed, "ann")
     plugin.store().set_followed(lab.id, Followed(["queue"], []))
     await stopped(task)
 
@@ -160,7 +160,7 @@ async def test_cttc_bug_000030_removing_an_inactive_but_connected_docker_host_le
     plugin, task = await started(tmp_path)
     lab = plugin.store().add(parse_target("ops@lab", 22))
     plugin.store().set_followed(lab.id, Followed(["web"], []))
-    plugin.store().set_followed("self", Followed(["db"], []))
+    plugin.store().set_followed("self", Followed(["db"], []), "ann")
     assert plugin.collection is not None
     plugin.collection.apply(lab.id, plugin.store().followed(lab.id))
     plugin.collection.apply("self", plugin.store().followed("self"))
