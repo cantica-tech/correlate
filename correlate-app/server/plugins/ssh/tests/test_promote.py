@@ -9,7 +9,9 @@ import base64
 import hashlib
 import json
 import re
+import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,6 +24,7 @@ from sump_plugin_ssh.promote import (
     free_ports,
     parent_id,
     provision_secondary,
+    take_down_script,
     used_ports,
 )
 
@@ -349,3 +352,68 @@ async def test_TEST_000320_the_parent_marker_is_written_before_any_restart() -> 
     restart = next(i for i, s in enumerate(shell.scripts) if "restart sump" in s)
     assert write < restart
     assert write < next(i for i, s in enumerate(shell.scripts) if "streams.json" in s)
+
+
+# --- BUG-000119-sJpO9KMY: a sub-Sump's uninstall removes its image ---------------
+
+FAKE_DOCKER = """#!/bin/sh
+echo "$*" >> "$LOG"
+case "$*" in
+  "ps -a --filter label=com.docker.compose.project="*)
+    [ -z "$GONE" ] && printf 'img:1\\nimg:1\\n' ;;
+  "compose "*) exit "${DOWN_EXIT:-0}" ;;
+  "ps -aq --filter ancestor=img:1") [ -n "$IN_USE" ] && echo 0123abcd ;;
+esac
+exit 0
+"""
+
+
+def take_down(tmp_path: Path, *, compose_file: bool = True, **env: str) -> tuple[int, list[str]]:
+    """Run the take-down script against a stub `docker`; its exit code and
+    the docker commands it ran."""
+    docker = tmp_path / "docker"
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(0o755)
+    folder = tmp_path / "child"
+    folder.mkdir(exist_ok=True)
+    if compose_file:
+        (folder / "docker-compose.yml").write_text("services: {}\n")
+    log = tmp_path / "log"
+    log.write_text("")
+    compose = f"{docker} compose -f {folder}/docker-compose.yml -p sub-p"
+    script = take_down_script(str(docker), compose, str(folder), "sub-p")
+    done = subprocess.run(
+        ["sh", "-c", script], env={"LOG": str(log), "PATH": "/usr/bin:/bin", **env}
+    )
+    return done.returncode, log.read_text().splitlines()
+
+
+def test_the_take_down_removes_the_image_its_containers_ran(tmp_path: Path) -> None:
+    code, ran = take_down(tmp_path)
+    assert code == 0
+    assert [r for r in ran if r.startswith(("compose", "image"))] == [
+        f"compose -f {tmp_path}/child/docker-compose.yml -p sub-p down -v",
+        "image rm img:1",
+    ]
+
+
+def test_the_take_down_keeps_an_image_another_container_runs(tmp_path: Path) -> None:
+    code, ran = take_down(tmp_path, IN_USE="1")
+    assert code == 0
+    assert "ps -aq --filter ancestor=img:1" in ran
+    assert not any(r.startswith("image rm") for r in ran)
+
+
+def test_the_take_down_stops_when_down_fails(tmp_path: Path) -> None:
+    code, ran = take_down(tmp_path, DOWN_EXIT="3")
+    assert code == 3
+    assert not any(r.startswith(("image rm", "ps -aq")) for r in ran)
+
+
+def test_the_take_down_without_its_compose_file(tmp_path: Path) -> None:
+    code, ran = take_down(tmp_path, compose_file=False)
+    assert code == 0
+    assert "compose -p sub-p down -v" in ran and "image rm img:1" in ran
+    code, ran = take_down(tmp_path, compose_file=False, GONE="1")
+    assert code == 0  # nothing left: no failure
+    assert not any(r.startswith(("compose", "image")) for r in ran)

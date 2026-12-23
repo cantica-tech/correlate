@@ -275,10 +275,13 @@ def _down(folder: str, project: str) -> str:
     or by project name once its compose file is gone (safe to run again)."""
     docker = "sudo -n docker"
     return (
+        f"imgs=$({docker} ps -a --filter label=com.docker.compose.project={project} "
+        "--format '{{.Image}}' | sort -u); "
         f"if [ -f {folder}/docker-compose.yml ]; then {docker} compose -f "
-        f"{folder}/docker-compose.yml -p {project} down -v --rmi local; "
-        f'elif [ -n "$({docker} ps -aq --filter label=com.docker.compose.project={project})" ]; '
-        f"then {docker} compose -p {project} down -v --rmi local; fi"
+        f"{folder}/docker-compose.yml -p {project} down -v; "
+        f'elif [ -n "$imgs" ]; then {docker} compose -p {project} down -v; fi || exit; '
+        f'for i in $imgs; do [ -n "$({docker} ps -aq --filter ancestor=$i)" ] || '
+        f"{docker} image rm $i >/dev/null 2>&1 || true; done"
     )
 
 
@@ -578,8 +581,9 @@ async def test_TEST_000321_a_secondary_from_before_reads_with_its_old_place(env:
 
 
 async def test_TEST_000322_uninstalls_and_collects_the_stream_again(env: Env) -> None:
-    """TEST-000322-sJpO9KMY: `down -v --rmi local` in the child's own folder
-    and project, then its folder removed; forgotten, its forward closed,
+    """TEST-000322-sJpO9KMY: `down -v` in the child's own folder and
+    project, its image removed unless another container runs it
+    (BUG-000119-sJpO9KMY), then its folder removed; forgotten, its forward closed,
     its fetched records dropped, and its followed set collected here again."""
     sid = await _add_stream(env)
     await env.client.put(f"/streams/{sid}/followed", json={"containers": ["web", "db"]})

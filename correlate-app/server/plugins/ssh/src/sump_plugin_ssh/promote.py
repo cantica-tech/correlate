@@ -475,22 +475,34 @@ async def _container_remains(shell: ShellLike, compose: str) -> bool:
     return left.returncode != 0 or bool(str(left.stdout).strip())
 
 
+def take_down_script(docker: str, compose: str, folder: str, project: str) -> str:
+    """The script taking a child down with its data volume and its image
+    (br-SUMP-000004, BUG-000119-sJpO9KMY): the images its containers run are
+    noted first, then each is removed unless another container on the host
+    still runs it (another Sump's, br-FED-000008). Without its compose file,
+    what is left of its project is taken down by name; nothing left is no
+    failure."""
+    return (
+        f"imgs=$({docker} ps -a --filter label=com.docker.compose.project={project} "
+        f"--format '{{{{.Image}}}}' | sort -u); "
+        f"if [ -f {folder}/docker-compose.yml ]; then {compose} down -v; "
+        f'elif [ -n "$imgs" ]; then {docker} compose -p {project} down -v; fi || exit; '
+        f"for i in $imgs; do "
+        f'[ -n "$({docker} ps -aq --filter ancestor=$i)" ] || '
+        f"{docker} image rm $i >/dev/null 2>&1 || true; done"
+    )
+
+
 async def uninstall_child(shell: ShellLike, *, folder: str, project: str) -> None:
     """Take a child down in its own folder and compose project, its data
-    volume and local images with it, then remove the folder (FR-000322,
-    br-FED-000008, br-SUMP-000004). Safe to run again (FR-000337): without
-    its compose file, what is left of its project is taken down by name,
-    and nothing left is no failure. Raises `UninstallError`, saying whether
-    the child's container is still there."""
+    volume and its image with it (`take_down_script`), then remove the
+    folder (FR-000322, br-FED-000008, br-SUMP-000004). Safe to run again
+    (FR-000337). Raises `UninstallError`, saying whether the child's
+    container is still there."""
     docker, compose = await _compose(shell, folder, project)
     try:
         await _must(
-            shell,
-            "take the sub-Sump down",
-            f"if [ -f {folder}/docker-compose.yml ]; then {compose} down -v --rmi local; "
-            f'elif [ -n "$({docker} ps -aq '
-            f'--filter label=com.docker.compose.project={project})" ]; '
-            f"then {docker} compose -p {project} down -v --rmi local; fi",
+            shell, "take the sub-Sump down", take_down_script(docker, compose, folder, project)
         )
         await _must(shell, "remove its folder", f"rm -rf {folder}")
     except PromoteError as exc:
