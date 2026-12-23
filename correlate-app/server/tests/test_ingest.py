@@ -1,6 +1,7 @@
 """Ingestion (REQ-000004-sJpO9KMY Requirement 1): br-RECORD-000001-sJpO9KMY
 (validation), br-RECORD-000002-sJpO9KMY (one stream per source and kind) and
-br-RECORD-000004-sJpO9KMY (bounded streams)."""
+br-RECORD-000004-sJpO9KMY (bounded streams) and br-RECORD-000005-sJpO9KMY
+(a message written as several lines is one record)."""
 
 import asyncio
 import json
@@ -10,6 +11,7 @@ import pytest
 
 from correlate_sump.ingest import (
     DEFAULT_MAXLEN,
+    JOIN_HOLD_S,
     IngestAdapter,
     handle_connection,
     maxlen_from_env,
@@ -178,3 +180,84 @@ def test_server_listens_on_loopback_by_default() -> None:
     import inspect
 
     assert inspect.signature(run_ingest_server).parameters["host"].default == "127.0.0.1"
+
+
+# --- br-RECORD-000005-sJpO9KMY: the lines of one write are one record ------------
+
+
+def line(text: str, micros: int, *, source: str = "s/web", stream: str = "stderr") -> bytes:
+    """A log line as a collector makes it: `micros` after 10:00:00."""
+    ts = f"2026-12-23T10:00:00.{micros:06d}+00:00"
+    return json.dumps(
+        {"kind": "log", "source": source, "ts": ts, "stream": stream, "text": text}
+    ).encode()
+
+
+async def stored(redis_client, source: str = "s/web") -> list[dict]:
+    """The log records stored for `source`, oldest first."""
+    entries = await redis_client.xrange(stream_key(source, "log"))
+    return [json.loads(fields[b"json"]) for _, fields in entries]
+
+
+TRACEBACK = [
+    "2026-12-23 10:00:00,000 ERROR    [app] Unhandled exception",
+    "Traceback (most recent call last):",
+    '  File "app.py", line 1, in run',
+    "ValueError: bad",
+]
+
+
+async def test_the_lines_of_one_write_are_one_record_with_the_first_time(redis_client) -> None:
+    adapter = IngestAdapter(redis_client, hold=JOIN_HOLD_S)
+    for i, text in enumerate(TRACEBACK):
+        assert await adapter.ingest(line(text, 100 + i * 50))
+    assert await stored(redis_client) == []  # held for further lines
+    await adapter.flush()
+    [joined] = await stored(redis_client)
+    assert joined["text"] == "\n".join(TRACEBACK)
+    assert joined["ts"] == "2026-12-23T10:00:00.000100+00:00"
+    assert joined["stream"] == "stderr"
+
+
+async def test_a_line_1_ms_later_another_stream_or_source_starts_a_new_record(
+    redis_client,
+) -> None:
+    adapter = IngestAdapter(redis_client, hold=JOIN_HOLD_S)
+    await adapter.ingest(line("first", 0))
+    await adapter.ingest(line("1 ms later", 1000))  # not within 1 ms
+    await adapter.ingest(line("other stream", 1100, stream="stdout"))
+    await adapter.ingest(line("other source", 1150, source="s/db"))
+    await adapter.ingest(line("goes on", 1200, stream="stdout"))
+    await adapter.flush()
+    assert [r["text"] for r in await stored(redis_client)] == [
+        "first",
+        "1 ms later",
+        "other stream\ngoes on",
+    ]
+    assert [r["text"] for r in await stored(redis_client, "s/db")] == ["other source"]
+
+
+async def test_a_lone_line_is_stored_unchanged_once_its_hold_ends(redis_client) -> None:
+    adapter = IngestAdapter(redis_client, hold=0.01)
+    raw = line("alone", 0)
+    await adapter.ingest(raw)
+    await asyncio.sleep(0.1)
+    entries = await redis_client.xrange(stream_key("s/web", "log"))
+    assert [fields[b"json"] for _, fields in entries] == [raw]
+
+
+async def test_a_metric_or_a_replicated_record_is_stored_at_once(redis_client) -> None:
+    adapter = IngestAdapter(redis_client, hold=JOIN_HOLD_S)
+    await adapter.ingest(record(kind="metric", source="s/web"))
+    await adapter.ingest(line("from a child", 0), extra={"child_entry": "1-0"})
+    assert await redis_client.xlen(stream_key("s/web", "metric")) == 1
+    assert [r["text"] for r in await stored(redis_client)] == ["from a child"]
+    await adapter.ingest(line("its next line", 10), extra={"child_entry": "2-0"})
+    assert [r["text"] for r in await stored(redis_client)] == ["from a child", "its next line"]
+
+
+async def test_without_a_hold_each_line_is_its_own_record(redis_client) -> None:
+    adapter = IngestAdapter(redis_client)
+    for i, text in enumerate(TRACEBACK):
+        await adapter.ingest(line(text, i))
+    assert len(await stored(redis_client)) == len(TRACEBACK)

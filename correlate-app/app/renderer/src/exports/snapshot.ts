@@ -45,11 +45,18 @@ export interface SnapshotSeries {
 }
 
 /** One time's values and log lines. */
+/** A log row of a snapshot; `cont`: a record's further line (br-RECORD-000005-sJpO9KMY). */
+export interface SnapshotLogRow {
+  ts: number;
+  text: string;
+  cont?: boolean;
+}
+
 export interface SnapshotSlice {
   label: string;
   t: number;
   services: SnapshotSeries[];
-  logs: { source: string; rows: { ts: number; text: string }[] }[];
+  logs: { source: string; rows: SnapshotLogRow[] }[];
 }
 
 /** What the dialog asks for. */
@@ -142,7 +149,7 @@ async function linesAt(
   source: string,
   t: number,
   context: number,
-): Promise<{ ts: number; text: string }[]> {
+): Promise<SnapshotLogRow[]> {
   const near = await nearestRow(scope.request, source, scope.view, "oldest", t);
   if (!near.ok || near.index === null) return [];
   const reply = await scope.request({
@@ -158,8 +165,22 @@ async function linesAt(
     },
   });
   if (!reply.ok) return [];
-  const rows = (reply.value as { rows?: { ts: string; text: string }[] }).rows ?? [];
-  return rows.map((r) => ({ ts: Date.parse(r.ts), text: String(r.text ?? "") }));
+  const rows =
+    (reply.value as { rows?: { ts: string; text: string; cont?: boolean }[] }).rows ?? [];
+  return rows.map((r) => ({
+    ts: Date.parse(r.ts),
+    text: String(r.text ?? ""),
+    ...(r.cont ? { cont: true } : {}),
+  }));
+}
+
+/**
+ * A snapshot's log row as a line: its time, then its text; a record's
+ * further line (`cont`, br-RECORD-000005-sJpO9KMY) with blanks for its time.
+ */
+export function logLine(r: SnapshotLogRow): string {
+  const time = clock(r.ts);
+  return `${r.cont ? " ".repeat(time.length) : time}  ${r.text}`;
 }
 
 /** One slice at `t` (cttc's `computeSlice`): the host first, then the containers by name. */
@@ -285,7 +306,7 @@ export function snapshotToText(snap: Snapshot): string {
     for (const l of slice.logs) {
       lines.push("");
       lines.push(`[${l.source}]`);
-      for (const r of l.rows) lines.push(`  ${clock(r.ts)}  ${r.text.split("\n")[0]}`);
+      for (const r of l.rows) lines.push(`  ${logLine(r)}`);
     }
   }
   return lines.join("\n");

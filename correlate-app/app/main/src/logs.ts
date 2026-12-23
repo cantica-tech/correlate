@@ -7,7 +7,9 @@
  *   (REQ-000032-sJpO9KMY), kept in the settings file under `logs`.
  * - `logs:export`: Export .log. The save dialog comes first; only once a file
  *   is chosen are the container's rows over the view fetched, page by page
- *   through the window's Sump, and written as `time text` lines, owner-only.
+ *   through the window's Sump, and written as `time text` lines, owner-only;
+ *   a record's further lines (br-RECORD-000005-sJpO9KMY) with blanks for
+ *   the time.
  *   Cancelling fetches nothing.
  */
 import { chmod, writeFile } from "node:fs/promises";
@@ -161,8 +163,13 @@ export async function exportLog(
       file: m.file,
     });
     if (!reply.ok) return { ok: false, message: `could not read the logs: ${reply.error.message}` };
-    const page = reply.value as { total: number; rows: { ts: string; text: string }[] };
-    for (const row of page.rows) lines.push(`${row.ts} ${row.text}`);
+    const page = reply.value as {
+      total: number;
+      rows: { ts: string; text: string; cont?: boolean }[];
+    };
+    // A record's further line (br-RECORD-000005-sJpO9KMY): blanks for its time.
+    for (const row of page.rows)
+      lines.push(`${row.cont ? " ".repeat(row.ts.length) : row.ts} ${row.text}`);
     offset += page.rows.length;
     if (page.rows.length === 0 || offset >= page.total || offset >= EXPORT_MAX_ROWS) break;
   }

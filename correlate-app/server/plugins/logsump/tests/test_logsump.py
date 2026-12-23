@@ -432,6 +432,9 @@ async def test_a_log_sump_stream_in_the_sump_never_shows_its_key(
             at = T0 + timedelta(seconds=2)
             fake.arrive(at, log("web", at, 1, "GET /api 200"))
             await plugin.poll(app.state.adapter.ingest, now=T0 + timedelta(seconds=5))
+            # The Sump holds a log line a moment for further lines
+            # (br-RECORD-000005-sJpO9KMY): stored now rather than waited for.
+            await app.state.adapter.flush()
             params = {
                 "source": f"{sid}/web",
                 "from": T0.isoformat(),

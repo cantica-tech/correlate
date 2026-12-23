@@ -17,10 +17,15 @@ export const PAGE = 200;
 export const RETRY_FIRST_MS = 1_000;
 export const RETRY_MAX_MS = 30_000;
 
-/** One log row, as the Sump gives it. */
+/**
+ * One log row, as the Sump gives it: a line of a record. A record written as
+ * several lines (br-RECORD-000005-sJpO9KMY) is a row per line, its further
+ * lines `cont`, shown without their time.
+ */
 export interface LogRow {
   ts: string;
   text: string;
+  cont?: boolean;
   [field: string]: unknown;
 }
 

@@ -73,3 +73,8 @@ pre.snapshot-body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* ours: a snapshot's log rows (br-RECORD-000005-sJpO9KMY): a record's
+   further lines line up under its first, their time's room kept blank. */
+.snapshot-log-row {
+  white-space: pre;
+}

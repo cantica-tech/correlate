@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { answer } from "../answers.js";
-import { manifestHash, readCttcArchive } from "../archive.js";
+import { type FileData, manifestHash, readCttcArchive } from "../archive.js";
 import {
   ANALYSIS_CLOSE_CHANNEL,
   ANALYSIS_LIST_CHANNEL,
@@ -374,5 +374,79 @@ describe("REQ-000034-sJpO9KMY: a window's open files", () => {
     expect(await handlers.get(ANALYSIS_CLOSE_CHANNEL)?.(event)).toEqual({ ok: true });
     expect(files.get(1)).toBeUndefined();
     expect(files.list(1).files).toHaveLength(2);
+  });
+});
+
+describe("BUG-000117-sJpO9KMY: a file's row of several lines", () => {
+  // br-RECORD-000005-sJpO9KMY: a row per line, as the Sump gives them.
+  const T = Date.UTC(2026, 11, 23, 14, 0, 0);
+  const file: FileData = {
+    label: "run",
+    path: "/data/run.cttc-record",
+    from: T,
+    to: T + 60_000,
+    stats: new Map(),
+    host: [],
+    hostName: null,
+    logs: new Map([
+      [
+        "web",
+        [
+          { ts: T + 1000, text: "before" },
+          { ts: T + 2000, text: "boom\nTraceback\nValueError: bad" },
+          { ts: T + 3000, text: "after" },
+        ],
+      ],
+    ]),
+    containers: ["web"],
+    warnings: [],
+  };
+  const q = {
+    source: "file/web",
+    from: new Date(T).toISOString(),
+    to: new Date(T + 60_000).toISOString(),
+  };
+  const get = (p: string, query: Record<string, string | number> = {}) =>
+    answer(file, { method: "GET", path: p, query: { ...q, ...query } });
+  const iso = (ms: number) => new Date(T + ms).toISOString();
+
+  it("is a row per line, its further lines cont, in either order", () => {
+    expect(get("/records/logs", { order: "oldest" })).toEqual({
+      ok: true,
+      value: {
+        total: 5,
+        offset: 0,
+        rows: [
+          { ts: iso(1000), text: "before" },
+          { ts: iso(2000), text: "boom" },
+          { ts: iso(2000), text: "Traceback", cont: true },
+          { ts: iso(2000), text: "ValueError: bad", cont: true },
+          { ts: iso(3000), text: "after" },
+        ],
+      },
+    });
+    const newest = get("/records/logs") as { value: { rows: { text: string }[] } };
+    expect(newest.value.rows.map((r) => r.text)).toEqual([
+      "after",
+      "boom",
+      "Traceback",
+      "ValueError: bad",
+      "before",
+    ]);
+  });
+
+  it("finds and places lines, and counts the row once", () => {
+    expect(get("/records/logs/find", { order: "oldest", q: "valueerror" })).toEqual({
+      ok: true,
+      value: { index: 3, total: 5 },
+    });
+    expect(get("/records/logs/at", { order: "oldest", t: iso(2000) })).toEqual({
+      ok: true,
+      value: { index: 1, total: 5 },
+    });
+    expect(get("/records/density", { buckets: 1 })).toEqual({
+      ok: true,
+      value: { buckets: 1, counts: [3], total: 3 },
+    });
   });
 });

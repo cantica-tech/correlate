@@ -4,10 +4,12 @@
  * around the time, a panorama, cttc's text.
  */
 import { describe, expect, it } from "vitest";
+import { clock } from "../../logs/api.js";
 import type { SumpRequester } from "../../shell/bridge.js";
 import {
   fmtBytes,
   lastSample,
+  logLine,
   type SnapshotScope,
   snapshotName,
   snapshotToText,
@@ -165,5 +167,15 @@ describe("cttc's snapshot text", () => {
       "3.0 MB/s",
       "4.0 GB/s",
     ]);
+  });
+});
+
+describe("BUG-000117-sJpO9KMY: a snapshot's record of several lines", () => {
+  it("shows its time once, its further lines under the first", () => {
+    const time = clock(T);
+    expect(logLine({ ts: T, text: "ERROR boom" })).toBe(`${time}  ERROR boom`);
+    expect(logLine({ ts: T, text: '  File "app.py"', cont: true })).toBe(
+      `${" ".repeat(time.length)}    File "app.py"`,
+    );
   });
 });

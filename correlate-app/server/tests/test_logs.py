@@ -147,3 +147,52 @@ async def test_the_routes_answer_behind_the_session() -> None:
             assert near.json() == {"index": 7, "total": 10}
             bad = await client.get("/records/logs", params={**span, "limit": 0}, headers=auth)
             assert bad.status_code == 422
+
+
+async def traceback_logs() -> fakeredis.aioredis.FakeRedis:
+    """`self/web`: "before" at 0 s, a record of three lines at 1 s, "after" at 2 s
+    (br-RECORD-000005-sJpO9KMY)."""
+    redis = fakeredis.aioredis.FakeRedis()
+    for t, text in ((0, "before"), (1, "boom\nTraceback\nValueError: bad"), (2, "after")):
+        record = {"kind": "log", "source": "self/web", "ts": at(t).isoformat(), "text": text}
+        await redis.xadd(stream_key("self/web", "log"), {"json": json.dumps(record)})
+    return redis
+
+
+async def test_a_record_of_several_lines_is_a_row_per_line_in_either_order() -> None:
+    redis = await traceback_logs()
+    oldest = await log_page(
+        redis, "self/web", start=at(0), end=at(60), offset=0, limit=10, order="oldest"
+    )
+    assert oldest["total"] == 5
+    assert [(r["text"], r.get("cont", False)) for r in oldest["rows"]] == [
+        ("before", False),
+        ("boom", False),
+        ("Traceback", True),
+        ("ValueError: bad", True),
+        ("after", False),
+    ]
+    assert {r["ts"] for r in oldest["rows"][1:4]} == {at(1).isoformat()}
+    assert oldest["rows"][1]["kind"] == "log"  # the first line keeps the record's fields
+    newest = await log_page(redis, "self/web", start=at(0), end=at(60), offset=0, limit=10)
+    assert [r["text"] for r in newest["rows"]] == [
+        "after",
+        "boom",
+        "Traceback",
+        "ValueError: bad",
+        "before",
+    ]
+
+
+async def test_search_and_the_nearest_row_count_lines() -> None:
+    redis = await traceback_logs()
+    found = await find_row(
+        redis, "self/web", start=at(0), end=at(60), order="oldest", q="valueerror", from_index=-1
+    )
+    assert found == {"index": 3, "total": 5}
+    near = await nearest_row(redis, "self/web", start=at(0), end=at(60), order="oldest", t=at(1))
+    assert near == {"index": 1, "total": 5}  # the record's first line
+    newest = await nearest_row(redis, "self/web", t=at(1), start=at(0), end=at(60))
+    assert newest == {"index": 1, "total": 5}
+    density = await log_density(redis, "self/web", start=at(0), end=at(3), buckets=3)
+    assert density["counts"] == [1, 1, 1]  # records, not lines

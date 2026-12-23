@@ -22,7 +22,7 @@ import { Icon } from "../icons/Icon.js";
 import type { SumpRequester } from "../shell/bridge.js";
 import { useRemembered, useTabMemory } from "../shell/tabMemory.js";
 import { clock, findRow, levelOf, nearestRow, type Order, pageFetcher } from "./api.js";
-import { PAGE, PageCache } from "./pages.js";
+import { type LogRow, PAGE, PageCache } from "./pages.js";
 
 /** A row's height: cttc's `ROWH`. */
 export const ROW_HEIGHT = 22;
@@ -203,6 +203,17 @@ export function LogPanel({
     onRowClick?.(ts);
   };
 
+  /** The first line of row `i`'s record, as far back as it is loaded. */
+  const leadOf = (i: number, row: LogRow): LogRow => {
+    let lead = row;
+    for (let k = i - 1; lead.cont && k >= 0; k--) {
+      const before = cache.row(k);
+      if (!before) break;
+      lead = before;
+    }
+    return lead;
+  };
+
   const needle = query.toLowerCase();
   const rows = [];
   let previousHl = false;
@@ -216,7 +227,8 @@ export function LogPanel({
     const hl = isHighlighted(ts, cursorT, windowMs);
     const next = hl && i < i1 ? cache.row(i + 1) : undefined;
     const nextHl = next ? isHighlighted(Date.parse(next.ts), cursorT, windowMs) : false;
-    const level = levelOf(row.text);
+    // A record's further line is of its first line's level.
+    const level = levelOf(leadOf(i, row).text);
     const classes = [
       "log-row",
       hl ? (cursorLive ? "hl-live" : "hl") : "",
@@ -245,8 +257,8 @@ export function LogPanel({
         }}
         title={`${new Date(ts).toISOString()}\n${row.text}\n(click to set the cursor here)`}
       >
-        <span className="ts">{clock(ts)}</span>
-        {row.text.split("\n")[0]}
+        <span className={row.cont ? "ts ts-cont" : "ts"}>{clock(ts)}</span>
+        {row.text}
       </div>,
     );
   }

@@ -2021,6 +2021,14 @@ body.controls-right #host-head .panel-head-right {
   border-left-color: var(--warning);
 }
 
+/* logs/logs.css: ours: a record written as several lines (br-RECORD-000005-sJpO9KMY) is a */
+.log-row {
+  white-space: pre;
+}
+.log-row .ts.ts-cont {
+  visibility: hidden;
+}
+
 /* components/components.css: cttc style.css:1601-1611 */
 dialog {
   background: var(--surface-1);
@@ -2293,6 +2301,11 @@ pre.snapshot-body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* exports/exports.css: ours: a snapshot's log rows (br-RECORD-000005-sJpO9KMY): a record's */
+.snapshot-log-row {
+  white-space: pre;
 }
 
 /* shell/shell.css: cttc style.css:1805-1805 */

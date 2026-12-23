@@ -171,18 +171,40 @@ function rows(file: FileData, q: Record<string, unknown>): LogRow[] {
   return order === "newest" ? inRange.reverse() : inRange;
 }
 
+/** A panel's row: a log row, or a further line of one (`cont`). */
+type LineRow = LogRow & { cont?: true };
+
+/**
+ * `all` as the Sump's panels get them (br-RECORD-000005-sJpO9KMY): a row per
+ * line of each row's text, in reading order whatever the rows' order, the
+ * further lines `cont` with their row's time.
+ */
+function lines(all: LogRow[]): LineRow[] {
+  const out: LineRow[] = [];
+  for (const r of all) {
+    const [first = "", ...rest] = r.text.split("\n");
+    out.push(rest.length ? { ts: r.ts, text: first } : r);
+    for (const text of rest) out.push({ ts: r.ts, text, cont: true });
+  }
+  return out;
+}
+
 /** A row as the Sump gives it. */
-const shown = (r: LogRow) => ({ ts: new Date(r.ts).toISOString(), text: r.text });
+const shown = (r: LineRow) => ({
+  ts: new Date(r.ts).toISOString(),
+  text: r.text,
+  ...(r.cont ? { cont: true } : {}),
+});
 
 function logPage(file: FileData, q: Record<string, unknown>) {
-  const all = rows(file, q);
+  const all = lines(rows(file, q));
   const offset = whole(q.offset ?? 0, 0, Number.MAX_SAFE_INTEGER, "offset");
   const limit = whole(q.limit ?? 200, 1, 1000, "limit");
   return { total: all.length, offset, rows: all.slice(offset, offset + limit).map(shown) };
 }
 
 function findRow(file: FileData, q: Record<string, unknown>) {
-  const all = rows(file, q);
+  const all = lines(rows(file, q));
   const needle = String(q.q ?? "").toLowerCase();
   if (!needle || needle.length > 200) throw new Error("q is 1 to 200 characters");
   const from = Number(q.from_index ?? -1);
@@ -201,7 +223,8 @@ function findRow(file: FileData, q: Record<string, unknown>) {
 }
 
 function nearestRow(file: FileData, q: Record<string, unknown>) {
-  const all = rows(file, q);
+  // A row's lines share its time: the earlier index is its first line.
+  const all = lines(rows(file, q));
   const t = Date.parse(String(q.t));
   if (!Number.isFinite(t)) throw new Error("t is a time");
   let best: number | null = null;

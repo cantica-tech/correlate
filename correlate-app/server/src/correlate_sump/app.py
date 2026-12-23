@@ -56,6 +56,7 @@ from correlate_sump.identity import sump_identity
 from correlate_sump.ingest import (
     DEFAULT_HOST,
     DEFAULT_PORT,
+    JOIN_HOLD_S,
     IngestAdapter,
     maxlen_from_env,
     run_ingest_server,
@@ -257,7 +258,8 @@ def create_app(
     if plugin_manager is None:
         disabled, autoload_off = plugin_settings(env)
         plugin_manager = PluginManager(disabled=disabled, disable_autoload=autoload_off)
-    adapter = IngestAdapter(redis_client, maxlen=maxlen, metrics=SumpMetrics())
+    # A traceback's lines are one record (br-RECORD-000005-sJpO9KMY).
+    adapter = IngestAdapter(redis_client, maxlen=maxlen, metrics=SumpMetrics(), hold=JOIN_HOLD_S)
     plugin_manager.ingest_adapter = adapter
     users = UserStore(data_dir_from_env(env))
 
@@ -297,6 +299,8 @@ def create_app(
             await server.wait_closed()
         finally:
             await runtime.stop()
+            # What is held for further lines is stored before the Sump stops.
+            await adapter.flush()
 
     sessions = SessionStore(redis_client, idle_seconds, max_seconds)
     # The Sump's own recent lines, for Ship Logs when Docker cannot be read.

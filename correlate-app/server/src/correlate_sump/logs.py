@@ -4,6 +4,12 @@ their total, so a virtual list knows its height and fetches only the pages in
 view (cttc's panels paged by number); the next or previous row matching a
 search; the row nearest a time, for the cursor (REQ-000030-sJpO9KMY); and
 the rows' count per time bucket, for the event-density lanes.
+
+A record written as several lines (br-RECORD-000005-sJpO9KMY) is a row per
+line for the panels: its first line with its fields, then each further line
+with its time and `cont: true`, so a panel's fixed rows, pages, search and
+cursor count lines, and the panel leaves a `cont` row's time out. The lanes
+count records.
 """
 
 from __future__ import annotations
@@ -53,6 +59,28 @@ async def _rows(
     return [r[2] for r in rows]
 
 
+def _lines(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`records` as a panel's rows: one per line of each record's text, in
+    reading order whatever the records' order; the further lines `cont`."""
+    rows: list[dict[str, Any]] = []
+    for record in records:
+        text = record.get("text")
+        if not isinstance(text, str) or "\n" not in text:
+            rows.append(record)
+            continue
+        first, *rest = text.split("\n")
+        rows.append({**record, "text": first})
+        rows.extend({"ts": record["ts"], "text": line, "cont": True} for line in rest)
+    return rows
+
+
+async def _line_rows(
+    redis_client: RedisLike, source: str, start: datetime, end: datetime, order: str
+) -> list[dict[str, Any]]:
+    """Every log row of `source` in `[start, end]`, in `order`, a line each."""
+    return _lines(await _rows(redis_client, source, start, end, order))
+
+
 async def log_page(
     redis_client: RedisLike,
     source: str,
@@ -63,14 +91,15 @@ async def log_page(
     limit: int,
     order: str = "newest",
 ) -> dict[str, Any]:
-    """The rows at `[offset, offset + limit)` of `source`'s log in `order`, and the total."""
+    """The rows (lines) at `[offset, offset + limit)` of `source`'s log in
+    `order`, and their total."""
     _check_range(start, end)
     _check_order(order)
     if offset < 0:
         raise QueryError("offset is 0 or more")
     if not 1 <= limit <= MAX_PAGE:
         raise QueryError(f"limit must be between 1 and {MAX_PAGE}, got {limit}")
-    rows = await _rows(redis_client, source, start, end, order)
+    rows = await _line_rows(redis_client, source, start, end, order)
     return {"total": len(rows), "offset": offset, "rows": rows[offset : offset + limit]}
 
 
@@ -94,7 +123,7 @@ async def find_row(
     if not q or len(q) > MAX_QUERY:
         raise QueryError(f"q is 1 to {MAX_QUERY} characters")
     needle = q.lower()
-    rows = await _rows(redis_client, source, start, end, order)
+    rows = await _line_rows(redis_client, source, start, end, order)
     indexes = (
         range(from_index + 1, len(rows))
         if direction == "next"
@@ -122,7 +151,8 @@ async def nearest_row(
     _check_order(order)
     if t.tzinfo is None:
         raise QueryError("t needs a timezone")
-    rows = await _rows(redis_client, source, start, end, order)
+    # A record's lines share its time: the earlier index is its first line.
+    rows = await _line_rows(redis_client, source, start, end, order)
     best: int | None = None
     best_gap = 0.0
     for i, row in enumerate(rows):
@@ -135,7 +165,8 @@ async def nearest_row(
 async def log_density(
     redis_client: RedisLike, source: str, *, start: datetime, end: datetime, buckets: int
 ) -> dict[str, Any]:
-    """How many log rows of `source` fall in each of `buckets` over `[start, end]`."""
+    """How many log records of `source` fall in each of `buckets` over
+    `[start, end]` (a record of several lines counts once)."""
     _check_range(start, end)
     if not 1 <= buckets <= MAX_BUCKETS:
         raise QueryError(f"buckets must be between 1 and {MAX_BUCKETS}, got {buckets}")

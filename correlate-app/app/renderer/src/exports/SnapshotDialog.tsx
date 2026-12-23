@@ -7,10 +7,10 @@
  */
 import { Fragment, useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
-import { clock } from "../logs/api.js";
 import {
   cell,
   fmtIso,
+  logLine,
   panoramaWords,
   type Snapshot,
   type SnapshotOptions,
@@ -243,7 +243,7 @@ function SliceView({ slice, headed }: { slice: Snapshot["slices"][number]; heade
           {l.rows.map((r, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: rows are a fixed list for this slice.
             <div className="snapshot-log-row" key={i}>
-              {`${clock(r.ts)}  ${r.text.split("\n")[0]}`}
+              {logLine(r)}
             </div>
           ))}
         </Fragment>

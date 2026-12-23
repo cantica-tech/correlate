@@ -203,3 +203,12 @@
 .log-row.lvl-warn {
   border-left-color: var(--warning);
 }
+/* ours: a record written as several lines (br-RECORD-000005-sJpO9KMY) is a
+   row per line: a traceback's lines keep their indentation, and a further
+   line keeps its time's room without showing the time. */
+.log-row {
+  white-space: pre;
+}
+.log-row .ts.ts-cont {
+  visibility: hidden;
+}

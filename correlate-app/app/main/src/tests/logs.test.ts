@@ -137,3 +137,27 @@ describe("br-LOGV-000001-sJpO9KMY: Export .log", () => {
     });
   });
 });
+
+describe("BUG-000117-sJpO9KMY: Export .log of a record of several lines", () => {
+  it("writes its time once, blanks before its further lines", async () => {
+    const file = path.join(dir, "trace.log");
+    const rows = [
+      { ts: "2026-12-23T14:06:33.524Z", text: "ERROR boom" },
+      { ts: "2026-12-23T14:06:33.524Z", text: "Traceback (most recent call last):", cont: true },
+      { ts: "2026-12-23T14:06:33.524Z", text: '  File "app.py", line 1', cont: true },
+      { ts: "2026-12-23T14:06:34.000Z", text: "after" },
+    ];
+    const r = await exportLog(event, ask, {
+      ask: async () => file,
+      request: async () => ({ ok: true as const, value: { total: rows.length, offset: 0, rows } }),
+    });
+    expect(r).toMatchObject({ ok: true, rows: 4 });
+    const pad = " ".repeat("2026-12-23T14:06:33.524Z".length);
+    expect(readFileSync(file, "utf8").split("\n").slice(0, 4)).toEqual([
+      "2026-12-23T14:06:33.524Z ERROR boom",
+      `${pad} Traceback (most recent call last):`,
+      `${pad}   File "app.py", line 1`,
+      "2026-12-23T14:06:34.000Z after",
+    ]);
+  });
+});

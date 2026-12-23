@@ -146,11 +146,16 @@ describe("REQ-000029-sJpO9KMY: the lanes", () => {
 describe("br-STYLE-000001-sJpO9KMY: logs.css is cttc's", () => {
   const blocks = cssBlocks(readFileSync(path.join(here, "../logs.css"), "utf8"));
 
-  it.each(blocks.map((b) => [`${b.from}-${b.to}`, b] as const))(
+  it.each(blocks.filter((b) => b.from).map((b) => [`${b.from}-${b.to}`, b] as const))(
     "block %s is cttc's lines",
     (_n, block) => {
-      expect(block.from).toBeDefined();
       expect(bare(block.body)).toBe(cttcRules(block.from as number, block.to as number));
     },
   );
+
+  it("lists every block of ours with its reason", () => {
+    expect(blocks.filter((b) => !b.from).map((b) => b.head)).toEqual([
+      expect.stringMatching(/^ours: a record written as several lines/),
+    ]);
+  });
 });
