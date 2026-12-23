@@ -61,6 +61,7 @@ from sump_plugin_ssh.promote import (
     LifecycleError,
     PromoteError,
     Secondary,
+    SendImage,
     child_place,
     detach_child,
     parent_id,
@@ -328,6 +329,7 @@ class SumpPluginSSH:
                     "parent_version": sump_version,
                 },
                 followed=asdict(self.store().followed(stream_id)),
+                send_image=self.image_sender(stream_id),
             )
         finally:
             self._busy.pop(stream_id, None)
@@ -367,6 +369,18 @@ class SumpPluginSSH:
         if not image:
             raise PromoteError("check", "this Sump cannot tell its own image (no Docker socket)")
         return image
+
+    def image_sender(self, stream_id: str) -> SendImage:
+        """Copies this Sump's image to the stream's host, which cannot pull it
+        (BUG-000121-sJpO9KMY): `docker save` on this Sump's host, through its
+        Docker socket, into `docker load` there over the stream's SSH."""
+
+        async def send(image: str) -> Any:
+            transport = self.transport_for(stream_id)
+            logger.info("streams: copying %s to the host of %s", image, stream_id)
+            return await transport.send_output(["docker", "save", image], ["docker", "load"])
+
+        return send
 
     async def child(self, stream_id: str) -> dict[str, Any] | None:
         """The stream's child as `GET /children` shows it (FR-000321), or None:
@@ -599,6 +613,7 @@ class SumpPluginSSH:
                 project=str(record["project"]),
                 port=int(record["sump_port"]),
                 fluent_port=int(record["fluent_port"]),
+                send_image=self.image_sender(stream_id),
             )
             self._probed.pop(stream_id, None)
             step = "check its version"

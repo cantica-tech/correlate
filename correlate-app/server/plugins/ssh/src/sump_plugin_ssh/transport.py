@@ -30,6 +30,7 @@ import contextlib
 import logging
 import select
 import shlex
+import subprocess
 import threading
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
@@ -114,6 +115,8 @@ def connect_failed(text: str) -> bool:
 #: below what OpenSSH's default `PerSourcePenalties` (`authfail:5`, `min:15`)
 #: punish.
 KEY_RETRY_START_S = 30.0
+#: How much of a sent output goes to the host at a time (`send_output`).
+SEND_CHUNK = 1 << 20
 KEY_RETRY_CAP_S = 300.0
 
 
@@ -286,6 +289,52 @@ class SSHTransport(Transport):
                 returncode=SSH_FAILURE_RETURNCODE, stdout="", stderr=f"ssh command failed: {exc}"
             )
         finally:
+            client.close()
+
+    async def send_output(self, source: Sequence[str], args: Sequence[str]) -> ExecResult:
+        """Run `source` here (in the Sump's container) and `args` on the host,
+        the first's output as the second's input: a parent's image copied to
+        a sub-Sump's host, `docker save` into `docker load`
+        (BUG-000121-sJpO9KMY). `args`'s result; `source`'s failure is
+        reported as exit 1 with its message."""
+        command = shlex.join(await self._docker(args))
+        return await asyncio.to_thread(self._send_sync, list(source), command)
+
+    def _send_sync(self, source: list[str], command: str) -> ExecResult:
+        try:
+            client = self._connect()
+        except Exception as exc:  # noqa: BLE001 -- reported, as a failed ssh process would
+            return ExecResult(
+                returncode=SSH_FAILURE_RETURNCODE, stdout="", stderr=f"{CONNECT_FAILED}: {exc}"
+            )
+        proc: subprocess.Popen[bytes] | None = None
+        try:
+            stdin, stdout, stderr = client.exec_command(command)
+            proc = subprocess.Popen(source, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            assert proc.stdout is not None and proc.stderr is not None
+            try:
+                while chunk := proc.stdout.read(SEND_CHUNK):
+                    stdin.channel.sendall(chunk)
+            finally:
+                stdin.channel.shutdown_write()
+            local_error = proc.stderr.read().decode(errors="replace")
+            if proc.wait() != 0:
+                return ExecResult(
+                    returncode=1,
+                    stdout="",
+                    stderr=f"{shlex.join(source)}: {local_error.strip() or 'failed'}",
+                )
+            out = stdout.read().decode(errors="replace")
+            err = stderr.read().decode(errors="replace")
+            return ExecResult(returncode=stdout.channel.recv_exit_status(), stdout=out, stderr=err)
+        except Exception as exc:  # noqa: BLE001
+            return ExecResult(
+                returncode=SSH_FAILURE_RETURNCODE, stdout="", stderr=f"ssh command failed: {exc}"
+            )
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait()
             client.close()
 
     @contextlib.asynccontextmanager

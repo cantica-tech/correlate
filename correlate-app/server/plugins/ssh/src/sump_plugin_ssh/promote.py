@@ -259,6 +259,38 @@ COMPOSE_MISSING = (
 )
 
 
+#: Sends the parent's image to a sub-Sump's host when that host cannot pull
+#: it (BUG-000121-sJpO9KMY): `docker save` here into `docker load` there; its
+#: result, as `ShellLike.run`'s.
+SendImage = Callable[[str], Awaitable[Any]]
+
+#: The step that gets the Sump's image on the sub-Sump's host.
+GET_IMAGE = "get the Sump's image"
+
+
+async def get_image(
+    shell: ShellLike, docker: str, image: str, send_image: SendImage | None
+) -> None:
+    """Get `image` on `shell`'s host: there already, or pulled; else, with
+    `send_image`, copied from the parent's host (an image loaded there from a
+    file is in no registry, BUG-000121-sJpO9KMY) and checked there.
+    `PromoteError(GET_IMAGE)` when none of that works."""
+    img = shlex.quote(image)
+    got = await shell.run(
+        ["sh", "-c", f"{docker} image inspect {img} >/dev/null 2>&1 || {docker} pull {img}"]
+    )
+    if got.returncode == 0:
+        return
+    pulled = (got.stderr or got.stdout).strip()[:300] or "failed"
+    if send_image is None:
+        raise PromoteError(GET_IMAGE, pulled)
+    sent = await send_image(image)
+    if sent.returncode != 0:
+        why = (sent.stderr or sent.stdout).strip()[:300] or "failed"
+        raise PromoteError(GET_IMAGE, f"{pulled}; copying it from this Sump's host: {why}")
+    await _must(shell, GET_IMAGE, f"{docker} image inspect {img} >/dev/null")
+
+
 async def _must(shell: ShellLike, step: str, script: str) -> str:
     """Run `script` on the host; its output, or `PromoteError(step)` when it fails."""
     result = await shell.run(["sh", "-c", script])
@@ -331,6 +363,7 @@ async def provision_secondary(
     poll: float = 2.0,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     followed: dict[str, list[str]] | None = None,
+    send_image: SendImage | None = None,
 ) -> tuple[int, int]:
     """Provision the secondary on `shell`'s host in `folder` and compose
     `project`, or leave nothing behind; answers its Sump and log-input ports.
@@ -341,7 +374,8 @@ async def provision_secondary(
     child's `parent.json` before any restart (br-FED-000006, FR-000320).
     `followed` (`containers`, `services`) is what the stream followed here:
     the secondary follows it on its own host ("self") from its first start
-    after provisioning (br-FED-000003)."""
+    after provisioning (br-FED-000003). `send_image` copies the image there
+    when the host cannot pull it (`get_image`)."""
     for name, value in (("owner", owner), ("parent", parent_user)):
         if not _USER.match(value) or value in {".", ".."}:
             raise PromoteError("check", f"{name} {value!r} is not a user name")
@@ -371,10 +405,7 @@ async def provision_secondary(
         )
         if taken.strip():
             raise PromoteError("check", f"this Sump already has a sub-Sump there ({folder})")
-        await must(
-            "get the Sump's image",
-            f"{docker} image inspect {img} >/dev/null 2>&1 || {docker} pull {img}",
-        )
+        await get_image(shell, docker, image, send_image)
         group_out = await must(
             "find the Docker socket's group",
             f"{docker} run --rm --entrypoint stat -v {DOCKER_SOCKET}:{DOCKER_SOCKET} "
@@ -521,12 +552,14 @@ async def upgrade_child(
     health_timeout: float = 60.0,
     poll: float = 2.0,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    send_image: SendImage | None = None,
 ) -> None:
     """Bring a child to the parent's `image` (FR-000333, br-FED-000010,
     Decision 8): in its own folder and compose project only
-    (br-FED-000008), the image got on the host (pulled unless it is there
-    already), the compose file written again with it (same ports, checked
-    loopback-only before it is written, br-SUMP-000009), and the container
+    (br-FED-000008), the image got on the host (`get_image`: there
+    already, pulled, or copied with `send_image`), the compose file written
+    again with it (same ports, checked loopback-only before it is written,
+    br-SUMP-000009), and the container
     recreated by `up -d`, its data volume kept (nothing here removes a
     volume); then waited for until healthy. Run again, it writes the same
     file and `up -d` finds nothing to change (FR-000337). Raises
@@ -549,10 +582,7 @@ async def upgrade_child(
             f"[ -f {folder}/docker-compose.yml ] || "
             f"{{ echo 'the sub-Sump is not in {folder}' >&2; exit 1; }}",
         )
-        await must(
-            "get the Sump's image",
-            f"{docker} image inspect {img} >/dev/null 2>&1 || {docker} pull {img}",
-        )
+        await get_image(shell, docker, image, send_image)
         group = (
             await must(
                 "find the Docker socket's group",

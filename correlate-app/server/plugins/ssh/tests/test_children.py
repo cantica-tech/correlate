@@ -40,6 +40,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import shlex
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -86,9 +87,16 @@ class HostShell:
     scripts: list[str] = field(default_factory=list)
     #: Called with each script that succeeds: what it does to a child.
     effect: Callable[[str], None] | None = None
+    #: Why copying the parent's image here fails, if it does (BUG-000121-sJpO9KMY).
+    send_fails: str = ""
 
     async def docker_prefix(self) -> list[str]:
         return ["sudo", "-n", "docker"]
+
+    async def send_output(self, source: Sequence[str], args: Sequence[str]) -> ExecResult:
+        """The parent's `docker save` sent into `args` here: kept as a script."""
+        self.scripts.append(f"{shlex.join(source)} | {shlex.join(args)}")
+        return ExecResult(1, "", self.send_fails) if self.send_fails else ExecResult(0, "", "")
 
     async def run(self, args: Sequence[str]) -> ExecResult:
         if list(args[:2]) != ["sh", "-c"]:
@@ -894,12 +902,16 @@ async def test_TEST_000333_a_failed_upgrade_says_the_step_and_what_remains(
     await _create(env)
     _upgradable(env)
     env.host.fail_on = fail_on
+    env.host.send_fails = "no Docker socket"
     env.host.outputs["ps -a -q sump"] = left
     failed = await env.client.post(f"/children/{CHILD}/upgrade")
     assert failed.status_code == 502
+    message = f"{fail_on.strip()} went wrong"
+    if step == "get the Sump's image":  # the copy tried too (BUG-000121-sJpO9KMY)
+        message += "; copying it from this Sump's host: no Docker socket"
     assert failed.json()["detail"] == {
         "step": step,
-        "message": f"{fail_on.strip()} went wrong",
+        "message": message,
         "container_remains": remains,
     }
     assert "ps -a -q sump" in env.host.scripts[-1]

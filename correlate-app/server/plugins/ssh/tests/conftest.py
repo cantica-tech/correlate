@@ -14,15 +14,17 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 import paramiko
 import pytest
 from sump_plugin_ssh.identity import SumpIdentity, ensure_identity
 
 #: What a command answers: stdout lines, stderr lines, exit code; or, for a
-#: command that runs on, an iterable of stdout lines and a stop event.
+#: command that runs on, an iterable of stdout lines and a stop event; or, for
+#: a command that reads its input, a function of all of it to its answer.
 Answer = tuple[list[str], list[str], int]
-Handler = Callable[[str], "Answer | Iterable[str]"]
+Handler = Callable[[str], "Answer | Iterable[str] | Callable[[bytes], Answer]"]
 
 
 @dataclass
@@ -111,6 +113,11 @@ def start_ssh_server(
             command = iface.command.decode()
             server.commands.append(command)
             answer = handler(command)
+            if callable(answer):
+                received = b""
+                while chunk := channel.recv(65536):
+                    received += chunk
+                answer = answer(received)
             if isinstance(answer, tuple):
                 out, err, code = answer
                 for line in out:
@@ -120,7 +127,7 @@ def start_ssh_server(
                 channel.send_exit_status(code)
             else:
                 # Runs on until the client goes away or the server stops.
-                for line in answer:
+                for line in cast(Iterable[str], answer):
                     if server._stop.is_set() or channel.closed:
                         break
                     channel.sendall(f"{line}\n".encode())

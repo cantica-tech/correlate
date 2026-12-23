@@ -277,3 +277,34 @@ async def test_a_forgotten_host_key_is_recorded_afresh(identity: SumpIdentity, s
     assert forget_host_key(identity, "127.0.0.1", server.port) is True
     assert f"[127.0.0.1]:{server.port}" not in identity.known_hosts.read_text()
     assert forget_host_key(identity, "127.0.0.1", server.port) is False
+
+
+async def test_ssh_sends_a_local_output_into_a_command_on_the_host(
+    identity: SumpIdentity, ssh_server
+) -> None:
+    """BUG-000121-sJpO9KMY: `docker save` here into `docker load` there, as a
+    parent copies its image: every byte arrives, the host's answer is kept."""
+    received: list[bytes] = []
+
+    def load(data: bytes):
+        received.append(data)
+        return (["Loaded image: img:1"], [], 0)
+
+    server = ssh_server(lambda command: load if command == "docker load" else ([], [command], 127))
+    transport = SSHTransport("127.0.0.1", "ops", port=server.port, identity=identity)
+    transport._sudo = False  # `docker` as is
+    size = 3 * (1 << 20) + 5  # more than one chunk
+    source = [PY, "-c", f"import sys; sys.stdout.buffer.write(b'x' * {size})"]
+    result = await transport.send_output(source, ["docker", "load"])
+    assert (result.returncode, result.stdout) == (0, "Loaded image: img:1\n")
+    assert received == [b"x" * size]
+
+
+async def test_ssh_reports_a_local_output_that_failed(identity: SumpIdentity, ssh_server) -> None:
+    server = ssh_server(lambda command: lambda data: ([], [], 0))
+    transport = SSHTransport("127.0.0.1", "ops", port=server.port, identity=identity)
+    transport._sudo = False
+    failing = [PY, "-c", "import sys; sys.stderr.write('no such image'); sys.exit(1)"]
+    result = await transport.send_output(failing, ["docker", "load"])
+    assert result.returncode == 1
+    assert result.stderr.endswith(": no such image")

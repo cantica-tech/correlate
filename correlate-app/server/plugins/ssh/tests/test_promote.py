@@ -17,12 +17,14 @@ from typing import Any
 
 import pytest
 from sump_plugin_ssh.promote import (
+    GET_IMAGE,
     SECONDARY_DIR,
     PromoteError,
     check_compose_loopback,
     child_place,
     compose_file,
     free_ports,
+    get_image,
     parent_id,
     provision_secondary,
     take_down_script,
@@ -426,3 +428,61 @@ def test_the_take_down_without_its_compose_file(tmp_path: Path) -> None:
     code, ran = take_down(tmp_path, compose_file=False, GONE="1")
     assert code == 0  # nothing left: no failure
     assert not any(r.startswith(("compose", "image")) for r in ran)
+
+
+# --- BUG-000121-sJpO9KMY: an image the sub-Sump's host cannot pull is copied ------
+
+IMG = "scn-correlate-sump:local"
+
+
+def sender(answer: ExecResult) -> tuple[list[str], Any]:
+    """A `send_image` answering `answer`, and the images it was asked for."""
+    sent: list[str] = []
+
+    async def send(image: str) -> ExecResult:
+        sent.append(image)
+        return answer
+
+    return sent, send
+
+
+async def test_an_image_there_or_pulled_is_not_copied() -> None:
+    shell = Shell()
+    sent, send = sender(ExecResult(0, "", ""))
+    await get_image(shell, "sudo -n docker", IMG, send)
+    assert sent == []
+    assert shell.scripts == [
+        f"sudo -n docker image inspect {IMG} >/dev/null 2>&1 || sudo -n docker pull {IMG}"
+    ]
+
+
+async def test_an_image_the_host_cannot_pull_is_copied_then_checked() -> None:
+    shell = Shell(fail_on="docker pull")
+    sent, send = sender(ExecResult(0, f"Loaded image: {IMG}\n", ""))
+    await get_image(shell, "sudo -n docker", IMG, send)
+    assert sent == [IMG]
+    assert shell.scripts[-1] == f"sudo -n docker image inspect {IMG} >/dev/null"
+
+
+async def test_a_failed_copy_says_why_the_pull_and_the_copy_failed() -> None:
+    shell = Shell(fail_on="docker pull")
+    _sent, send = sender(ExecResult(1, "", "docker save: no Docker socket"))
+    with pytest.raises(PromoteError) as failed:
+        await get_image(shell, "sudo -n docker", IMG, send)
+    assert failed.value.step == GET_IMAGE
+    assert failed.value.message == (
+        "docker pull went wrong; copying it from this Sump's host: docker save: no Docker socket"
+    )
+    with pytest.raises(PromoteError) as without:
+        await get_image(shell, "sudo -n docker", IMG, None)
+    assert without.value.message == "docker pull went wrong"
+
+
+async def test_a_sub_sump_is_made_with_a_copied_image() -> None:
+    """br-FED-000001-sJpO9KMY: a parent installed from an image file makes its
+    sub-Sump all the same, nothing pulled from a registry."""
+    shell = Shell(fail_on="docker pull")
+    sent, send = sender(ExecResult(0, "", ""))
+    await _promote_child(shell, image=IMG, send_image=send)
+    assert sent == [IMG]
+    assert any(" up -d" in s for s in shell.scripts)
