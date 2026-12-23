@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -368,6 +369,10 @@ exit 0
 """
 
 
+#: The take-down script runs in `sh`, as on the Sump's Linux hosts.
+POSIX_SH = pytest.mark.skipif(sys.platform == "win32", reason="the Sump runs on Linux; sh")
+
+
 def take_down(tmp_path: Path, *, compose_file: bool = True, **env: str) -> tuple[int, list[str]]:
     """Run the take-down script against a stub `docker`; its exit code and
     the docker commands it ran."""
@@ -388,6 +393,7 @@ def take_down(tmp_path: Path, *, compose_file: bool = True, **env: str) -> tuple
     return done.returncode, log.read_text().splitlines()
 
 
+@POSIX_SH
 def test_the_take_down_removes_the_image_its_containers_ran(tmp_path: Path) -> None:
     code, ran = take_down(tmp_path)
     assert code == 0
@@ -397,6 +403,7 @@ def test_the_take_down_removes_the_image_its_containers_ran(tmp_path: Path) -> N
     ]
 
 
+@POSIX_SH
 def test_the_take_down_keeps_an_image_another_container_runs(tmp_path: Path) -> None:
     code, ran = take_down(tmp_path, IN_USE="1")
     assert code == 0
@@ -404,12 +411,14 @@ def test_the_take_down_keeps_an_image_another_container_runs(tmp_path: Path) -> 
     assert not any(r.startswith("image rm") for r in ran)
 
 
+@POSIX_SH
 def test_the_take_down_stops_when_down_fails(tmp_path: Path) -> None:
     code, ran = take_down(tmp_path, DOWN_EXIT="3")
     assert code == 3
     assert not any(r.startswith(("image rm", "ps -aq")) for r in ran)
 
 
+@POSIX_SH
 def test_the_take_down_without_its_compose_file(tmp_path: Path) -> None:
     code, ran = take_down(tmp_path, compose_file=False)
     assert code == 0
