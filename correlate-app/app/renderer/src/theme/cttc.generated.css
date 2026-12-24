@@ -2029,6 +2029,45 @@ body.controls-right #host-head .panel-head-right {
   visibility: hidden;
 }
 
+/* logs/logs.css: ours: "Show Sump Log"'s tab (REQ-000123-sJpO9KMY): a Sump's own log, live, */
+.sump-log-tab {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sump-log-state {
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.sump-log-lines {
+  flex: 1 1 auto;
+  overflow: auto;
+  min-height: 0;
+  padding: 4px 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+.sump-log-lines > p {
+  padding: 8px 10px;
+  margin: 0;
+}
+.sump-log-line {
+  line-height: 20px;
+  padding: 0 8px;
+  white-space: pre;
+  border-left: 3px solid transparent;
+}
+.sump-log-line .ts {
+  color: var(--muted);
+  margin-right: 6px;
+}
+.sump-log-line.lvl-error {
+  border-left-color: var(--critical);
+}
+
 /* components/components.css: cttc style.css:1601-1611 */
 dialog {
   background: var(--surface-1);

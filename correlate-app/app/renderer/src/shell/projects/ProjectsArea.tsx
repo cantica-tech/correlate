@@ -46,6 +46,7 @@ import type {
   ShellBridge,
   SidebarTarget,
   StoreAnswer,
+  SumpLogState,
   SumpRequester,
   SumpUsers,
   TreeNodeView,
@@ -511,6 +512,8 @@ export function ProjectsArea({
   const [menu, setMenu] = useState<{ row: string; x: number; y: number } | null>(null);
   /** Who use each Sump, as its Sump answered when its menu last opened (FR-000370-sJpO9KMY). */
   const [sharing, setSharing] = useState<Record<string, SumpUsers>>({});
+  /** Each Sump's log follow, as asked when its menu opens (FR-000381-sJpO9KMY). */
+  const [logStates, setLogStates] = useState<Record<string, SumpLogState>>({});
   /**
    * Whether each data stream is closed, as its Sump answered when the
    * stream's menu last opened (FR-000374-sJpO9KMY); keyed `<sump> <stream>`.
@@ -684,6 +687,12 @@ export function ProjectsArea({
     },
     [store, take],
   );
+
+  /** "Show Sump Log": the Sump's log tab, opened or brought forward (FR-000381-sJpO9KMY). */
+  const openSumpLog = async (panel: PanelView, sump: PanelSumpView) => {
+    if (!store?.openTab) return say("Not available here.");
+    take(await store.openTab(`l:${panel.id}:${sump.id}`));
+  };
 
   /** Select a row (by pointer or keys): its project becomes the tree's selected one; no tab changes. */
   const select = useCallback(
@@ -1501,6 +1510,21 @@ export function ProjectsArea({
         title: busy ?? `Rename ${sump.label} in this app, or give it another SSH key`,
         onSelect: () => node("update-sump", target),
       },
+      // Its own log, live (FR-000381-sJpO9KMY): a Sump this user installed;
+      // a sub-Sump has no SSH of the app's own, an imported one is not connected.
+      ...(imported || sump.parent || !bridge.sumpLog
+        ? []
+        : [
+            {
+              label: "Show Sump Log",
+              disabled: logStates[sump.id] === "not-installed",
+              title:
+                logStates[sump.id] === "not-installed"
+                  ? `${sump.label} was not installed by you on its host: its log is not followed`
+                  : `${sump.label}'s own log, live, in a tab`,
+              onSelect: () => void openSumpLog(panel, sump),
+            },
+          ]),
       // A private Sump's key, replaced by its owner only (FR-000376-sJpO9KMY).
       ...(shared?.ok && shared.private
         ? [
@@ -1715,6 +1739,10 @@ export function ProjectsArea({
         if (paused !== undefined) setClosed((all) => ({ ...all, [key]: paused }));
       });
       return;
+    }
+    if (n?.parts.kind === "s" && bridge.sumpLog) {
+      const sid = n.sump.id;
+      void bridge.sumpLog.get(sid).then((v) => setLogStates((all) => ({ ...all, [sid]: v.state })));
     }
     if (n?.parts.kind !== "s" || n.sump.state !== "active" || !store?.sumpUsers) return;
     const id = n.sump.id;

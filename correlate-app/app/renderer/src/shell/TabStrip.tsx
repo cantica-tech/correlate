@@ -119,7 +119,13 @@ export function TabStrip({
               onKeyDown={(event) => keys(event, tab.key)}
             >
               <Icon
-                name={tab.kind === "project" ? "project" : fileIcon(tab.label)}
+                name={
+                  tab.kind === "project"
+                    ? "project"
+                    : tab.kind === "sumplog"
+                      ? "sump"
+                      : fileIcon(tab.label)
+                }
                 className="tab-icon"
               />
               <span className="tab-label">{tab.label}</span>

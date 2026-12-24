@@ -355,11 +355,12 @@ const sumpRequest = vi.fn(async (m: { method: string; path: string }) => ({
 }));
 
 const flush = () => act(async () => {});
-async function mount(collapsed = false) {
+async function mount(collapsed = false, more: Record<string, unknown> = {}) {
   const bridge = {
     store,
     sidebar: { onAsk: () => () => {} },
     sump: { request: sumpRequest },
+    ...more,
   } as unknown as ShellBridge;
   await act(async () =>
     root.render(
@@ -993,6 +994,39 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       expect(menu?.getAttribute("aria-label")).toBe(name);
       await key(menu, "Escape");
     }
+  });
+
+  it("TEST-000382-sJpO9KMY: Show Sump Log opens the Sump's log tab; disabled for a Sump not installed by this user", async () => {
+    let state = "following";
+    const get = vi.fn(async () => ({ state, detail: null, lines: [] }));
+    const id = store.seed("Payments", true);
+    await mount(false, { sumpLog: { get, onChanged: () => () => {} } });
+    const entries = async () => {
+      await menuOf(`s:${id}:s1`);
+      await flush();
+      return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    };
+    const labels = (await entries()).map((e) => e.textContent);
+    expect(labels.slice(labels.indexOf("Edit…"), labels.indexOf("Edit…") + 2)).toEqual([
+      "Edit…",
+      "Show Sump Log",
+    ]);
+    expect(get).toHaveBeenCalledWith("s1");
+    const show = [
+      ...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]'),
+    ].find((e) => e.textContent === "Show Sump Log");
+    expect(show?.disabled).toBe(false);
+    await act(async () => show?.click());
+    await flush();
+    expect(store.openTab).toHaveBeenLastCalledWith(`l:${id}:s1`);
+    state = "not-installed";
+    await entries();
+    const off = (await entries()).find((e) => e.textContent === "Show Sump Log");
+    expect(off?.disabled).toBe(true);
+    expect(off?.title).toBe(
+      "deploy@host was not installed by you on its host: its log is not followed",
+    );
+    await key(document.querySelector("#ctxmenu"), "Escape");
   });
 
   it("TEST-000377-sJpO9KMY: Replace Access Key… for a private Sump's owner, the new key shown once", async () => {

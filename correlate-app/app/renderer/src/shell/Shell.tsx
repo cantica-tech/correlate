@@ -54,6 +54,7 @@ import { UninstallSumpDialog } from "./projects/ProjectDialogs.js";
 import { type NodeAction, ProjectsArea } from "./projects/ProjectsArea.js";
 import { UpdateSumpDialog } from "./projects/UpdateSumpDialog.js";
 import { Sidebar } from "./Sidebar.js";
+import { SumpLogTab } from "./SumpLogTab.js";
 import { EmptyView, TabStrip } from "./TabStrip.js";
 import { TemplatesDialog } from "./TemplatesDialog.js";
 import { forgetTab, TabMemoryProvider } from "./tabMemory.js";
@@ -933,6 +934,13 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
             <div className="tab-note" id="tab-view" role="tabpanel">
               {tabProblem.text}
             </div>
+          ) : activeTab.kind === "sumplog" ? (
+            <SumpLogTab
+              key={activeTab.key}
+              bridge={bridge}
+              sump={activeTab.key.slice(activeTab.key.indexOf(":", 2) + 1)}
+              label={activeTab.label.replace(/^Sump Log — /, "")}
+            />
           ) : activeTab.kind === "project" && (tabPanel?.sumps.length ?? 0) === 0 ? (
             <div className="tab-note" id="tab-view" role="tabpanel">
               {`${activeTab.label} has no Log Sump yet: New Log Sump… on its menu adds one.`}

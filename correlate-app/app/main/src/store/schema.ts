@@ -127,11 +127,12 @@ export interface StoreProject {
 }
 
 /**
- * An open tab (REQ-000077-sJpO9KMY): a project's (`id` its ID) or a metric
- * file's (`id` its tree row, `m:…`, `o:…` or `x:…`).
+ * An open tab (REQ-000077-sJpO9KMY): a project's (`id` its ID), a metric
+ * file's (`id` its tree row, `m:…`, `o:…` or `x:…`), or a Sump's log
+ * (`id` `l:<project>:<sump>`, REQ-000123-sJpO9KMY).
  */
 export interface StoreTab {
-  kind: "project" | "metric";
+  kind: "project" | "metric" | "sumplog";
   id: string;
   /** A project tab's data stream, to restore (REQ-000080-sJpO9KMY). */
   stream?: string;
@@ -374,7 +375,7 @@ export function parseStoreVersioned(text: string): { data: StoreData; from: numb
   const sess = r.session == null ? {} : obj(r.session, "the session");
   const tabs = list(sess.tabs, "the tabs").flatMap((t) => {
     const o = obj(t, "a tab");
-    if (o.kind !== "project" && o.kind !== "metric") return [];
+    if (o.kind !== "project" && o.kind !== "metric" && o.kind !== "sumplog") return [];
     const tab: StoreTab = { kind: o.kind, id: str(o.id, "a tab's id") };
     if (typeof o.stream === "string" && o.stream) tab.stream = o.stream;
     return [tab];

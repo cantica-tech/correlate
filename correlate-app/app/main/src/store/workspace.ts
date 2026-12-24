@@ -133,7 +133,7 @@ export interface PanelView {
  */
 export interface TabView {
   key: string;
-  kind: "project" | "metric";
+  kind: "project" | "metric" | "sumplog";
   /** The project name, or the file name (with its project when two open files share it). */
   label: string;
   /** The full path of a file, or the project's name: the tooltip. */
@@ -351,8 +351,13 @@ export class Workspace {
   static projectOfKey(key: string): string | null {
     const [kind, rest = ""] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
     if (kind === "p") return rest.split("/")[0] ?? null;
-    if (kind === "m" || kind === "x") return rest.split(":")[0] ?? null;
+    if (kind === "m" || kind === "x" || kind === "l") return rest.split(":")[0] ?? null;
     return null;
+  }
+
+  /** A Sump log tab's key: `l:<project>:<sump>` (REQ-000123-sJpO9KMY). */
+  static sumpLogKey(project: string, sump: string): string {
+    return `l:${project}:${sump}`;
   }
 
   /** A stored tab's key: its tree row. */
@@ -363,7 +368,12 @@ export class Workspace {
   /** The open tabs, in order (a project tab only while its panel is shown). */
   tabs(): StoreTab[] {
     const panels = this.panels();
-    return this.store.session().tabs.filter((t) => t.kind !== "project" || panels.includes(t.id));
+    return this.store.session().tabs.filter((t) => {
+      if (t.kind === "project") return panels.includes(t.id);
+      // A Sump's log tab, while its project's panel is shown.
+      if (t.kind === "sumplog") return panels.includes(Workspace.projectOfKey(t.id) ?? "");
+      return true;
+    });
   }
 
   /** The active tab, if any. */
@@ -427,6 +437,20 @@ export class Workspace {
           path: null,
           stream: t.stream ?? null,
         };
+      if (t.kind === "sumplog") {
+        const sump = key.slice(key.indexOf(":", 2) + 1);
+        const label =
+          this.store.get(project ?? "")?.sumps.find((s) => s.id === sump)?.label ?? sump;
+        return {
+          key,
+          kind: "sumplog",
+          label: `Sump Log — ${label}`,
+          title: `${label}'s own log, live (${name})`,
+          project,
+          path: null,
+          stream: null,
+        };
+      }
       const file = this.rowPath(key);
       return {
         key,
@@ -489,11 +513,20 @@ export class Workspace {
       if (options.sump !== undefined) this.select(project, options.sump);
       key = `p:${project}`;
       tab = { kind: "project", id: project };
+    } else if (row.startsWith("l:")) {
+      // A Sump's log (FR-000381-sJpO9KMY), of a Sump of a shown project.
+      const sump = row.slice(row.indexOf(":", 2) + 1);
+      if (!project || !this.panels().includes(project))
+        throw new StoreError("That project is not shown.");
+      if (!this.store.get(project)?.sumps.some((s) => s.id === sump))
+        throw new StoreError("That Sump is not in this project.");
+      key = row;
+      tab = { kind: "sumplog", id: row };
     } else if (/^[mox]:/.test(row)) {
       if (!this.fileOf(row)) throw new StoreError("That file is not there any more.");
       key = row;
       tab = { kind: "metric", id: row };
-    } else throw new StoreError("Only a project or a metric file opens in a tab.");
+    } else throw new StoreError("Only a project, a metric file or a Sump's log opens in a tab.");
     const found = tabs.find((t) => Workspace.keyOf(t) === key);
     const base = found ?? tab;
     const kept = options.stream ? { ...base, stream: options.stream } : base;

@@ -38,6 +38,17 @@ export interface RemoteShell {
    * when the host would not say (forwarding not allowed, a time-out).
    */
   probePort(port: number, timeoutMs?: number): Promise<"open" | "refused" | "error">;
+  /**
+   * Run a long command without a time limit, its output (both streams, as
+   * they come) to `onData`, then `onEnd` with its exit code (null when the
+   * connection dropped). Returns the function that ends it. Optional: a fake
+   * host need not have it.
+   */
+  stream?(
+    command: string,
+    onData: (chunk: string) => void,
+    onEnd: (code: number | null) => void,
+  ): () => void;
   close(): void;
 }
 
@@ -51,6 +62,11 @@ export interface SshTarget {
   knownHostKey?: string;
   /** How long to wait for the connection; 20 s. */
   readyTimeoutMs?: number;
+  /**
+   * Send a keepalive this often, and drop the connection after 3 unanswered:
+   * a long `stream` then ends when its host goes away. None by default.
+   */
+  keepaliveMs?: number;
 }
 
 /** Opens a remote shell; injectable so tests can fake a host. */
@@ -110,6 +126,7 @@ export const connectSsh: SshConnect = (target) =>
           hostKey,
           exec: (command, options = {}) => execOn(client, command, options),
           probePort: (port, timeoutMs = 10_000) => probePortOn(client, port, timeoutMs),
+          stream: (command, onData, onEnd) => streamOn(client, command, onData, onEnd),
           close: () => client.end(),
         });
       })
@@ -122,6 +139,9 @@ export const connectSsh: SshConnect = (target) =>
         username: target.username,
         agent: new KeyAgent(target.key),
         readyTimeout: target.readyTimeoutMs ?? 20_000,
+        ...(target.keepaliveMs
+          ? { keepaliveInterval: target.keepaliveMs, keepaliveCountMax: 3 }
+          : {}),
         hostVerifier: (key: Buffer) => {
           hostKey = hostKeyFingerprint(key);
           if (target.knownHostKey && target.knownHostKey !== hostKey) {
@@ -168,6 +188,42 @@ function execOn(
       else input.pipe(stream);
     });
   });
+}
+
+/**
+ * Run a long command on `client`: its output to `onData` as it comes, then
+ * `onEnd` once, with its code, or null when the channel failed or the
+ * connection dropped. The returned function ends it.
+ */
+function streamOn(
+  client: Client,
+  command: string,
+  onData: (chunk: string) => void,
+  onEnd: (code: number | null) => void,
+): () => void {
+  let ended = false;
+  let close: () => void = () => {};
+  const end = (code: number | null) => {
+    if (ended) return;
+    ended = true;
+    client.removeListener("close", dropped);
+    onEnd(code);
+  };
+  const dropped = () => end(null);
+  client.once("close", dropped);
+  client.exec(command, (error, stream) => {
+    if (error) return end(null);
+    if (ended) return void stream.close();
+    close = () => stream.close();
+    stream.on("data", (chunk: Buffer) => onData(chunk.toString()));
+    stream.stderr.on("data", (chunk: Buffer) => onData(chunk.toString()));
+    stream.on("close", (code: number | null) => end(code ?? null));
+    stream.end();
+  });
+  return () => {
+    close();
+    end(null);
+  };
 }
 
 /** Ask the host whether its loopback `port` accepts a connection. */

@@ -159,6 +159,7 @@ describe("br-STYLE-000001-sJpO9KMY: logs.css is cttc's", () => {
   it("lists every block of ours with its reason", () => {
     expect(blocks.filter((b) => !b.from).map((b) => b.head)).toEqual([
       expect.stringMatching(/^ours: a record written as several lines/),
+      expect.stringMatching(/^ours: "Show Sump Log"'s tab/),
     ]);
   });
 });

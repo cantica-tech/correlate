@@ -572,3 +572,41 @@ describe("REQ-000086-sJpO9KMY: the window's Sump, in no project, joins the shown
     expect(() => ws.adoptWindowSump()).toThrow("deploy@s9 is already in Payments.");
   });
 });
+
+describe("TEST-000382-sJpO9KMY: a Sump's log tab (REQ-000123-sJpO9KMY)", () => {
+  it("opens once per Sump, labelled by it, kept across a restart, closed with its panel", () => {
+    const store = openStore();
+    const ws = new Workspace(store);
+    const a = ws.create("Payments");
+    store.addSump(a.id, sump("s1"));
+    const key = ws.openTab(Workspace.sumpLogKey(a.id, "s1"));
+    expect(key).toBe(`l:${a.id}:s1`);
+    expect(ws.openTab(key)).toBe(key);
+    const view = ws.view();
+    expect(view.tabs?.filter((t) => t.kind === "sumplog")).toEqual([
+      {
+        key,
+        kind: "sumplog",
+        label: "Sump Log — deploy@s1",
+        title: "deploy@s1's own log, live (Payments)",
+        project: a.id,
+        path: null,
+        stream: null,
+      },
+    ]);
+    expect(view.activeTab).toBe(key);
+    const again = new Workspace(openStore());
+    expect(again.view().tabs?.map((t) => t.key)).toContain(key);
+    again.close(a.id);
+    expect(again.view().tabs ?? []).toEqual([]);
+  });
+
+  it("refuses a Sump not in the project, or a project not shown", () => {
+    const store = openStore();
+    const ws = new Workspace(store);
+    const a = ws.create("Payments");
+    expect(() => ws.openTab(Workspace.sumpLogKey(a.id, "s9"))).toThrow(/not in this project/);
+    ws.close(a.id);
+    expect(() => ws.openTab(Workspace.sumpLogKey(a.id, "s1"))).toThrow(/not shown/);
+  });
+});

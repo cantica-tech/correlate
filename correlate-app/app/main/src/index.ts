@@ -16,6 +16,7 @@ import { Lifecycle } from "./catalog/lifecycle.js";
 import { HealthProbe } from "./catalog/probe.js";
 import { ActiveSumps } from "./catalog/windows.js";
 import { ensureIdentity, userName } from "./identity/identity.js";
+import { RemoteSumpLogs as RemoteSumpLogsClass } from "./ownlog/sumplogs.js";
 import { sshTargetOf } from "./provision/manage.js";
 import type { Sump } from "./sump/errors.js";
 import { Forwards } from "./sump/forward.js";
@@ -273,4 +274,43 @@ export function startForwards(
     }
   }
   return started;
+}
+
+export {
+  RemoteSumpLogs,
+  registerSumpLogIpc,
+  SumpLogBook,
+} from "./ownlog/sumplogs.js";
+
+/**
+ * Follow every live remote Sump's log over SSH while the app runs
+ * (REQ-000123-sJpO9KMY): its install's key from the vault, its pinned host
+ * key, a keepalive so a dropped host ends the follow; kept in step with the
+ * catalog every `syncMs` (30 s). `stop` ends it all, at quit.
+ */
+export function startRemoteSumpLogs(deps: {
+  catalog: Catalog | undefined;
+  vault: Vault | undefined;
+  connect: import("./provision/ssh.js").SshConnect;
+  ownLog: Pick<import("./ownlog/ownlog.js").OwnLog, "write">;
+  book: import("./ownlog/sumplogs.js").SumpLogBook;
+  syncMs?: number;
+}): { sync(): void; stop(): void } {
+  const logs = new RemoteSumpLogsClass({
+    entries: () => deps.catalog?.list() ?? [],
+    open: (entry) =>
+      deps.connect({ ...sshTargetOf({ vault: deps.vault }, entry), keepaliveMs: 15_000 }),
+    book: deps.book,
+    ownLog: deps.ownLog,
+  });
+  logs.sync();
+  const timer = setInterval(() => logs.sync(), deps.syncMs ?? 30_000);
+  timer.unref?.();
+  return {
+    sync: () => logs.sync(),
+    stop: () => {
+      clearInterval(timer);
+      logs.stop();
+    },
+  };
 }

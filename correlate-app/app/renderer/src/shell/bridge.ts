@@ -349,6 +349,28 @@ export interface Appearance {
 }
 
 /** The own log's state (REQ-000050-sJpO9KMY). */
+/** Where a Sump's log follow stands (REQ-000123-sJpO9KMY). */
+export type SumpLogState = "starting" | "following" | "unreachable" | "not-installed" | "stopped";
+
+/** One line of a Sump's own log. */
+export interface SumpLogLine {
+  at: string;
+  level: "INFO" | "ERROR";
+  text: string;
+}
+
+/** A Sump's log as "Show Sump Log"'s tab reads it. */
+export interface SumpLogView {
+  state: SumpLogState;
+  detail: string | null;
+  lines: SumpLogLine[];
+}
+
+/** A change to a Sump's log: a new line, or a new state. */
+export type SumpLogChange =
+  | { id: string; line: SumpLogLine }
+  | { id: string; state: SumpLogState; detail: string | null };
+
 /** Whether Docker is never used on this computer, and whether to ask it now (REQ-000122-sJpO9KMY). */
 export interface DockerChoice {
   refused: boolean;
@@ -485,7 +507,8 @@ export interface PanelView {
 /** An open tab (REQ-000077-sJpO9KMY), keyed by its tree row. */
 export interface TabView {
   key: string;
-  kind: "project" | "metric";
+  /** `sumplog`: a Sump's own log, live (REQ-000123-sJpO9KMY), key `l:<project>:<sump>`. */
+  kind: "project" | "metric" | "sumplog";
   label: string;
   title: string;
   project: string | null;
@@ -749,6 +772,11 @@ export interface ShellBridge {
       change: Partial<Appearance>,
     ): Promise<{ ok: boolean; appearance?: Appearance; message?: string }>;
     onChanged(listener: (appearance: Appearance) => void): () => void;
+  };
+  /** Each installed Sump's own log, followed live (REQ-000123-sJpO9KMY). */
+  sumpLog?: {
+    get(id: string): Promise<SumpLogView>;
+    onChanged(listener: (change: SumpLogChange) => void): () => void;
   };
   /** The Settings pane's own log and Hard Reset (REQ-000050-sJpO9KMY). */
   preferences?: {

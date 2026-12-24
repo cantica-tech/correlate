@@ -123,6 +123,9 @@ const {
   loadDockerPolicy,
   registerDockerPolicyIpc,
   releaseUnlessAsking,
+  SumpLogBook,
+  registerSumpLogIpc,
+  startRemoteSumpLogs,
   readBuildInfo,
   sumpAbout,
   aboutText,
@@ -339,8 +342,20 @@ app.whenReady().then(() => {
   // Docker is held refused until the catalog says whether the first start asks.
   if (loadDockerPolicy(settings))
     console.log("Docker is not used on this computer (Preferences > Settings)");
-  const stopSumpLog = followLocalSump(ownLog, dockerFollow);
+  // Each installed Sump's log, for "Show Sump Log" (REQ-000123): the local
+  // one's here; the remote ones' once the catalog and the vault are open.
+  const sumpLogs = new SumpLogBook();
+  const stopSumpLog = followLocalSump(ownLog, dockerFollow, {
+    onLine: (line) => sumpLogs.add("local", line),
+    onState: (following) =>
+      sumpLogs.setState(
+        "local",
+        following ? "following" : "unreachable",
+        following ? null : "the local Sump is not running",
+      ),
+  });
   app.on("will-quit", () => stopSumpLog());
+  registerSumpLogIpc(ipcMain, sumpLogs, broadcast);
   nativeTheme.themeSource = settings.themeMode();
   // cttc's menu bar is drawn in the window; on macOS a minimal native menu
   // (app menu and Edit) keeps the system shortcuts working (REQ-000023).
@@ -394,6 +409,16 @@ app.whenReady().then(() => {
     log: (text) => console.log(text),
   };
   releaseUnlessAsking(dockerPolicy);
+  // Every live remote Sump's log over SSH while the app runs (br-DIAG-000004),
+  // kept in step with the catalog every 30 s, stopped at quit.
+  const remoteSumpLogs = startRemoteSumpLogs({
+    catalog,
+    vault,
+    connect: connectSsh,
+    ownLog,
+    book: sumpLogs,
+  });
+  app.on("will-quit", () => remoteSumpLogs.stop());
   activeSumps = new ActiveSumps(catalog);
   // A window whose Sump changes (provisioning, Switch, an uninstall moving it)
   // is told, so its status bar follows (BUG-000109).

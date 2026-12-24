@@ -495,6 +495,12 @@ contextBridge.exposeInMainWorld("correlate", {
     /** Hear them change; returns the function that stops listening. */
     onChanged: (listener) => listen("appearance:changed", listener),
   },
+  sumpLog: {
+    /** A Sump's own log: `{ state, detail, lines: [{ at, level, text }] }` (REQ-000123). */
+    get: (id) => ipcRenderer.invoke("sumplog:get", id),
+    /** Hear each new line or state (`{ id, line }` or `{ id, state, detail }`); returns the stop. */
+    onChanged: (listener) => listen("sumplog:changed", listener),
+  },
   preferences: {
     /** The own log's `{ enabled, dir, current }`. */
     ownLog: () => ipcRenderer.invoke("ownlog:get"),

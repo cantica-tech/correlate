@@ -28,8 +28,21 @@ export function sumpLine(log: OwnLog, line: string): void {
   log.write(isRoutineSumpLine(line) ? "INFO" : "ERROR", `sump: ${line}`);
 }
 
+/**
+ * What else hears the local Sump's log: "Show Sump Log"'s book
+ * (REQ-000123-sJpO9KMY), each line and whether it is followed now.
+ */
+export interface LocalFollowHooks {
+  onLine?: (line: string) => void;
+  onState?: (following: boolean) => void;
+}
+
 /** Follow the local Sump into `log` until the returned stop is called. */
-export function followLocalSump(log: OwnLog, deps: FollowDeps): () => void {
+export function followLocalSump(
+  log: OwnLog,
+  deps: FollowDeps,
+  hooks: LocalFollowHooks = {},
+): () => void {
   let stopped = false;
   let stopFollow: (() => void) | null = null;
   const retry = () => {
@@ -41,12 +54,20 @@ export function followLocalSump(log: OwnLog, deps: FollowDeps): () => void {
     void deps.container().then(
       (id) => {
         if (stopped) return;
-        if (!id) return retry();
+        if (!id) {
+          hooks.onState?.(false);
+          return retry();
+        }
+        hooks.onState?.(true);
         stopFollow = deps.follow(
           id,
-          (line) => sumpLine(log, line),
+          (line) => {
+            sumpLine(log, line);
+            if (line.trim()) hooks.onLine?.(line);
+          },
           () => {
             stopFollow = null;
+            hooks.onState?.(false);
             retry();
           },
         );
