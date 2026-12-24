@@ -4,7 +4,9 @@
  * cttc's code leaves it on opening (the registry and tarball rows hidden,
  * the paste box disabled, no error, no wait), with correlate-app's labels:
  * New Sump, the app's own key as the first key choice (where cttc kept the
- * current key), and its image choices' wording.
+ * current key), and its image choices' wording; and the app's Log Sump
+ * choice first, shared by default (REQ-000121-sJpO9KMY), drawn as cttc draws
+ * its key and image choices.
  */
 
 /** The app's own public key the parity pages show. */
@@ -19,6 +21,12 @@ export function cttcNewSumpDialog(): string {
       Run a Sump on a separate Docker-enabled host over ssh -- it collects that host's containers and is reached through its own SSH forward.
     </p>
     <form id="gw-form">
+      <fieldset class="keys-box" id="gw-kind">
+        <legend>Log Sump</legend>
+        <label class="radio-row"><input type="radio" name="gw-kind" value="shared" checked /> The host's shared Sump (joined when one runs)</label>
+        <label class="radio-row"><input type="radio" name="gw-kind" value="private" /> A private Sump beside it, behind an access key</label>
+        <label class="radio-row"><input type="radio" name="gw-kind" value="join" /> Join a private Sump with its access key</label>
+      </fieldset>
       <label class="ctl block">SSH username
         <input id="gw-ssh-user" type="text" required autocomplete="off" />
       </label>
