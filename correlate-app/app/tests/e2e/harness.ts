@@ -36,7 +36,10 @@ export function appEnv(home: string): Record<string, string> {
   const settings = path.join(home, ".correlate", "settings.json");
   if (!existsSync(settings)) {
     mkdirSync(path.dirname(settings), { recursive: true });
-    writeFileSync(settings, `${JSON.stringify({ themeMode: "system", docker: { refused: false } })}\n`);
+    writeFileSync(
+      settings,
+      `${JSON.stringify({ themeMode: "system", docker: { refused: false } })}\n`,
+    );
   }
   const env = {
     ...process.env,
