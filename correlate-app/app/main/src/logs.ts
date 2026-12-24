@@ -9,10 +9,11 @@
  *   is chosen are the container's rows over the view fetched, page by page
  *   through the window's Sump, and written as `time text` lines, owner-only;
  *   a record's further lines (br-RECORD-000005-sJpO9KMY) with blanks for
- *   the time.
+ *   the time; the text without its escape codes (br-LOGV-000003-sJpO9KMY).
  *   Cancelling fetches nothing.
  */
 import { chmod, writeFile } from "node:fs/promises";
+import { stripEscapes } from "./escapes.js";
 import type { IpcEventLike, IpcMainLike } from "./sump/ipc.js";
 import type { Settings } from "./theme.js";
 
@@ -169,7 +170,7 @@ export async function exportLog(
     };
     // A record's further line (br-RECORD-000005-sJpO9KMY): blanks for its time.
     for (const row of page.rows)
-      lines.push(`${row.cont ? " ".repeat(row.ts.length) : row.ts} ${row.text}`);
+      lines.push(`${row.cont ? " ".repeat(row.ts.length) : row.ts} ${stripEscapes(row.text)}`);
     offset += page.rows.length;
     if (page.rows.length === 0 || offset >= page.total || offset >= EXPORT_MAX_ROWS) break;
   }

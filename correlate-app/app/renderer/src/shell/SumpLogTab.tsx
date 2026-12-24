@@ -5,6 +5,7 @@
  * stays at the bottom while it is scrolled there; scrolled up, it stays put.
  */
 import { useEffect, useRef, useState } from "react";
+import { AnsiText } from "../logs/LogPanel.js";
 import type { ShellBridge, SumpLogLine, SumpLogState } from "./bridge.js";
 
 /** As many lines as the main process keeps for a Sump. */
@@ -113,7 +114,7 @@ export function SumpLogTab({ bridge, sump, label }: SumpLogTabProps) {
               className={l.level === "ERROR" ? "sump-log-line lvl-error" : "sump-log-line"}
             >
               <span className="ts">{clock(l.at)}</span>
-              {l.text}
+              <AnsiText text={l.text} />
             </div>
           ))
         )}

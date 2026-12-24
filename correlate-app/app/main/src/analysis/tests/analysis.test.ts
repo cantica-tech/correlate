@@ -181,6 +181,7 @@ describe("br-ANLYS-000001-sJpO9KMY: the file answers the views", () => {
         total: 6,
         records: 6,
         offset: 0,
+        by: "line",
         rows: [
           { ts: iso(T0 + 129_000), text: "GET /health 200" },
           { ts: iso(T0 + 120_500), text: "ERROR db timed out" },
@@ -418,6 +419,7 @@ describe("BUG-000117-sJpO9KMY: a file's row of several lines", () => {
         total: 5,
         records: 3,
         offset: 0,
+        by: "line",
         rows: [
           { ts: iso(1000), text: "before" },
           { ts: iso(2000), text: "boom" },
@@ -450,5 +452,39 @@ describe("BUG-000117-sJpO9KMY: a file's row of several lines", () => {
       ok: true,
       value: { buckets: 1, counts: [3], total: 3 },
     });
+  });
+  it("pages, finds and places records by record, as the Sump does (REQ-000124-sJpO9KMY)", () => {
+    expect(get("/records/logs", { order: "oldest", by: "record", offset: 1, limit: 1 })).toEqual({
+      ok: true,
+      value: {
+        total: 3,
+        records: 3,
+        offset: 1,
+        by: "record",
+        rows: [{ ts: iso(2000), text: "boom\nTraceback\nValueError: bad", lines: 3, id: "1" }],
+      },
+    });
+    expect(get("/records/logs/find", { order: "oldest", q: "valueerror", by: "record" })).toEqual({
+      ok: true,
+      value: { index: 1, total: 3, line: 2 },
+    });
+    expect(get("/records/logs/at", { t: iso(3000), by: "record" })).toEqual({
+      ok: true,
+      value: { index: 0, total: 3 },
+    });
+    expect(get("/records/logs", { by: "x" })).toMatchObject({ ok: false });
+  });
+
+  it("searches the text without its escape codes (br-LOGV-000003-sJpO9KMY)", () => {
+    const coloured: FileData = {
+      ...file,
+      logs: new Map([["web", [{ ts: T + 1000, text: "\x1b[31mER\x1b[0mROR disk" }]]]),
+    };
+    const found = answer(coloured, {
+      method: "GET",
+      path: "/records/logs/find",
+      query: { ...q, q: "error disk" },
+    });
+    expect(found).toEqual({ ok: true, value: { index: 0, total: 1 } });
   });
 });

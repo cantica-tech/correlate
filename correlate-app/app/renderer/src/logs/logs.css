@@ -213,6 +213,113 @@
   visibility: hidden;
 }
 
+/* ours: a record of several lines shows its first line and its mark
+   (br-LOGV-000002-sJpO9KMY, REQ-000124-sJpO9KMY): "... ˇ" to open it, "^"
+   to close it, a button of its own, after the first line's text, which ends
+   in its ellipsis first so the mark is never cut off; and a log line's ANSI colours and styles
+   (br-LOGV-000003-sJpO9KMY) in the theme's colours, readable in light and
+   dark: black is the muted text, white the text, the others the theme's
+   critical, warning and series colours; backgrounds a tint of them. */
+.log-row.has-more {
+  display: flex;
+  align-items: center;
+}
+.log-row.has-more .ts,
+.log-row.has-more .log-more {
+  flex: none;
+}
+.log-row.has-more .log-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.log-row .log-more {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font: inherit;
+  line-height: 16px;
+  cursor: pointer;
+}
+.log-row .log-more:hover,
+.log-row .log-more:focus-visible {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+.ansi-fg-0 {
+  color: var(--muted); /* black */
+}
+.ansi-fg-1 {
+  color: var(--critical); /* red */
+}
+.ansi-fg-2 {
+  color: var(--series-2); /* green */
+}
+.ansi-fg-3 {
+  color: var(--warning); /* yellow */
+}
+.ansi-fg-4 {
+  color: var(--series-1); /* blue */
+}
+.ansi-fg-5 {
+  color: var(--series-3); /* magenta */
+}
+.ansi-fg-6 {
+  color: var(--series-5); /* cyan */
+}
+.ansi-fg-7 {
+  color: var(--text-primary); /* white */
+}
+.ansi-bg-0 {
+  background-color: color-mix(in srgb, var(--muted) 25%, transparent); /* black */
+}
+.ansi-bg-1 {
+  background-color: color-mix(in srgb, var(--critical) 25%, transparent); /* red */
+}
+.ansi-bg-2 {
+  background-color: color-mix(in srgb, var(--series-2) 25%, transparent); /* green */
+}
+.ansi-bg-3 {
+  background-color: color-mix(in srgb, var(--warning) 25%, transparent); /* yellow */
+}
+.ansi-bg-4 {
+  background-color: color-mix(in srgb, var(--series-1) 25%, transparent); /* blue */
+}
+.ansi-bg-5 {
+  background-color: color-mix(in srgb, var(--series-3) 25%, transparent); /* magenta */
+}
+.ansi-bg-6 {
+  background-color: color-mix(in srgb, var(--series-5) 25%, transparent); /* cyan */
+}
+.ansi-bg-7 {
+  background-color: color-mix(in srgb, var(--text-primary) 25%, transparent); /* white */
+}
+.ansi-bold {
+  font-weight: 700;
+}
+.ansi-dim {
+  opacity: 0.7;
+}
+.ansi-italic {
+  font-style: italic;
+}
+.ansi-underline {
+  text-decoration: underline;
+}
+.ansi-strike {
+  text-decoration: line-through;
+}
+.ansi-underline.ansi-strike {
+  text-decoration: underline line-through;
+}
+.ansi-inverse {
+  background-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+
 /* ours: "Show Sump Log"'s tab (REQ-000123-sJpO9KMY): a Sump's own log, live,
    its lines as the log panels draw theirs, errors marked at the left. */
 .sump-log-tab {

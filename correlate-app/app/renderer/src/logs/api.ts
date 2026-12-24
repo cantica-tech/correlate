@@ -21,7 +21,13 @@ function failure(reply: { ok: false; error: { message: string } }): Error {
   return new Error(reply.error.message);
 }
 
-/** The pages of `source` over `view` in `order`. */
+/**
+ * The panels ask for records (REQ-000124-sJpO9KMY): a Sump without that mode
+ * leaves `by` out and answers lines, and the panel shows those as before.
+ */
+const BY_RECORD = { by: "record" } as const;
+
+/** The pages of `source` over `view` in `order`, by record where the Sump can. */
 export function pageFetcher(
   request: SumpRequester,
   source: string,
@@ -32,14 +38,18 @@ export function pageFetcher(
     const reply = await request({
       method: "GET",
       path: "/records/logs",
-      query: { source, ...range(view), offset: page * PAGE, limit: PAGE, order },
+      query: { source, ...range(view), offset: page * PAGE, limit: PAGE, order, ...BY_RECORD },
     });
     if (!reply.ok) throw failure(reply);
     return reply.value as PageReply;
   };
 }
 
-/** The index of the next (or previous) row after (before) `fromIndex` containing `q`. */
+/**
+ * The index of the next (or previous) row after (before) `fromIndex`
+ * containing `q`, without escape codes; by record, `line` is the line of it
+ * that matched (0 when the Sump pages lines).
+ */
 export async function findRow(
   request: SumpRequester,
   source: string,
@@ -48,28 +58,34 @@ export async function findRow(
   q: string,
   fromIndex: number,
   direction: "next" | "previous",
-): Promise<{ ok: true; index: number | null } | { ok: false; message: string }> {
+): Promise<{ ok: true; index: number | null; line: number } | { ok: false; message: string }> {
   const reply = await request({
     method: "GET",
     path: "/records/logs/find",
-    query: { source, ...range(view), order, q, from_index: fromIndex, direction },
+    query: { source, ...range(view), order, q, from_index: fromIndex, direction, ...BY_RECORD },
   });
   if (!reply.ok) return { ok: false, message: reply.error.message };
-  return { ok: true, index: (reply.value as { index: number | null }).index };
+  const found = reply.value as { index: number | null; line?: number };
+  return { ok: true, index: found.index, line: found.line ?? 0 };
 }
 
-/** The index of `source`'s row nearest `t` over `view` in `order`, or null with no rows. */
+/**
+ * The index of `source`'s row nearest `t` over `view` in `order`, or null
+ * with no rows: a record's, as the panels page them, or a line's (`by` line,
+ * for a caller that reads lines).
+ */
 export async function nearestRow(
   request: SumpRequester,
   source: string,
   view: Viewport,
   order: Order,
   t: number,
+  by: "line" | "record" = "record",
 ): Promise<{ ok: true; index: number | null } | { ok: false; message: string }> {
   const reply = await request({
     method: "GET",
     path: "/records/logs/at",
-    query: { source, ...range(view), order, t: new Date(t).toISOString() },
+    query: { source, ...range(view), order, t: new Date(t).toISOString(), by },
   });
   if (!reply.ok) return { ok: false, message: reply.error.message };
   return { ok: true, index: (reply.value as { index: number | null }).index };

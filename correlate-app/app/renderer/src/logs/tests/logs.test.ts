@@ -85,15 +85,18 @@ describe("REQ-000029-sJpO9KMY: the calls", () => {
         offset: 400,
         limit: 200,
         order: "oldest",
+        // REQ-000124-sJpO9KMY: by record, where the Sump can.
+        by: "record",
       },
     });
     expect(await findRow(request, "s", view, "newest", "boom", -1, "next")).toEqual({
       ok: true,
       index: 7,
+      line: 0,
     });
     expect(seen[1]).toMatchObject({
       path: "/records/logs/find",
-      query: { q: "boom", from_index: -1, direction: "next" },
+      query: { q: "boom", from_index: -1, direction: "next", by: "record" },
     });
     expect(await density(request, "s", view, 5000)).toEqual([1, 2]);
     expect(seen[2]).toMatchObject({ path: "/records/density", query: { buckets: 2000 } });
@@ -104,7 +107,7 @@ describe("REQ-000029-sJpO9KMY: the calls", () => {
     });
     expect(seen[3]).toMatchObject({
       path: "/records/logs/at",
-      query: { order: "oldest", t: "2026-11-21T18:00:01.000Z" },
+      query: { order: "oldest", t: "2026-11-21T18:00:01.000Z", by: "record" },
     });
   });
 
@@ -159,6 +162,7 @@ describe("br-STYLE-000001-sJpO9KMY: logs.css is cttc's", () => {
   it("lists every block of ours with its reason", () => {
     expect(blocks.filter((b) => !b.from).map((b) => b.head)).toEqual([
       expect.stringMatching(/^ours: a record written as several lines/),
+      expect.stringMatching(/^ours: a record of several lines shows its first line and its mark/),
       expect.stringMatching(/^ours: "Show Sump Log"'s tab/),
     ]);
   });

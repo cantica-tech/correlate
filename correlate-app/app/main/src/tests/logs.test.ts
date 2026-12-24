@@ -161,3 +161,18 @@ describe("BUG-000117-sJpO9KMY: Export .log of a record of several lines", () => 
     ]);
   });
 });
+
+describe("TEST-000384-sJpO9KMY: Export .log of a line with escape codes", () => {
+  it("writes the text without its codes (br-LOGV-000003-sJpO9KMY)", async () => {
+    const file = path.join(dir, "ansi.log");
+    const rows = [
+      { ts: "2026-12-24T09:00:00.000Z", text: "\x1b[1;31mERROR\x1b[0m disk \x1b]0;t\x07full" },
+    ];
+    const r = await exportLog(event, ask, {
+      ask: async () => file,
+      request: async () => ({ ok: true as const, value: { total: rows.length, offset: 0, rows } }),
+    });
+    expect(r).toMatchObject({ ok: true, rows: 1 });
+    expect(readFileSync(file, "utf8")).toBe("2026-12-24T09:00:00.000Z ERROR disk full\n");
+  });
+});

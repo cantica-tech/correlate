@@ -707,13 +707,22 @@ def create_app(
         offset: int = 0,
         limit: int = 200,
         order: str = "newest",
+        by: str = "line",
     ) -> dict[str, Any]:
         """`source`'s log rows by index, newest or oldest first, their total
         (REQ-000029-sJpO9KMY) and how many records they are, for a log
-        panel's pages."""
+        panel's pages; a line each, or a record each `by=record`
+        (REQ-000124-sJpO9KMY)."""
         try:
             return await log_page(
-                queries, source, start=start, end=end, offset=offset, limit=limit, order=order
+                queries,
+                source,
+                start=start,
+                end=end,
+                offset=offset,
+                limit=limit,
+                order=order,
+                by=by,
             )
         except QueryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -727,6 +736,7 @@ def create_app(
         from_index: int = -1,
         direction: str = "next",
         order: str = "newest",
+        by: str = "line",
     ) -> dict[str, Any]:
         """The next or previous row whose text contains `q` (REQ-000029-sJpO9KMY)."""
         try:
@@ -739,6 +749,7 @@ def create_app(
                 from_index=from_index,
                 direction=direction,
                 order=order,
+                by=by,
             )
         except QueryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -750,10 +761,11 @@ def create_app(
         end: Annotated[datetime, Query(alias="to")],
         t: datetime,
         order: str = "newest",
+        by: str = "line",
     ) -> dict[str, Any]:
         """The index of `source`'s row nearest `t` (REQ-000030-sJpO9KMY)."""
         try:
-            return await nearest_row(queries, source, start=start, end=end, t=t, order=order)
+            return await nearest_row(queries, source, start=start, end=end, t=t, order=order, by=by)
         except QueryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

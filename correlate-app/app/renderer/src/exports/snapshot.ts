@@ -11,6 +11,7 @@
 
 import { STRIPS } from "../charts/strips.js";
 import type { Viewport } from "../correlate/atoms.js";
+import { stripEscapes } from "../logs/ansi.js";
 import { clock, nearestRow } from "../logs/api.js";
 import type { SumpRequester } from "../shell/bridge.js";
 
@@ -150,7 +151,8 @@ async function linesAt(
   t: number,
   context: number,
 ): Promise<SnapshotLogRow[]> {
-  const near = await nearestRow(scope.request, source, scope.view, "oldest", t);
+  // Lines around the cursor: the line nearest it, counted as the rows read below are.
+  const near = await nearestRow(scope.request, source, scope.view, "oldest", t, "line");
   if (!near.ok || near.index === null) return [];
   const reply = await scope.request({
     method: "GET",
@@ -169,7 +171,8 @@ async function linesAt(
     (reply.value as { rows?: { ts: string; text: string; cont?: boolean }[] }).rows ?? [];
   return rows.map((r) => ({
     ts: Date.parse(r.ts),
-    text: String(r.text ?? ""),
+    // Escape codes are never shown raw (br-LOGV-000003-sJpO9KMY).
+    text: stripEscapes(String(r.text ?? "")),
     ...(r.cont ? { cont: true } : {}),
   }));
 }

@@ -11,7 +11,7 @@ import pytest
 
 from correlate_sump.app import create_app
 from correlate_sump.ingest import stream_key
-from correlate_sump.logs import find_row, log_density, log_page, nearest_row
+from correlate_sump.logs import find_row, log_density, log_page, nearest_row, strip_escapes
 from correlate_sump.records import QueryError
 
 T0 = datetime(2026, 11, 21, 18, 0, tzinfo=UTC)
@@ -196,3 +196,48 @@ async def test_search_and_the_nearest_row_count_lines() -> None:
     assert newest == {"index": 1, "total": 5}
     density = await log_density(redis, "self/web", start=at(0), end=at(3), buckets=3)
     assert density["counts"] == [1, 1, 1]  # records, not lines
+
+
+async def test_by_record_a_row_is_a_whole_record_with_its_lines_and_id() -> None:
+    """REQ-000124-sJpO9KMY, br-LOGV-000002-sJpO9KMY: a panel pages records,
+    so it can show a record as its first line and open it in place."""
+    redis = await traceback_logs()
+    args: dict[str, Any] = {"start": at(0), "end": at(60), "order": "oldest", "by": "record"}
+    page = await log_page(redis, "self/web", offset=0, limit=10, **args)
+    assert (page["total"], page["records"], page["by"]) == (3, 3, "record")
+    assert [(r["text"], r["lines"]) for r in page["rows"]] == [
+        ("before", 1),
+        ("boom\nTraceback\nValueError: bad", 3),
+        ("after", 1),
+    ]
+    assert all("cont" not in r for r in page["rows"])
+    again = await log_page(redis, "self/web", offset=1, limit=1, **args)
+    assert again["rows"][0]["id"] == page["rows"][1]["id"]  # the same in every read
+    lines = await log_page(redis, "self/web", start=at(0), end=at(60), offset=0, limit=10)
+    assert lines["by"] == "line" and all("id" not in r for r in lines["rows"])
+
+
+async def test_by_record_the_search_says_which_line_and_the_cursor_counts_records() -> None:
+    redis = await traceback_logs()
+    args: dict[str, Any] = {"start": at(0), "end": at(60), "order": "oldest", "by": "record"}
+    found = await find_row(redis, "self/web", q="valueerror", from_index=-1, **args)
+    assert found == {"index": 1, "total": 3, "line": 2}
+    first = await find_row(redis, "self/web", q="boom", from_index=-1, **args)
+    assert first == {"index": 1, "total": 3, "line": 0}
+    assert (await find_row(redis, "self/web", q="after", from_index=-1, **args))["index"] == 2
+    near = await nearest_row(redis, "self/web", t=at(2), **args)
+    assert near == {"index": 2, "total": 3}
+    with pytest.raises(QueryError, match="by is line or record"):
+        await log_page(redis, "self/web", start=at(0), end=at(60), offset=0, limit=1, by="x")
+
+
+async def test_a_search_reads_the_text_without_its_escape_codes() -> None:
+    """br-LOGV-000003-sJpO9KMY: a colour code inside a word does not hide it."""
+    redis = fakeredis.aioredis.FakeRedis()
+    text = "\x1b[1;31mER\x1b[0mROR \x1b]0;title\x07disk full\x1b[2K"
+    record = {"kind": "log", "source": "self/web", "ts": at(0).isoformat(), "text": text}
+    await redis.xadd(stream_key("self/web", "log"), {"json": json.dumps(record)})
+    args: dict[str, Any] = {"start": at(-1), "end": at(60), "from_index": -1}
+    assert (await find_row(redis, "self/web", q="error disk", **args))["index"] == 0
+    assert (await find_row(redis, "self/web", q="title", **args))["index"] is None
+    assert strip_escapes(text) == "ERROR disk full"

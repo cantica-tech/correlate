@@ -11,6 +11,14 @@
  * a row, or Enter on it, sets the cursor there and recentres the charts; a
  * search match sets it too. When only the view moves, the rows under the eye
  * stay put. The head drags onto another panel's, or a legend entry, to move it.
+ *
+ * A record of several lines (br-LOGV-000002-sJpO9KMY, REQ-000124-sJpO9KMY)
+ * shows its first line and the mark "... ˇ"; the mark, a button of its own,
+ * opens it in place ("^") and closes it again, without setting the cursor.
+ * The Sump pages records for that (`layout.ts`); a Sump that pages lines
+ * shows every line, as before. Escape codes are never shown raw
+ * (br-LOGV-000003-sJpO9KMY): colours and styles are drawn, other codes
+ * dropped (`ansi.ts`).
  */
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { DRAG_TYPE } from "../charts/arrange.js";
@@ -21,11 +29,39 @@ import { isHighlighted } from "../correlate/timeMapping.js";
 import { Icon } from "../icons/Icon.js";
 import type { SumpRequester } from "../shell/bridge.js";
 import { useRemembered, useTabMemory } from "../shell/tabMemory.js";
+import { ansiSpans, hasEscapes, stripEscapes } from "./ansi.js";
 import { clock, findRow, levelOf, nearestRow, type Order, pageFetcher } from "./api.js";
+import { type Opened, recordAt, slotCount, slotOf, sortOpened } from "./layout.js";
 import { type LogRow, PAGE, PageCache } from "./pages.js";
 
 /** A row's height: cttc's `ROWH`. */
 export const ROW_HEIGHT = 22;
+
+/** A line's text, its escape codes drawn as styles and never shown (br-LOGV-000003-sJpO9KMY). */
+export function AnsiText({ text }: { text: string }) {
+  if (!hasEscapes(text)) return <>{text}</>;
+  return (
+    <>
+      {ansiSpans(text).map((span, k) =>
+        span.classes.length ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a line's spans, in order, never moved.
+          <span key={k} className={span.classes.join(" ")}>
+            {span.text}
+          </span>
+        ) : (
+          span.text
+        ),
+      )}
+    </>
+  );
+}
+
+/** The mark's label: what a click does (FEAT-000099-sJpO9KMY, the REQ's Accessibility). */
+export function markLabel(open: boolean, lines: number): string {
+  if (open) return "Hide lines";
+  const more = lines - 1;
+  return `Show ${more} more line${more === 1 ? "" : "s"}`;
+}
 
 /** A panel's props. */
 export interface LogPanelProps {
@@ -83,6 +119,10 @@ export function LogPanel({
   const scrollKept = useRemembered<number>(`log:${name}:scroll`);
   const restoreTop = useRef(scrollKept.get() ?? 0);
   const [status, setStatus] = useState("");
+  /** The records opened (br-LOGV-000002-sJpO9KMY), by id: open while the panel is. */
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set());
+  /** The open records' places, as last laid out, for the cursor's and search's scrolling. */
+  const openedRef = useRef<Opened[]>([]);
   const [cursorIdx, setCursorIdxState] = useState<number | null>(null);
   const cursorIdxRef = useRef<number | null>(null);
   const setCursorIdx = (index: number | null) => {
@@ -109,6 +149,7 @@ export function LogPanel({
   useEffect(() => {
     const fetch = pageFetcher(request, source, view, order);
     if (shown.current.source !== source || shown.current.order !== order) {
+      if (shown.current.source !== source) setOpenIds(new Set());
       shown.current = { source, order };
       cache.clear(fetch);
       cursorIdxRef.current = null;
@@ -135,29 +176,41 @@ export function LogPanel({
   const total = cache.total ?? 0;
   // The head counts records: a traceback is one entry, however many lines.
   const recordCount = cache.records ?? 0;
+  // By record, each record a slot and an open one a slot per further line.
+  const located = cache.byRecord
+    ? cache.locate(openIds)
+    : new Map<string, { index: number; row: LogRow }>();
+  const opened = sortOpened(
+    [...located.values()].map(({ index, row }) => ({ index, extra: (row.lines ?? 1) - 1 })),
+  );
+  openedRef.current = opened;
+  const slots = slotCount(total, opened);
   const { i0, i1 } =
     cache.total === null
       ? { i0: 0, i1: 0 }
-      : visibleRange(scrollTop, height || ROW_HEIGHT * 10, ROW_HEIGHT, total);
+      : visibleRange(scrollTop, height || ROW_HEIGHT * 10, ROW_HEIGHT, slots);
+  const r0 = recordAt(i0, opened).index;
+  const r1 = recordAt(Math.max(i0, i1), opened).index;
   useEffect(() => {
-    cache.want(i0, Math.max(i0, i1));
+    cache.want(r0, Math.max(r0, r1));
   });
   // Back on its tab, the panel scrolled where it was, once its rows are counted.
   useEffect(() => {
     const body = bodyRef.current;
     const top = restoreTop.current;
-    if (!body || top <= 0 || total * ROW_HEIGHT <= top) return;
+    if (!body || top <= 0 || slots * ROW_HEIGHT <= top) return;
     restoreTop.current = 0;
     body.scrollTop = top;
     setScrollTop(top);
-  }, [total]);
+  }, [slots]);
 
-  /** Mark row `index` as the cursor's and scroll it to the middle. */
-  function centre(index: number) {
+  /** Mark row (record) `index` as the cursor's and scroll its line `line` to the middle. */
+  function centre(index: number, line = 0, layout: readonly Opened[] = openedRef.current) {
     setCursorIdx(index);
     const body = bodyRef.current;
     if (!body) return;
-    const top = Math.max(0, index * ROW_HEIGHT - body.clientHeight / 2 + ROW_HEIGHT / 2);
+    const slot = slotOf(index, layout, line);
+    const top = Math.max(0, slot * ROW_HEIGHT - body.clientHeight / 2 + ROW_HEIGHT / 2);
     body.scrollTop = top;
     setScrollTop(top);
   }
@@ -188,7 +241,9 @@ export function LogPanel({
       const body = bodyRef.current;
       if ((moved && own.current !== cursorT) || before === null || !body) return centre(r.index);
       if (r.index === before) return;
-      const top = Math.max(0, body.scrollTop + (r.index - before) * ROW_HEIGHT);
+      const layout = openedRef.current;
+      const shift = slotOf(r.index, layout) - slotOf(before, layout);
+      const top = Math.max(0, body.scrollTop + shift * ROW_HEIGHT);
       setCursorIdx(r.index);
       body.scrollTop = top;
       setScrollTop(top);
@@ -205,7 +260,16 @@ export function LogPanel({
     onRowClick?.(ts);
   };
 
-  /** The first line of row `i`'s record, as far back as it is loaded. */
+  /** Open or close record `id` (its mark): nothing is fetched, the cursor stays. */
+  const toggle = (id: string) =>
+    setOpenIds((before) => {
+      const next = new Set(before);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  /** The first line of row `i`'s record, as far back as it is loaded (lines from a Sump paging lines). */
   const leadOf = (i: number, row: LogRow): LogRow => {
     let lead = row;
     for (let k = i - 1; lead.cont && k >= 0; k--) {
@@ -217,34 +281,46 @@ export function LogPanel({
   };
 
   const needle = query.toLowerCase();
+  const matches = (text: string) => stripEscapes(text).toLowerCase().includes(needle);
   const rows = [];
   let previousHl = false;
-  for (let i = i0; i <= i1 && cache.total !== null; i++) {
+  for (let slot = i0; slot <= i1 && cache.total !== null; slot++) {
+    const { index: i, line } = recordAt(slot, opened);
     const row = cache.row(i);
     if (!row) {
       previousHl = false;
       continue;
     }
     const ts = Date.parse(row.ts);
+    const texts = row.text.split("\n");
+    const many = cache.byRecord && texts.length > 1;
+    const open = many && row.id !== undefined && located.has(row.id);
+    const text = texts[line] ?? "";
+    const cont = line > 0 || row.cont === true;
     const hl = isHighlighted(ts, cursorT, windowMs);
-    const next = hl && i < i1 ? cache.row(i + 1) : undefined;
+    const after = hl && slot < i1 ? recordAt(slot + 1, opened) : undefined;
+    const next = after ? cache.row(after.index) : undefined;
     const nextHl = next ? isHighlighted(Date.parse(next.ts), cursorT, windowMs) : false;
     // A record's further line is of its first line's level.
-    const level = levelOf(leadOf(i, row).text);
+    const level = levelOf(stripEscapes(cache.byRecord ? (texts[0] ?? "") : leadOf(i, row).text));
+    // A closed record is a hit when any of its lines is.
+    const hit = needle && (many && !open ? texts.some(matches) : matches(text));
     const classes = [
       "log-row",
       hl ? (cursorLive ? "hl-live" : "hl") : "",
       hl && !previousHl ? "hl-top" : "",
       hl && !nextHl ? "hl-bottom" : "",
-      i === cursorIdx ? "cursor-row" : "",
+      i === cursorIdx && line === 0 ? "cursor-row" : "",
       level ? `lvl-${level}` : "",
-      needle && row.text.toLowerCase().includes(needle) ? "search-hit" : "",
+      hit ? "search-hit" : "",
+      many && line === 0 ? "has-more" : "",
     ].filter(Boolean);
     previousHl = hl;
+    const id = row.id;
     rows.push(
       // biome-ignore lint/a11y/useSemanticElements: cttc's rows are divs placed absolutely; a list item to assistive technology.
       <div
-        key={i}
+        key={`${i}:${line}`}
         className={classes.join(" ")}
         role="listitem"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a row is clicked, or Enter pressed on it, to set the cursor.
@@ -255,12 +331,38 @@ export function LogPanel({
         }}
         ref={(el) => {
           // cttc's rows are placed by script; the page's CSP forbids style attributes.
-          if (el) el.style.top = `${i * ROW_HEIGHT}px`;
+          if (el) el.style.top = `${slot * ROW_HEIGHT}px`;
         }}
-        title={`${new Date(ts).toISOString()}\n${row.text}\n(click to set the cursor here)`}
+        title={`${new Date(ts).toISOString()}\n${stripEscapes(row.text)}\n(click to set the cursor here)`}
       >
-        <span className={row.cont ? "ts ts-cont" : "ts"}>{clock(ts)}</span>
-        {row.text}
+        <span className={cont ? "ts ts-cont" : "ts"}>{clock(ts)}</span>
+        {many && line === 0 ? (
+          // A long first line ends in its ellipsis before the mark: the mark is never cut off.
+          <span className="log-text">
+            <AnsiText text={text} />
+          </span>
+        ) : (
+          <AnsiText text={text} />
+        )}
+        {many && line === 0 && id !== undefined ? (
+          <button
+            type="button"
+            className="log-more"
+            aria-expanded={open}
+            aria-label={markLabel(open, texts.length)}
+            title={markLabel(open, texts.length)}
+            // The mark opens or closes; it neither sets the cursor nor selects on a chart.
+            onClick={(e) => {
+              e.stopPropagation();
+              toggle(id);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+            }}
+          >
+            {open ? "^" : "... ˇ"}
+          </button>
+        ) : null}
       </div>,
     );
   }
@@ -284,13 +386,20 @@ export function LogPanel({
     if (!r.ok) return setStatus(r.message);
     if (r.index === null) return setStatus("no matches");
     setStatus("");
-    centre(r.index);
-    // The match sets the cursor, as cttc's jumpToIndex, for the charts and the other panels.
     const index = r.index;
     const row =
       cache.row(index) ??
       (await pageFetcher(request, source, view, order)(Math.floor(index / PAGE)).catch(() => null))
         ?.rows[index % PAGE];
+    // A match on a closed record's hidden line opens it (FEAT-000099-sJpO9KMY decision 4).
+    let layout = openedRef.current;
+    if (r.line > 0 && row?.id !== undefined && !openIds.has(row.id)) {
+      const id = row.id;
+      setOpenIds((before) => new Set(before).add(id));
+      layout = sortOpened([...layout, { index, extra: (row.lines ?? 1) - 1 }]);
+    }
+    centre(index, r.line, layout);
+    // The match sets the cursor, as cttc's jumpToIndex, for the charts and the other panels.
     if (row) {
       own.current = Date.parse(row.ts);
       onCursor?.(own.current);
@@ -426,7 +535,7 @@ export function LogPanel({
         <div
           className="panel-spacer"
           ref={(el) => {
-            if (el) el.style.height = `${total * ROW_HEIGHT}px`;
+            if (el) el.style.height = `${slots * ROW_HEIGHT}px`;
           }}
         />
         {rows}

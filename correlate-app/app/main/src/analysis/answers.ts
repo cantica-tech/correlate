@@ -10,6 +10,8 @@
  * strips' fields map onto them: CPU % onto cpu %, memory used over its limit
  * onto mem %, the network counters' rate onto bytes/s.
  */
+
+import { stripEscapes } from "../escapes.js";
 import type { FileData, LogRow, StatsRow } from "./archive.js";
 
 /** The file's stream id. */
@@ -161,15 +163,34 @@ function buckets(file: FileData, q: Record<string, unknown>): (number | null)[] 
   return values;
 }
 
+/** A log row with its place in the file's log of its container: its `id`, the same in every read. */
+type FileRow = LogRow & { id: number };
+
 /** A container's log rows over the view, in order: ties keep the file's order. */
-function rows(file: FileData, q: Record<string, unknown>): LogRow[] {
+function rows(file: FileData, q: Record<string, unknown>): FileRow[] {
   const name = nameOf(q.source);
   const { t0, t1 } = rangeQuery(q);
   const order = q.order ?? "newest";
   if (order !== "newest" && order !== "oldest") throw new Error("order is newest or oldest");
-  const inRange = (file.logs.get(name) ?? []).filter((r) => r.ts >= t0 && r.ts <= t1);
+  const inRange: FileRow[] = [];
+  (file.logs.get(name) ?? []).forEach((r, id) => {
+    if (r.ts >= t0 && r.ts <= t1) inRange.push({ ...r, id });
+  });
   return order === "newest" ? inRange.reverse() : inRange;
 }
+
+/**
+ * How a panel counts its rows: a line each, as before, or a record each
+ * (`by=record`, REQ-000124-sJpO9KMY), as the Sump answers.
+ */
+function byOf(q: Record<string, unknown>): "line" | "record" {
+  const by = q.by ?? "line";
+  if (by !== "line" && by !== "record") throw new Error("by is line or record");
+  return by;
+}
+
+/** A row's lines without their escape codes, for a search (br-LOGV-000003-sJpO9KMY). */
+const searchLines = (r: LogRow) => stripEscapes(r.text).toLowerCase().split("\n");
 
 /** A panel's row: a log row, or a further line of one (`cont`). */
 type LineRow = LogRow & { cont?: true };
@@ -179,11 +200,11 @@ type LineRow = LogRow & { cont?: true };
  * line of each row's text, in reading order whatever the rows' order, the
  * further lines `cont` with their row's time.
  */
-function lines(all: LogRow[]): LineRow[] {
+function lines(all: FileRow[]): LineRow[] {
   const out: LineRow[] = [];
   for (const r of all) {
     const [first = "", ...rest] = r.text.split("\n");
-    out.push(rest.length ? { ts: r.ts, text: first } : r);
+    out.push({ ts: r.ts, text: first });
     for (const text of rest) out.push({ ts: r.ts, text, cont: true });
   }
   return out;
@@ -196,33 +217,64 @@ const shown = (r: LineRow) => ({
   ...(r.cont ? { cont: true } : {}),
 });
 
+/** A record as a panel's row by record: all its text, how many `lines`, its `id`. */
+const shownWhole = (r: FileRow) => ({
+  ts: new Date(r.ts).toISOString(),
+  text: r.text,
+  lines: r.text.split("\n").length,
+  id: String(r.id),
+});
+
 function logPage(file: FileData, q: Record<string, unknown>) {
   const records = rows(file, q);
-  const all = lines(records);
+  const by = byOf(q);
   const offset = whole(q.offset ?? 0, 0, Number.MAX_SAFE_INTEGER, "offset");
   const limit = whole(q.limit ?? 200, 1, 1000, "limit");
+  if (by === "record") {
+    return {
+      total: records.length,
+      records: records.length,
+      offset,
+      by,
+      rows: records.slice(offset, offset + limit).map(shownWhole),
+    };
+  }
+  const all = lines(records);
   return {
     total: all.length,
     records: records.length,
     offset,
+    by,
     rows: all.slice(offset, offset + limit).map(shown),
   };
 }
 
 function findRow(file: FileData, q: Record<string, unknown>) {
-  const all = lines(rows(file, q));
+  const by = byOf(q);
+  const all: LogRow[] = by === "record" ? rows(file, q) : lines(rows(file, q));
   const needle = String(q.q ?? "").toLowerCase();
   if (!needle || needle.length > 200) throw new Error("q is 1 to 200 characters");
   const from = Number(q.from_index ?? -1);
   const next = (q.direction ?? "next") === "next";
   if (!next && q.direction !== "previous") throw new Error("direction is next or previous");
+  /** Row `i`'s match: its index, and in records the line that matched. */
+  const match = (i: number) => {
+    const row = all[i];
+    const line = row ? searchLines(row).findIndex((l) => l.includes(needle)) : -1;
+    if (line < 0) return null;
+    return by === "record"
+      ? { index: i, total: all.length, line }
+      : { index: i, total: all.length };
+  };
   if (next) {
     for (let i = Math.max(-1, from) + 1; i < all.length; i++) {
-      if (all[i]?.text.toLowerCase().includes(needle)) return { index: i, total: all.length };
+      const found = match(i);
+      if (found) return found;
     }
   } else {
     for (let i = Math.min(from, all.length) - 1; i >= 0; i--) {
-      if (all[i]?.text.toLowerCase().includes(needle)) return { index: i, total: all.length };
+      const found = match(i);
+      if (found) return found;
     }
   }
   return { index: null, total: all.length };
@@ -230,7 +282,7 @@ function findRow(file: FileData, q: Record<string, unknown>) {
 
 function nearestRow(file: FileData, q: Record<string, unknown>) {
   // A row's lines share its time: the earlier index is its first line.
-  const all = lines(rows(file, q));
+  const all: LogRow[] = byOf(q) === "record" ? rows(file, q) : lines(rows(file, q));
   const t = Date.parse(String(q.t));
   if (!Number.isFinite(t)) throw new Error("t is a time");
   let best: number | null = null;
