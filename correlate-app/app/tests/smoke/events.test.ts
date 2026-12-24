@@ -566,7 +566,8 @@ describe.runIf(process.env.SUMP_SMOKE === "1")(
         expect(cache.total).toBe(450);
         expect(Array.from({ length: 450 }, (_, i) => cache.row(i)?.text.trim())).toEqual(lines);
         const forward = await findRow(asOwner, `self/${ROWS}`, view, "oldest", "needle", 0, "next");
-        expect(forward).toEqual({ ok: true, index: 300 });
+        // One line a record: by record (REQ-000124-sJpO9KMY), the same index, its line 0.
+        expect(forward).toEqual({ ok: true, index: 300, line: 0 });
         const back = await findRow(
           asOwner,
           `self/${ROWS}`,
@@ -576,9 +577,9 @@ describe.runIf(process.env.SUMP_SMOKE === "1")(
           449,
           "previous",
         );
-        expect(back).toEqual({ ok: true, index: 300 });
+        expect(back).toEqual({ ok: true, index: 300, line: 0 });
         const none = await findRow(asOwner, `self/${ROWS}`, view, "oldest", "absent", 0, "next");
-        expect(none).toEqual({ ok: true, index: null });
+        expect(none).toEqual({ ok: true, index: null, line: 0 });
         // The cursor's time is in milliseconds, and Docker stamps these rows
         // microseconds apart: the row found is one of the needle's millisecond.
         const needleTs = Date.parse(cache.row(300)?.ts ?? "");
