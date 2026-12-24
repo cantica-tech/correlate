@@ -183,7 +183,7 @@ describe("tracks and files joining the project", () => {
     });
   });
 
-  it("copies a file from outside into Orphaned metrics, and keeps one in the store where it is (REQ-000073)", () => {
+  it("copies a file from outside into Retained metrics, and keeps one in the store where it is (REQ-000073)", () => {
     const ws = new Workspace(openStore());
     const p = ws.create("Payments");
     const inside = metrics("Payments", "a.recording");
@@ -346,6 +346,18 @@ describe("Phase 3: a Sump's streams and events (REQ-000069, br-PROJ-000008-sJpO9
     expect(s?.events[0]?.disabled).toBeTruthy();
     ws.applyLists("s1", lists(["api", "db"], ["slow"]));
     expect(sumpOf(ws)?.streams.every((n) => !n.disabled)).toBe(true);
+  });
+
+  it("TEST-000396-sJpO9KMY: marks an event its Sump turned off, not once it is on again", () => {
+    const { ws, store, p } = setup();
+    ws.applyLists("s1", { ...lists(["api"], ["slow", "fast"]), off: ["evt-slow"] });
+    expect(sumpOf(ws)?.events.map((n) => [n.name, n.off === true])).toEqual([
+      ["slow", true],
+      ["fast", false],
+    ]);
+    expect(store.isDirty(p.id)).toBe(false);
+    ws.applyLists("s1", lists(["api"], ["slow", "fast"]));
+    expect(sumpOf(ws)?.events.some((n) => n.off)).toBe(false);
   });
 
   it("deletes a disabled stream from the project only, and refuses one the Sump still has", () => {

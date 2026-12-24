@@ -1,20 +1,30 @@
 /**
- * The Sump menu's Update… (correlate-sidebar Phase 3, REQ-000070-sJpO9KMY;
+ * The Sump menu's Edit… (correlate-sidebar Phase 3, REQ-000070-sJpO9KMY;
  * design section 9: in place of Edit Sump…): the Sump's name, and for a
  * remote Sump another SSH private key, pasted. The new key must log in
  * before it replaces the old one; a failed change keeps the current
- * connection (br-SUMP-000003-sJpO9KMY). Updating the Sump's software is not
- * offered: there is no such service yet.
+ * connection (br-SUMP-000003-sJpO9KMY). A sub-Sump has its name only: it has
+ * no SSH key of the app's own (FR-000392-sJpO9KMY). The name is what its
+ * project's tree shows, kept in the project (unsaved until Save) and in the
+ * catalog.
  */
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../../components/index.js";
 import type { ListedSump, ShellBridge } from "../bridge.js";
 
+/** The Sump or sub-Sump Edit… opens on: its id, its name as the tree shows it. */
+export interface EditedSump {
+  id: string;
+  name: string;
+  kind: ListedSump["kind"] | "child";
+  sshTarget?: string;
+}
+
 /** The dialog's props. */
-export interface UpdateSumpDialogProps {
+export interface EditSumpDialogProps {
   bridge: ShellBridge;
-  /** The Sump being updated; null keeps the dialog closed. */
-  sump: ListedSump | null;
+  /** The Sump being edited; null keeps the dialog closed. */
+  sump: EditedSump | null;
   onClose: () => void;
   /** Tell the user, in the status bar. */
   say: (text: string) => void;
@@ -22,8 +32,8 @@ export interface UpdateSumpDialogProps {
   onChanged?: () => void;
 }
 
-/** Update…: rename the Sump, or give a remote one another key. */
-export function UpdateSumpDialog({ bridge, sump, onClose, say, onChanged }: UpdateSumpDialogProps) {
+/** Edit…: rename the Sump, or give a remote one another key (FR-000386-sJpO9KMY). */
+export function EditSumpDialog({ bridge, sump, onClose, say, onChanged }: EditSumpDialogProps) {
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
@@ -44,9 +54,11 @@ export function UpdateSumpDialog({ bridge, sump, onClose, say, onChanged }: Upda
     setError("");
     try {
       if (renamed) {
+        const kept = await bridge.store?.relabelSump?.(sump.id, name.trim());
+        if (kept && !kept.ok) return setError(`Not renamed: ${kept.message ?? "refused"}`);
         const r = await bridge.sump.rename?.({ id: sump.id, name: name.trim() });
-        if (!r?.ok) return setError(`Not renamed: ${r?.message ?? "not available here"}`);
-        say(`Renamed the Sump to ${name.trim()}.`);
+        if (!kept && !r?.ok) return setError(`Not renamed: ${r?.message ?? "not available here"}`);
+        say(`Renamed the ${sump.kind === "child" ? "sub-Sump" : "Sump"} to ${name.trim()}.`);
       }
       if (rekeyed) {
         const r = await bridge.sump.replaceKey?.({ id: sump.id, keyPem: key });
@@ -65,10 +77,10 @@ export function UpdateSumpDialog({ bridge, sump, onClose, say, onChanged }: Upda
 
   return (
     <Dialog
-      id="dlg-update-sump"
+      id="dlg-edit-sump"
       open={sump !== null}
       onClose={busy ? () => {} : onClose}
-      title={`Update ${sump?.name ?? "the Sump"}`}
+      title={`Edit ${sump?.name ?? "the Sump"}`}
     >
       <form onSubmit={(e) => void save(e)}>
         <label className="ctl block">
@@ -108,7 +120,7 @@ export function UpdateSumpDialog({ bridge, sump, onClose, say, onChanged }: Upda
             Cancel
           </Button>
           <Button kind="primary" type="submit" disabled={busy}>
-            Update
+            Save
           </Button>
         </div>
       </form>

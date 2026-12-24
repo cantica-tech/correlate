@@ -38,3 +38,33 @@ def test_no_host_networking() -> None:
     services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
     for name, service in services.items():
         assert service.get("network_mode") != "host", f"{name} uses host networking"
+
+
+SUPERVISORD = Path(__file__).resolve().parent.parent / "container" / "supervisord.conf"
+
+
+def redis_command() -> list[str]:
+    """The `redis-server` command line supervisord runs, split into words."""
+    line = next(
+        line
+        for line in SUPERVISORD.read_text(encoding="utf-8").splitlines()
+        if line.startswith("command=redis-server")
+    )
+    return line.removeprefix("command=").split()
+
+
+def test_redis_keeps_its_data_in_the_data_volume() -> None:
+    """br-RECORD-000006-sJpO9KMY: Redis appends to a file in the Sump's data
+    volume, so records survive the container's restart and re-creation."""
+    words = redis_command()
+    option = {words[i]: words[i + 1] for i in range(1, len(words) - 1) if words[i].startswith("--")}
+    assert option["--dir"] == "/var/lib/correlate-sump"
+    assert option["--appendonly"] == "yes"
+    assert option["--appendfsync"] == "everysec"
+    compose = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["sump"]
+    assert "sump-data:/var/lib/correlate-sump" in compose["volumes"]
+
+
+def test_redis_listens_on_loopback_only() -> None:
+    words = redis_command()
+    assert words[words.index("--bind") + 1] == "127.0.0.1"

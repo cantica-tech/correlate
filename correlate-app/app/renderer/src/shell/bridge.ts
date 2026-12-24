@@ -460,11 +460,13 @@ export interface PanelSumpView {
   reason?: string;
   /** A sub-Sump's version, as its parent reports it. */
   version?: string | null;
-  /** A sub-Sump of another version than its parent's: "needs updating" (design section 6). */
-  needsUpdate?: boolean;
+  /** Why Upgrade… cannot act on a top Sump, beyond its state (FR-000391-sJpO9KMY). */
+  cannotUpgrade?: string;
+  /** A sub-Sump of another version than its parent's: "needs upgrading" (design section 6). */
+  needsUpgrade?: boolean;
   /** How a sub-Sump's data reaches its parent; absent when the parent does not report it. */
   replication?: ChildReplicationView;
-  /** A sub-Sump its parent is updating, detaching or uninstalling: "being updated" (FR-000338, FR-000339-sJpO9KMY). */
+  /** A sub-Sump its parent is upgrading, detaching or uninstalling: "being upgraded" (FR-000338, FR-000339-sJpO9KMY). */
   busy?: string;
   /** The host a sub-Sump runs on (FR-000339-sJpO9KMY). */
   host?: string;
@@ -488,6 +490,8 @@ export interface PanelNamedView {
   via?: string;
   /** Its sub-Sump is unreachable: the time (ms) of the last record copied, null if not known (design 6). */
   viaSilent?: { dataUntil: number | null };
+  /** An event its Sump has turned off (FR-000395-sJpO9KMY). */
+  off?: true;
 }
 
 /** What the project panels ask of the window that shows the live view (Phase 3). */
@@ -644,13 +648,16 @@ export interface ShellBridge {
     open(id: string, options?: { tab?: boolean }): Promise<ShowAnswer>;
     /** Show captures, downloads or files the OS handed the app; they join the selected project. */
     addPaths(paths: string[]): Promise<ShowAnswer>;
-    importCttc(): Promise<ShowAnswer>;
+    /** Import Metrics File…; `into`, the explorer row chosen on, takes the copies (FR-000387-sJpO9KMY). */
+    importCttc(into?: string): Promise<ShowAnswer>;
     /** Migrate `.correlator` files into the store and show their panels. */
     adopt(paths: string[]): Promise<StoreAnswer>;
     /** Ask a Sump (or every Sump of the panels) for its streams and events now. */
     revalidate?(sump?: string): Promise<StoreAnswer>;
     /** Use This Sump… (br-PROJ-000008-sJpO9KMY): keep the identity a Sump answered with. */
     acceptSump?(sump: string): Promise<StoreAnswer>;
+    /** Edit…'s name for a Sump or sub-Sump, in its project (FR-000392-sJpO9KMY). */
+    relabelSump?(sump: string, label: string): Promise<StoreAnswer>;
     /** Take a disabled stream or event out of its project. */
     removeNamed?(sump: string, kind: "stream" | "event", id: string): Promise<StoreAnswer>;
     /** Take a file gone from disk out of its project. */
@@ -668,8 +675,10 @@ export interface ShellBridge {
     leaveSump?(sump: string): Promise<StoreAnswer>;
     /** Who use a Sump, for its menu (FR-000370-sJpO9KMY). */
     sumpUsers?(sump: string): Promise<SumpUsers>;
-    /** Update… a sub-Sump through its parent (FR-000338-sJpO9KMY). */
-    updateChild?(sump: string): Promise<StoreAnswer>;
+    /** Upgrade… a sub-Sump through its parent (FR-000338-sJpO9KMY). */
+    upgradeChild?(sump: string): Promise<StoreAnswer>;
+    /** Upgrade… a Sump on its host over SSH, to the app's version (FR-000391-sJpO9KMY). */
+    upgradeSump?(sump: string): Promise<StoreAnswer>;
     /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339-sJpO9KMY). */
     detachChild?(sump: string): Promise<StoreAnswer>;
     /** The metric file explorer (REQ-000073-sJpO9KMY). */
@@ -699,6 +708,8 @@ export interface ShellBridge {
     folders?(
       row: string,
     ): Promise<{ ok: boolean; message?: string; folders: { row: string; path: string }[] }>;
+    /** Show a metric file or folder in the system's file manager (FR-000396-sJpO9KMY). */
+    reveal?(row: string): Promise<{ ok: boolean; message?: string }>;
     tracks(): Promise<{
       file: string | null;
       kept: boolean;
@@ -857,7 +868,7 @@ export interface ShellBridge {
     identityKey?(): Promise<{ ok: true; publicKey: string } | { ok: false; message: string }>;
     /** A file chosen with the system's dialog; null when cancelled. */
     chooseFile?(kind: "key" | "image"): Promise<string | null>;
-    /** Rename a Sump in the catalog (Update…, REQ-000070-sJpO9KMY). */
+    /** Rename a Sump in the catalog (Edit…, REQ-000070-sJpO9KMY). */
     rename?(change: { id: string; name: string }): Promise<{ ok: boolean; message?: string }>;
     /** Give a remote Sump another SSH key; it must log in first. */
     replaceKey?(change: { id: string; keyPem: string }): Promise<{ ok: boolean; message?: string }>;

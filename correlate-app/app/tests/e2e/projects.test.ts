@@ -46,7 +46,7 @@ describe.skipIf(headless)("correlate-sidebar Phase 2: the project panels in the 
       await main.keyboard.press("Enter");
       await row(main, "Billing").waitFor();
       expect(storeText()).toMatch(/name: Billing/);
-      // A capture dropped on the window is copied into Orphaned metrics,
+      // A capture dropped on the window is copied into Retained metrics,
       // its original untouched (correlate-sidebar Phase 4, REQ-000073-sJpO9KMY).
       const capture = path.join(home, "run.recording");
       writeFileSync(capture, archive());

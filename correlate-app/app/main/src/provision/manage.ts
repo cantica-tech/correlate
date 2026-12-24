@@ -414,7 +414,7 @@ function liveChild(ctx: RemoteContext, id: string): SumpEntry | (ManageResult & 
 }
 
 /**
- * Update… a sub-Sump (FR-000338-sJpO9KMY, br-FED-000010; design section
+ * Upgrade… a sub-Sump (FR-000338-sJpO9KMY, br-FED-000010; design section
  * 4.4): its parent's `POST /children/{id}/upgrade`, through the parent's
  * session; the parent pulls its own image on the host and recreates the
  * child with it, keeping its data. Answers the child as the parent reports
@@ -428,14 +428,14 @@ export async function upgradeChild(ctx: RemoteContext, id: string): Promise<Mana
     method: "POST",
     suffix: "/upgrade",
     timeoutMs: UPGRADE_TIMEOUT_MS,
-    step: "update the sub-Sump",
+    step: "upgrade the sub-Sump",
   });
   if (!r.ok) {
     const { containerRemains: _kept, ...failed } = r.failed;
     return failed;
   }
   const child = (r.value as { child?: unknown } | null)?.child;
-  (ctx.logger ?? console).info(`sub-Sump ${id} updated through ${r.parent.id}`);
+  (ctx.logger ?? console).info(`sub-Sump ${id} upgraded through ${r.parent.id}`);
   return { ok: true, id, parentId: r.parent.id, child: child ?? null };
 }
 

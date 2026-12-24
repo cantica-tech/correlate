@@ -35,7 +35,6 @@ import { setAppearance } from "../theme/appearance.js";
 import type {
   CaptureRequest,
   LayoutChange,
-  ListedSump,
   LiveSettings,
   OpenList,
   RecordingState,
@@ -50,9 +49,9 @@ import { DelayDialog } from "./DelayDialog.js";
 import { DockerQuestionDialog, offersNewSump } from "./DockerQuestionDialog.js";
 import { NewSumpDialog } from "./NewSumpDialog.js";
 import { PreferencesDialog } from "./PreferencesDialog.js";
+import { type EditedSump, EditSumpDialog } from "./projects/EditSumpDialog.js";
 import { UninstallSumpDialog } from "./projects/ProjectDialogs.js";
 import { type NodeAction, ProjectsArea } from "./projects/ProjectsArea.js";
-import { UpdateSumpDialog } from "./projects/UpdateSumpDialog.js";
 import { Sidebar } from "./Sidebar.js";
 import { SumpLogTab } from "./SumpLogTab.js";
 import { EmptyView, TabStrip } from "./TabStrip.js";
@@ -123,8 +122,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     setStreamsVersion((v) => v + 1);
     void bridge.sump.active().then((s) => (s ? bridge.store?.revalidate?.(s.id) : undefined));
   }, [bridge]);
-  // The Sump menu's Update… and its chart commands (correlate-sidebar Phase 3).
-  const [updating, setUpdating] = useState<ListedSump | null>(null);
+  // The Sump menu's Edit… and its chart commands (correlate-sidebar Phase 3).
+  const [editing, setEditing] = useState<EditedSump | null>(null);
   /** The Sump the status bar's Uninstall Sump… asks about (REQ-000070-sJpO9KMY). */
   const [uninstalling, setUninstalling] = useState<{ id: string; name: string } | null>(null);
   const [chartCommand, setChartCommand] = useState<{
@@ -585,9 +584,19 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       }
       if (name === "capture-metrics" || name === "take-snapshot" || name === "use-stream")
         backToLive();
-      if (name === "update-sump") {
+      // Edit… on a Sump or a sub-Sump (FR-000392-sJpO9KMY), named as its tree shows it.
+      if (name === "edit-sump") {
         const listed = (await bridge.sump.list()).find((s) => s.id === target.sump);
-        if (listed) setUpdating(listed);
+        const shown = (await bridge.store?.get())?.panels
+          .flatMap((p) => p.sumps)
+          .find((s) => s.id === target.sump);
+        if (listed || shown)
+          setEditing({
+            id: target.sump ?? "",
+            name: shown?.label ?? listed?.name ?? "",
+            kind: listed?.kind ?? "child",
+            sshTarget: listed?.sshTarget,
+          });
       }
       if (name === "capture-metrics")
         setChartCommand((c) => ({ kind: "capture", seq: (c?.seq ?? 0) + 1 }));
@@ -1079,10 +1088,10 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         onClose={() => setTemplatesOpen(false)}
         say={say}
       />
-      <UpdateSumpDialog
+      <EditSumpDialog
         bridge={bridge}
-        sump={updating}
-        onClose={() => setUpdating(null)}
+        sump={editing}
+        onClose={() => setEditing(null)}
         say={say}
         onChanged={streamsChanged}
       />
@@ -1105,7 +1114,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         bridge={bridge}
         onSumpAction={(name, sump) => {
           if (name === "new-sump") setNewSump("new");
-          else if (sump && name === "update-sump") void runNode("update-sump", { sump: sump.id });
+          else if (sump && name === "edit-sump") void runNode("edit-sump", { sump: sump.id });
           else if (sump) setUninstalling(sump);
         }}
         onStreamAction={(name) =>
@@ -1139,7 +1148,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         }
         sumpLocked={
           tabbed && activeTab?.kind === "metric"
-            ? `${activeTab.label} is ${activeTab.project ? `in ${workspace?.panels.find((p) => p.id === activeTab.project)?.name ?? "its project"}` : "in Orphaned metrics"}: the Sump switcher acts in a project's tab`
+            ? `${activeTab.label} is ${activeTab.project ? `in ${workspace?.panels.find((p) => p.id === activeTab.project)?.name ?? "its project"}` : "in Retained metrics"}: the Sump switcher acts in a project's tab`
             : null
         }
       />

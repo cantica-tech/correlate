@@ -227,12 +227,14 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "adopt",
       "revalidate",
       "acceptSump",
+      "relabelSump",
       "removeNamed",
       "removeMissing",
       "deleteSump",
       "leaveSump",
       "sumpUsers",
-      "updateChild",
+      "upgradeChild",
+      "upgradeSump",
       "detachChild",
       "newFolder",
       "renameEntry",
@@ -241,6 +243,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "trash",
       "describe",
       "folders",
+      "reveal",
       "exportProject",
       "importProject",
       "openTab",
@@ -272,6 +275,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
     await store.trash?.("m:prj-1:a.recording");
     await store.describe?.("f:prj-1:Runs");
     await store.folders?.("m:prj-1:a.recording");
+    await store.reveal?.("m:prj-1:a.recording");
     await store.exportProject?.("prj-1", true);
     await store.importProject?.("/p.zip", "Copy");
     // Phase 5 (REQ-000077-sJpO9KMY): the tabs.
@@ -301,6 +305,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["store:trash", { row: "m:prj-1:a.recording" }],
       ["store:describe", { row: "f:prj-1:Runs" }],
       ["store:folders", { row: "m:prj-1:a.recording" }],
+      ["store:reveal", { row: "m:prj-1:a.recording" }],
       ["store:exportProject", { id: "prj-1", goOn: true }],
       ["store:importProject", { file: "/p.zip", name: "Copy" }],
       ["store:openTab", { row: "p:prj-1", sump: "s1", stream: "api" }],

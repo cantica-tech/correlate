@@ -33,7 +33,7 @@ Docked (left shown; right mirrors it):
 │     ▸ incidents           │                                              │
 │       checkout.recording  │                                              │
 │ ▸ Billing                 │                                              │
-│ ▸ Orphaned metrics        │                                              │
+│ ▸ Retained metrics        │                                              │
 └───────────────────────────┴──────────────────────────────────────────────┘
 ```
 
@@ -82,7 +82,7 @@ Project name
     ├── <folder>
     │   └── <metric file>
     └── <metric file>
-Orphaned metrics
+Retained metrics
 ├── <folder>, such as "Billing (deleted 2026-12-09 15-04)"
 └── <metric file>
 ```
@@ -331,7 +331,7 @@ same place and behavior.
 | --- | --- | --- |
 | store | `%USERPROFILE%\.correlate\store.yaml` | `~/.correlate/store.yaml` |
 | project metrics | `%USERPROFILE%\.correlate\metrics\<project folder>\` | `~/.correlate/metrics/<project folder>/` |
-| orphaned metrics | `%USERPROFILE%\.correlate\metrics\.orphaned\` | `~/.correlate/metrics/.orphaned/` |
+| retained metrics | `%USERPROFILE%\.correlate\metrics\.orphaned\` | `~/.correlate/metrics/.orphaned/` |
 | pending file operations | `%USERPROFILE%\.correlate\pending-ops.json` | `~/.correlate/pending-ops.json` |
 
 A project's folder is its name (ADR-000001). `.orphaned` cannot collide with a

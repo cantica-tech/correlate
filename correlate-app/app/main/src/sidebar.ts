@@ -57,7 +57,7 @@ export const SIDEBAR_ACTIONS = [
   "ask-export-project",
   // From the tree's node menus (correlate-sidebar Phase 3, REQ-000070), with
   // a target: the main window goes to that Sump (and stream) first.
-  "update-sump",
+  "edit-sump",
   "capture-metrics",
   "take-snapshot",
   "promote-data-stream",

@@ -11,9 +11,9 @@
  *     provisioning     provisioning    spinner
  *     active           active          normal
  *     unreachable      unreachable     ⚠ grey, the parent's reason
- *     version-mismatch active          ⚠ grey, "needs updating"
+ *     version-mismatch active          ⚠ grey, "needs upgrading"
  *     uninstalling     (unchanged)     spinner (busy, as the store's mark)
- *     upgrading        (unchanged)     spinner, "being updated" (FR-000338-sJpO9KMY)
+ *     upgrading        (unchanged)     spinner, "being upgraded" (FR-000338-sJpO9KMY)
  *     detaching        (unchanged)     spinner, "being detached" (FR-000339-sJpO9KMY)
  *     no answer        unchanged       grey, "unknown"
  *
@@ -118,10 +118,10 @@ export interface ShownChild {
   /** Its version, as the parent reports it. */
   version?: string | null;
   /** Its version is not the parent's: the parent stopped copying its records (design section 6). */
-  needsUpdate?: boolean;
+  needsUpgrade?: boolean;
   /** How its data reaches its parent, when the parent reports it. */
   replication?: ChildReplication;
-  /** While busy (shown `uninstalling`): what its parent is doing, "being updated" (FR-000338-sJpO9KMY). */
+  /** While busy (shown `uninstalling`): what its parent is doing, "being upgraded" (FR-000338-sJpO9KMY). */
   busy?: string;
   /** The host it runs on, as the catalog has it (FR-000339-sJpO9KMY: named in Keep Running on Its Own…). */
   host?: string;
@@ -148,7 +148,7 @@ const BUSY = new Set(["uninstalling", "upgrading", "detaching"]);
 /** What a busy sub-Sump's node says, per the parent's state (FR-000338, FR-000339-sJpO9KMY). */
 const BUSY_SAID: Record<string, string> = {
   uninstalling: "being uninstalled",
-  upgrading: "being updated",
+  upgrading: "being upgraded",
   detaching: "being detached",
 };
 
@@ -276,8 +276,8 @@ export class ChildReports {
       if (mismatch || child.version_ok === false)
         return {
           state: "active",
-          reason: `needs updating: ${child.version ? `it runs ${child.version}, ` : ""}not ${parent}'s version, so ${parent} does not copy its records`,
-          needsUpdate: true,
+          reason: `needs upgrading: ${child.version ? `it runs ${child.version}, ` : ""}not ${parent}'s version, so ${parent} does not copy its records`,
+          needsUpgrade: true,
           ...extra,
         };
       return { state: "active", reason: `${parent} reports it active`, ...extra };

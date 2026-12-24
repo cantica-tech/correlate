@@ -15,7 +15,7 @@ export const DIALOG_CASES = {
   "use-sump": { id: "dlg-use-sump", ready: "li" },
   "track-delay": { id: "dlg-track-delay", ready: "input" },
   reconnect: { id: "dlg-reconnect-sump", ready: "input" },
-  update: { id: "dlg-update-sump", ready: "input" },
+  edit: { id: "dlg-edit-sump", ready: "input" },
   promote: { id: "dlg-promote", ready: "option" },
   "save-template": { id: "dlg-save-template", ready: "#save-template-name" },
   templates: { id: "dlg-templates", ready: "#tpl-name" },

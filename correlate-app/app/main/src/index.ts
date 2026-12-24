@@ -76,6 +76,7 @@ export {
 export { reconnectRemote } from "./provision/reconnect.js";
 export { runCommand } from "./provision/runner.js";
 export { connectSsh } from "./provision/ssh.js";
+export { SumpVersions, upgradeRemote, upgradeState } from "./provision/upgrade.js";
 export {
   diskDeps,
   markerDeps,

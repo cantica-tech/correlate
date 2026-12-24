@@ -12,7 +12,7 @@
  *   while another project's tab is shown, where Stop is disabled, and is
  *   saved into its own project when stopped from its own tab;
  * - scenario 8: deleting that project uninstalls its Sump (its containers
- *   gone) and keeps its metrics in Orphaned metrics.
+ *   gone) and keeps its metrics in Retained metrics.
  *
  * Nothing of the developer's own local Sump is touched: `CORRELATE_LOCAL_PROJECT`
  * points the app's uninstall at this test's project, whose image is a tag of

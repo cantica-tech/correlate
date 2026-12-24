@@ -99,7 +99,18 @@ export class MetricFolders {
    * absent: written under a temporary name, then renamed.
    */
   importIntoOrphans(source: string, folder = ""): string {
-    const dir = path.join(this.orphanDir(), ...folder.split("/").filter(Boolean));
+    return this.importInto(
+      path.join(this.orphanDir(), ...folder.split("/").filter(Boolean)),
+      source,
+    );
+  }
+
+  /**
+   * Copy a file into `dir` (a folder of the store's: a project's Metrics or
+   * one of its folders, FR-000387-sJpO9KMY), under a free name, complete or
+   * absent. Returns the copy's path.
+   */
+  importInto(dir: string, source: string): string {
     mkdirSync(dir, { recursive: true });
     const temp = path.join(dir, `${PARTIAL}${randomBytes(4).toString("hex")}`);
     copyFileSync(source, temp, constants.COPYFILE_EXCL);

@@ -70,6 +70,8 @@ export interface PanelNamed {
    * of the last record its parent copied, null when not known.
    */
   viaSilent?: { dataUntil: number | null };
+  /** An event its Sump has turned off (FR-000395-sJpO9KMY). */
+  off?: true;
 }
 
 /** A Sump in a panel. */
@@ -102,15 +104,20 @@ export interface PanelSump {
   parent?: string;
   /** A sub-Sump's state as shown, from its parent's report, and why. */
   reason?: string;
-  /** A sub-Sump's version, as its parent reports it. */
+  /** A sub-Sump's version, as its parent reports it; a top Sump's, as it answers (FR-000391-sJpO9KMY). */
   version?: string | null;
-  /** A sub-Sump of another version than its parent's: "needs updating" (design section 6). */
-  needsUpdate?: boolean;
+  /**
+   * A sub-Sump of another version than its parent's, a top Sump of another
+   * than the app's (FR-000391-sJpO9KMY): "needs upgrading" (design section 6).
+   */
+  needsUpgrade?: boolean;
+  /** Why Upgrade… cannot act on a top Sump, beyond its state (FR-000391-sJpO9KMY). */
+  cannotUpgrade?: string;
   /** How a sub-Sump's data reaches its parent, when the parent reports it (design 5.4, 5.5). */
   replication?: ChildReplication;
   /**
-   * A sub-Sump being updated, detached or uninstalled through its parent:
-   * what is said beside its spinner, "being updated" (FR-000338,
+   * A sub-Sump being upgraded, detached or uninstalled through its parent:
+   * what is said beside its spinner, "being upgraded" (FR-000338,
    * FR-000339-sJpO9KMY; design section 4.3).
    */
   busy?: string;
@@ -174,12 +181,14 @@ export interface SumpShownState {
   /** The parent's data stream a sub-Sump collects. */
   stream?: string;
   version?: string | null;
-  needsUpdate?: boolean;
+  needsUpgrade?: boolean;
   replication?: ChildReplication;
-  /** A sub-Sump its parent is updating, detaching or uninstalling: what is said. */
+  /** A sub-Sump its parent is upgrading, detaching or uninstalling: what is said. */
   busy?: string;
   /** The host a sub-Sump runs on. */
   host?: string;
+  /** Why Upgrade… cannot act on a top Sump, beyond its state (FR-000391-sJpO9KMY). */
+  cannotUpgrade?: string;
 }
 
 /** What the workspace asks of the rest of the app. */
@@ -208,6 +217,8 @@ export interface SumpLists {
   events: Named[];
   /** Its data streams a sub-Sump collects: stream ID → the sub-Sump's host (FR-000324-sJpO9KMY). */
   via?: Record<string, string>;
+  /** Its events that are turned off, by ID (FR-000395-sJpO9KMY). */
+  off?: string[];
 }
 
 /** A target's host, without its user and brackets. */
@@ -302,7 +313,7 @@ export class Workspace {
   private readonly answered = new Map<string, SumpLists>();
   /** Why a Sump could not be asked (its login failed, it is not connected). */
   private readonly problems = new Map<string, string>();
-  /** Sub-Sumps being updated or detached through their parent, this run (FR-000338, FR-000339). */
+  /** Sub-Sumps being upgraded or detached through their parent, this run (FR-000338, FR-000339). */
   private readonly busy = new Map<string, string>();
   /**
    * Sub-Sumps just detached, this run, by their old ID: their project and
@@ -469,14 +480,14 @@ export class Workspace {
       v.kind === "metric" && (count.get(v.label) ?? 0) > 1
         ? {
             ...v,
-            label: `${v.label} — ${v.project ? (this.store.get(v.project)?.name ?? "") : "Orphaned metrics"}`,
+            label: `${v.label} — ${v.project ? (this.store.get(v.project)?.name ?? "") : "Retained metrics"}`,
           }
         : v,
     );
   }
 
   /** The file a metric tab's row names, whether or not it is on disk. */
-  private rowPath(row: string): string | null {
+  rowPath(row: string): string | null {
     const [kind, ...rest] = row.split(":");
     const tail = (n: number) => rest.slice(n).join(":");
     if (kind === "o") return path.join(this.store.metrics.orphanDir(), ...tail(0).split("/"));
@@ -752,9 +763,16 @@ export class Workspace {
             : {}),
         };
       }),
-      events: rows(s.events, answered?.events, "event"),
+      events: rows(s.events, answered?.events, "event").map((n) =>
+        !n.disabled && answered?.off?.includes(n.id) ? { ...n, off: true as const } : n,
+      ),
       ...(s.remote ? { remote: { ...s.remote } } : {}),
       ...(mismatch ? { mismatch: true } : {}),
+      // Its version against the app's, and an upgrade running (FR-000391-sJpO9KMY).
+      ...(live?.version !== undefined ? { version: live.version } : {}),
+      ...(live?.needsUpgrade ? { needsUpgrade: true } : {}),
+      ...(live?.cannotUpgrade ? { cannotUpgrade: live.cannotUpgrade } : {}),
+      ...(this.busy.get(s.id) ? { busy: this.busy.get(s.id) } : {}),
     };
   }
 
@@ -780,7 +798,7 @@ export class Workspace {
       parent: s.parent,
       ...(live?.reason ? { reason: live.reason } : {}),
       ...(live?.version !== undefined ? { version: live.version } : {}),
-      ...(live?.needsUpdate ? { needsUpdate: true } : {}),
+      ...(live?.needsUpgrade ? { needsUpgrade: true } : {}),
       ...(live?.replication ? { replication: live.replication } : {}),
       ...(busy ? { busy } : {}),
       ...(live?.host ? { host: live.host } : {}),
@@ -808,7 +826,7 @@ export class Workspace {
   }
 
   /**
-   * Mark a sub-Sump busy while its parent updates or detaches it
+   * Mark a sub-Sump busy while its parent upgrades or detaches it
    * (FR-000338, FR-000339-sJpO9KMY): shown with a spinner and `what`, on this
    * run only (the store keeps no mark: the parent finishes or reports an
    * interrupted step itself, FR-000337-sJpO9KMY). False when it is already busy.
@@ -1307,14 +1325,18 @@ export class Workspace {
    * File…, a capture saved through the dialog) is copied into the orphaned
    * area, its source only read (ADR-000003, REQ-000073-sJpO9KMY); a file
    * already under the store's folders stays where it is. Returns the file
-   * to show. No external reference is made any more.
+   * to show. No external reference is made any more. `into`, an absolute
+   * folder of the store's, takes the copy instead of the orphaned area.
    */
-  importFile(file: string): string {
+  importFile(file: string, into?: string): string {
     const root = path.resolve(this.store.metrics.root);
     if (path.resolve(file).startsWith(root + path.sep)) return path.resolve(file);
     if (this.store.mode !== "writable")
       throw new StoreError("The project store cannot be changed here: the status bar says why.");
-    return this.store.metrics.importIntoOrphans(file);
+    // `into`: a folder of the store's the file was imported on (FR-000387-sJpO9KMY).
+    return into
+      ? this.store.metrics.importInto(into, file)
+      : this.store.metrics.importIntoOrphans(file);
   }
 
   /** The tree row of a file under the store's folders (to select it), or null. */
@@ -1341,6 +1363,22 @@ export class Workspace {
   private contextProject(): StoreProject | undefined {
     const id = this.viewProject();
     return id ? this.store.get(id) : this.selectedProject();
+  }
+
+  /**
+   * Edit…'s name for a Sump or sub-Sump in its project (FR-000392-sJpO9KMY):
+   * what the tree shows, unsaved until Save. Refused for a Sump in no project
+   * or a name not 1 to 100 characters.
+   */
+  relabelSump(id: string, label: unknown): void {
+    if (typeof label !== "string" || !label.trim() || label.trim().length > 100)
+      throw new StoreError("A Sump's name is 1 to 100 characters.");
+    const owner = this.store.ownerOfSump(id);
+    if (!owner) throw new StoreError("That Sump is not in a project.");
+    this.store.update(owner.id, (p) => ({
+      ...p,
+      sumps: p.sumps.map((s) => (s.id === id ? { ...s, label: label.trim() } : s)),
+    }));
   }
 
   /** A Sump in no project joins the active tab's project, selected in it; unsaved until Save. */

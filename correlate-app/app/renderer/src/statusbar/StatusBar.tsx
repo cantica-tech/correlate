@@ -54,7 +54,7 @@ export interface StatusBarProps {
    * window's Sump; without it they stay disabled, as before.
    */
   onSumpAction?: (
-    name: "new-sump" | "update-sump" | "uninstall-sump",
+    name: "new-sump" | "edit-sump" | "uninstall-sump",
     sump: { id: string; name: string } | null,
   ) => void;
   /** Runs a data-stream action from the data-stream pill's menu (REQ-000027-sJpO9KMY). */
@@ -216,7 +216,7 @@ export function StatusBar({
   const sumpEntry = (
     label: string,
     icon: IconName,
-    name: "new-sump" | "update-sump" | "uninstall-sump",
+    name: "new-sump" | "edit-sump" | "uninstall-sump",
     title: string,
   ): MenuEntry => {
     const needsSump = name !== "new-sump";
@@ -231,7 +231,7 @@ export function StatusBar({
   };
   const menu: MenuEntry[] = [
     sumpEntry("New Sump…", "new", "new-sump", "Provision a Sump"),
-    sumpEntry("Edit Sump…", "edit", "update-sump", "Rename a Sump or replace its key"),
+    sumpEntry("Edit Sump…", "edit", "edit-sump", "Rename a Sump or replace its key"),
     sumpEntry("Uninstall Sump…", "remove", "uninstall-sump", "Remove a Sump"),
     ...(adopt
       ? [

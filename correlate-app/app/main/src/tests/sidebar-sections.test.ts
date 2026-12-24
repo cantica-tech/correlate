@@ -27,14 +27,13 @@ describe("REQ-000021-sJpO9KMY: the sidebar's actions", () => {
       "ask-load-project",
       "ask-import-project",
       "ask-export-project",
-      "update-sump",
+      "edit-sump",
       "capture-metrics",
       "take-snapshot",
       "promote-data-stream",
       "edit-event",
       "use-stream",
     ]);
-    expect(SIDEBAR_ACTIONS).not.toContain("edit-sump");
     expect(SIDEBAR_ACTIONS).not.toContain("uninstall-sump");
   });
 });

@@ -15,6 +15,7 @@ import type {
   SumpTemplate,
 } from "../../../renderer/src/shell/bridge.js";
 import { DelayDialog } from "../../../renderer/src/shell/DelayDialog.js";
+import { EditSumpDialog } from "../../../renderer/src/shell/projects/EditSumpDialog.js";
 import {
   ConfirmDeleteDialog,
   DeleteEntryDialog,
@@ -28,7 +29,6 @@ import {
 } from "../../../renderer/src/shell/projects/ProjectDialogs.js";
 import { ReconnectDialog } from "../../../renderer/src/shell/projects/ReconnectDialog.js";
 import { SaveTemplateDialog } from "../../../renderer/src/shell/projects/SaveTemplateDialog.js";
-import { UpdateSumpDialog } from "../../../renderer/src/shell/projects/UpdateSumpDialog.js";
 import { TemplatesDialog } from "../../../renderer/src/shell/TemplatesDialog.js";
 import { VaultDialog } from "../../../renderer/src/shell/VaultDialog.js";
 import { PromoteDialog } from "../../../renderer/src/streams/PromoteDialog.js";
@@ -158,18 +158,14 @@ const DIALOGS: Record<DialogCase, () => ReactElement> = {
     <DelayDialog delaying={{ name: "web", secs: 2 }} onSet={none} onClose={none} />
   ),
   reconnect: () => <ReconnectDialog bridge={bridge} sump={IMPORTED} onClose={none} say={none} />,
-  update: () => (
-    <UpdateSumpDialog
+  edit: () => (
+    <EditSumpDialog
       bridge={bridge}
       sump={{
         id: "s1",
         name: "lab",
         kind: "remote",
         sshTarget: "ops@lab.example.org",
-        sshPort: 22,
-        sumpPort: 8765,
-        state: "active",
-        current: true,
       }}
       onClose={none}
       say={none}

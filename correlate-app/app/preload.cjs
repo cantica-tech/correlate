@@ -113,12 +113,14 @@ const STORE_CHANNELS = {
   adopt: "store:adopt",
   revalidate: "store:revalidate",
   acceptSump: "store:acceptSump",
+  relabelSump: "store:relabelSump",
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
   leaveSump: "store:leaveSump",
   sumpUsers: "store:sumpUsers",
-  updateChild: "store:updateChild",
+  upgradeChild: "store:upgradeChild",
+  upgradeSump: "store:upgradeSump",
   detachChild: "store:detachChild",
   newFolder: "store:newFolder",
   renameEntry: "store:renameEntry",
@@ -127,6 +129,7 @@ const STORE_CHANNELS = {
   trash: "store:trash",
   describe: "store:describe",
   folders: "store:folders",
+  reveal: "store:reveal",
   exportProject: "store:exportProject",
   importProject: "store:importProject",
   openTab: "store:openTab",
@@ -368,13 +371,15 @@ contextBridge.exposeInMainWorld("correlate", {
     /** Show captures, downloads or files the OS handed the app; they join the selected project. */
     addPaths: (paths) => ipcRenderer.invoke(STORE_CHANNELS.addPaths, paths),
     /** Import cttc's files as correlate-app's (the open dialog), then show them. */
-    importCttc: () => ipcRenderer.invoke(STORE_CHANNELS.importCttc),
+    importCttc: (into) => ipcRenderer.invoke(STORE_CHANNELS.importCttc, into),
     /** Migrate `.correlator` files into the store and show their panels. */
     adopt: (paths) => ipcRenderer.invoke(STORE_CHANNELS.adopt, paths),
     /** Ask a Sump (`sump`), or every Sump of the panels, for its streams and events now. */
     revalidate: (sump) => ipcRenderer.invoke(STORE_CHANNELS.revalidate, { sump }),
     /** Use This Sump… (br-PROJ-000008): keep the identity `sump` answered with. */
     acceptSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.acceptSump, { sump }),
+    /** Edit…'s name for a Sump or sub-Sump, in its project (FR-000392). */
+    relabelSump: (sump, label) => ipcRenderer.invoke(STORE_CHANNELS.relabelSump, { sump, label }),
     /** Take a disabled stream or event (`kind`) out of its project. */
     removeNamed: (sump, kind, id) =>
       ipcRenderer.invoke(STORE_CHANNELS.removeNamed, { sump, kind, id }),
@@ -395,8 +400,10 @@ contextBridge.exposeInMainWorld("correlate", {
     leaveSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.leaveSump, { sump }),
     /** Who use a Sump (FR-000370): `{ ok, users, alone, owner }` or `{ ok: false, message }`. */
     sumpUsers: (sump) => ipcRenderer.invoke(STORE_CHANNELS.sumpUsers, { sump }),
-    /** Update… a sub-Sump through its parent (FR-000338). */
-    updateChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.updateChild, { sump }),
+    /** Upgrade… a sub-Sump through its parent (FR-000338). */
+    upgradeChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.upgradeChild, { sump }),
+    /** Upgrade… a Sump on its host over SSH, to the app's version (FR-000391). */
+    upgradeSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.upgradeSump, { sump }),
     /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339). */
     detachChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.detachChild, { sump }),
     /** The metric file explorer (REQ-000073): a folder made in the folder `row`. */
@@ -414,6 +421,8 @@ contextBridge.exposeInMainWorld("correlate", {
     describe: (row) => ipcRenderer.invoke(STORE_CHANNELS.describe, { row }),
     /** The folders a row can move to in its own area. */
     folders: (row) => ipcRenderer.invoke(STORE_CHANNELS.folders, { row }),
+    /** Show a metric file or folder in the system's file manager. */
+    reveal: (row) => ipcRenderer.invoke(STORE_CHANNELS.reveal, { row }),
     /** Write a project as an archive (.zip); the files it misses are answered unless `goOn`. */
     exportProject: (id, goOn) => ipcRenderer.invoke(STORE_CHANNELS.exportProject, { id, goOn }),
     /** Bring an archive in as a new project, under `name` if given; asks for the file unless given. */

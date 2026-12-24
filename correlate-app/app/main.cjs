@@ -141,6 +141,9 @@ const {
   uninstallFailure,
   upgradeChild,
   detachChild,
+  SumpVersions,
+  upgradeRemote,
+  upgradeState,
 } = require("./main/dist/main.cjs");
 
 /** Each window's active Sump (br-SUMP-000010); set once the app is ready. */
@@ -564,6 +567,13 @@ app.whenReady().then(() => {
     changed: () => storeChanged?.(),
     notify: (text) => notifications.add(text),
   });
+  // Each Sump's version, as its /health answers, against the app's: a Sump
+  // of another version "needs upgrading" (FR-000391).
+  const sumpVersions = new SumpVersions();
+  const withUpgrade = (id, record) => {
+    const upgrade = upgradeState(catalog?.get(id), sumpVersions.get(id), app.getVersion());
+    return record && upgrade ? { ...record, ...upgrade } : record;
+  };
   workspace = new Workspace(projectStore.store, {
     // A project is not deleted while a recording runs on one of its Sumps.
     recordingOn: (ids) => {
@@ -578,7 +588,8 @@ app.whenReady().then(() => {
       return state.status === "idle" ? null : (state.target?.sump ?? null);
     },
     // A sub-Sump's state is its parent's report, "unknown" while the parent is silent (FR-000324).
-    sumpState: (id) => childReports?.shown(id) ?? lifecycle.get(id),
+    // A top Sump's, its lifecycle's state with its version against the app's (FR-000391).
+    sumpState: (id) => childReports?.shown(id) ?? withUpgrade(id, lifecycle.get(id)),
     sumpMismatch: (id) => identities.reason(id),
     // The main window's Sump, for adding it to a project (REQ-000086).
     windowSump: () => {
@@ -619,6 +630,8 @@ app.whenReady().then(() => {
         value: {
           streams: (streams.value?.streams ?? []).map((s) => ({ id: s.id, name: s.label ?? s.id })),
           events: (events.value?.events ?? []).map((e) => ({ id: e.id, name: e.name ?? e.id })),
+          // The events turned off, shown so in the tree (FR-000395).
+          off: (events.value?.events ?? []).filter((e) => e.enabled === false).map((e) => e.id),
           // The streams a sub-Sump collects: "via <host> (sub-Sump)" (FR-000324).
           via: Object.fromEntries(
             (streams.value?.streams ?? [])
@@ -673,6 +686,8 @@ app.whenReady().then(() => {
   };
   registerStoreIpc(ipcMain, workspace, openFiles, {
     fileOps,
+    // Show in Finder / Explorer / Files (FR-000396).
+    reveal: (file) => shell.showItemInFolder(file),
     // Revalidate asks /health again; Use This Sump… keeps who answered (br-PROJ-000008).
     identity: {
       recheck: (id) => probe.recheck(id),
@@ -806,13 +821,22 @@ app.whenReady().then(() => {
         const r = await uninstallSump(remoteCtx, sump, { confirmed: true });
         return r.ok ? { ok: true } : { ok: false, message: uninstallFailure(r) || "it failed" };
       },
-      // A sub-Sump updated or detached through its parent (FR-000338, FR-000339).
+      // A sub-Sump upgraded or detached through its parent (FR-000338, FR-000339).
       upgrade: async (sump) => {
         const r = await upgradeChild(remoteCtx, sump);
         if (!r.ok) return { ok: false, message: `${r.step}: ${r.message}` };
-        // The child as the parent answered it: no longer "needs updating".
+        // The child as the parent answered it: no longer "needs upgrading".
         if (r.child) childReports?.reportChild(r.parentId, r.child);
         return { ok: true, version: r.child?.version ?? null };
+      },
+      // A Sump of a project upgraded on its host over SSH (FR-000391): its
+      // version asked again at once.
+      upgradeTop: async (sump) => {
+        const r = await upgradeRemote(remoteCtx, sump);
+        if (!r.ok) return { ok: false, message: `${r.step}: ${r.message}` };
+        sumpVersions.forget(sump);
+        void probe.recheck(sump);
+        return { ok: true, version: typeof r.version === "string" ? r.version : null };
       },
       detach: async (sump) => {
         const r = await detachChild(remoteCtx, sump);
@@ -943,7 +967,7 @@ app.whenReady().then(() => {
         workspace?.importFile(file);
       } catch (error) {
         notifications.add(
-          `The recording was saved but not copied into Orphaned metrics: ${error.message}`,
+          `The recording was saved but not copied into Retained metrics: ${error.message}`,
         );
       }
       storeChanged();
@@ -1046,7 +1070,13 @@ app.whenReady().then(() => {
   // probed Sump's GET /children gives its sub-Sumps' states (FR-000324).
   const probe = new HealthProbe(lifecycle, sumps, {
     inUse: () => activeSumps.inUse(),
-    identity: (id, health) => identities.seen(id, health),
+    identity: (id, health) => {
+      identities.seen(id, health);
+      // Its version, the tree told when it changes (FR-000391).
+      const was = sumpVersions.get(id);
+      sumpVersions.seen(id, health);
+      if (sumpVersions.get(id) !== was) storeChanged?.();
+    },
     children: childReports && {
       isChild: (id) => catalog?.get(id)?.kind === "child",
       report: (parentId, children) => childReports.report(parentId, children),

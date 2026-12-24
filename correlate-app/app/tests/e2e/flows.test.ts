@@ -86,7 +86,7 @@ describe.skipIf(headless)("correlate-sidebar Phase 6: the acceptance scenarios i
         });
       });
       expect(code).toBe(0);
-      // The first app shows it, in its own tab, copied into Orphaned metrics.
+      // The first app shows it, in its own tab, copied into Retained metrics.
       await main.getByRole("tab", { name: /^handed\.recording/ }).waitFor();
       expect(app.windows().length).toBe(1);
     } finally {

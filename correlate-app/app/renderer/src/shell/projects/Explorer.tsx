@@ -1,7 +1,7 @@
 /**
  * The metric file explorer in the tree (REQ-000073-sJpO9KMY; design
  * section 3; ADR-000003, ADR-000008): the menus of the Metrics node, its
- * folders and files, and of Orphaned metrics; New Folder… and Rename named
+ * folders and files, and of Retained metrics; New Folder… and Rename named
  * in place; Move to… and Move to Project… as a list to choose from (the
  * keyboard's way), drag and drop the pointer's; Keep both or Cancel when a
  * name is taken; Delete… confirmed, saying when a view shows the file, then
@@ -23,6 +23,16 @@ export function explorerRow(row: string): "root" | "folder" | "file" | null {
   if (/^(f:[^:]+:|of:)./.test(row)) return "folder";
   if (/^(m:[^:]+:|o:)./.test(row)) return "file";
   return null;
+}
+
+/**
+ * The system's file manager, as its menu names it (FR-000396-sJpO9KMY):
+ * Finder on macOS, Explorer on Windows, Files elsewhere.
+ */
+export function fileManager(platform: string): string {
+  if (/mac/i.test(platform)) return "Finder";
+  if (/win/i.test(platform)) return "Explorer";
+  return "Files";
 }
 
 /** Whether a row is in the orphaned area. */
@@ -52,8 +62,9 @@ export interface ExplorerOptions {
   focusRow: (row: string) => void;
   expand: (row: string) => void;
   open: (row: string) => void;
-  /** Import Metrics File… (a copy into Orphaned metrics). */
-  importFiles: () => void;
+  /** Import Metrics File… (a copy into Retained metrics). */
+  /** Import Metrics File… into a folder's row (FR-000387-sJpO9KMY). */
+  importFiles: (row: string) => void;
   /** A missing file's row is the projects area's (Remove from Project). */
   missing: (row: string) => boolean;
 }
@@ -127,7 +138,12 @@ export function useExplorer(o: ExplorerOptions) {
     if (answer.ok && answer.row) {
       o.expand(target);
       focusRow(answer.row);
-      say(`Moved ${rows.length === 1 ? nameOf(rows[0] ?? "") : `${rows.length} items`}.`);
+      // Into another project: its name said (FR-000394-sJpO9KMY).
+      const into = treeOf(target);
+      const other =
+        into !== treeOf(rows[0] ?? "") ? o.view?.projects.find((p) => p.id === into) : undefined;
+      const what = rows.length === 1 ? nameOf(rows[0] ?? "") : `${rows.length} items`;
+      say(other ? `Moved ${what} to ${other.name}.` : `Moved ${what}.`);
     }
   };
 
@@ -135,7 +151,7 @@ export function useExplorer(o: ExplorerOptions) {
     if (!can() || !store?.folders) return;
     const answer = await store.folders(row);
     if (!answer.ok) return say(answer.message ?? "No folder to move to.");
-    const root = orphaned(row) ? "Orphaned metrics" : "Metrics";
+    const root = orphaned(row) ? "Retained metrics" : "Metrics";
     const choices = answer.folders.map((f) => ({
       row: f.row,
       label: f.path ? `${root} / ${f.path.split("/").join(" / ")}` : root,
@@ -144,14 +160,23 @@ export function useExplorer(o: ExplorerOptions) {
     setChoosing({ title: `Move ${nameOf(row)} to…`, rows: [row], choices });
   };
 
+  /**
+   * Move to Project…: an orphaned item to any project, a project's item to
+   * another project (FR-000394-sJpO9KMY), into its Metrics folder.
+   */
   const askMoveToProject = (row: string) => {
     if (!can()) return;
     const loaded = new Set(o.view?.panels.map((p) => p.id) ?? []);
-    const projects = [...(o.view?.projects ?? [])].sort(
-      (a, b) => Number(loaded.has(b.id)) - Number(loaded.has(a.id)),
-    );
+    const own = treeOf(row);
+    const projects = [...(o.view?.projects ?? [])]
+      .filter((p) => p.id !== own)
+      .sort((a, b) => Number(loaded.has(b.id)) - Number(loaded.has(a.id)));
     if (projects.length === 0)
-      return say("There is no project to move it to; New Project makes one.");
+      return say(
+        orphaned(row)
+          ? "There is no project to move it to; New Project makes one."
+          : "There is no other project to move it to; New Project makes one.",
+      );
     const choices = projects.map((p) => ({ row: `p:${p.id}/metrics`, label: p.name }));
     setChoice(choices[0]?.row ?? "");
     setChoosing({ title: `Move ${nameOf(row)} to a project`, rows: [row], choices });
@@ -169,6 +194,12 @@ export function useExplorer(o: ExplorerOptions) {
     if (!d.ok) return say(d.message ?? "That is not in the tree any more.");
     setDeleting({ row, name: d.name ?? nameOf(row), open: Boolean(d.open) });
   };
+  /** Show in Finder / Explorer / Files (FR-000396-sJpO9KMY); a refusal is said. */
+  const reveal = async (row: string) => {
+    if (!store?.reveal) return say("Showing a file is not available here.");
+    const answer = await store.reveal(row);
+    if (!answer.ok) say(answer.message ?? `${nameOf(row)} could not be shown.`);
+  };
   const doDelete = async (row: string, name: string) => {
     if (!store?.trash) return;
     const answer = take(await store.trash(row));
@@ -181,7 +212,7 @@ export function useExplorer(o: ExplorerOptions) {
     if (!kind || o.missing(row)) return null;
     const off = !writable;
     const title = off ? why : undefined;
-    const name = kind === "root" ? (orphaned(row) ? "Orphaned metrics" : "Metrics") : nameOf(row);
+    const name = kind === "root" ? (orphaned(row) ? "Retained metrics" : "Metrics") : nameOf(row);
     const newFolder: MenuEntry = {
       label: "New Folder…",
       disabled: off,
@@ -191,10 +222,16 @@ export function useExplorer(o: ExplorerOptions) {
     const importFile: MenuEntry = {
       label: "Import Metrics File…",
       disabled: off,
-      title: title ?? "Copy a file into Orphaned metrics and open it",
-      onSelect: o.importFiles,
+      title: title ?? `Copy a file into ${name} and open it`,
+      onSelect: () => o.importFiles(row),
     };
-    if (kind === "root") return { label: name, entries: [newFolder, "separator", importFile] };
+    const show: MenuEntry = {
+      label: `Show in ${fileManager(typeof navigator === "undefined" ? "" : navigator.platform)}`,
+      title: `Show ${name} on disk`,
+      onSelect: () => void reveal(row),
+    };
+    if (kind === "root")
+      return { label: name, entries: [newFolder, "separator", importFile, "separator", show] };
     const rename: MenuEntry = {
       label: "Rename",
       acc: "F2",
@@ -228,11 +265,21 @@ export function useExplorer(o: ExplorerOptions) {
       title: title ?? "Move it to the trash",
       onSelect: () => void askDelete(row),
     };
-    const moves = orphaned(row) ? [moveToProject, moveTo] : [moveTo];
+    const moves = orphaned(row) ? [moveToProject, moveTo] : [moveTo, moveToProject];
     if (kind === "folder")
       return {
         label: name,
-        entries: [newFolder, importFile, "separator", rename, ...moves, dup, "separator", del],
+        entries: [
+          newFolder,
+          importFile,
+          "separator",
+          rename,
+          ...moves,
+          dup,
+          show,
+          "separator",
+          del,
+        ],
       };
     return {
       label: name,
@@ -242,6 +289,7 @@ export function useExplorer(o: ExplorerOptions) {
         rename,
         ...moves,
         dup,
+        show,
         "separator",
         del,
       ],

@@ -11,8 +11,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PanelSumpView, ShellBridge, StoreAnswer, WorkspaceView } from "../bridge.js";
+import { fileManager } from "../projects/Explorer.js";
 import { fileIcon } from "../projects/nodeIcons.js";
-import { othersUseIt, ProjectsArea, projectOfRow } from "../projects/ProjectsArea.js";
+import {
+  othersUseIt,
+  ProjectsArea,
+  projectOfRow,
+  upgradeWhyNot,
+} from "../projects/ProjectsArea.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // jsdom has no modal dialogs: open and close stand in for them.
@@ -38,9 +44,11 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     /** How many use s1, as its Sump answers (FR-000370-sJpO9KMY): 1 alone. */
     users: 1,
     /** The Sump's state: "needs-reconnect" when it came with an imported project. */
-    sumpState: "active" as "active" | "needs-reconnect",
+    sumpState: "active" as "active" | "needs-reconnect" | "uninstalling",
     /** The project lists a file outside the store. */
     external: false,
+    /** The project lists a file gone from disk (FR-000388-sJpO9KMY). */
+    gone: false,
     /** Sub-Sumps of s1 (FR-000324-sJpO9KMY). */
     children: [] as PanelSumpView[],
     /** s1's stream is collected by a sub-Sump: "via …". */
@@ -58,6 +66,16 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     /** s1 is a private Sump, and whether this user owns it (FR-000376-sJpO9KMY). */
     private: false,
     mine: true,
+    /** The project has unsaved changes (FR-000393-sJpO9KMY). */
+    dirty: false,
+    /** s1's event is turned off (FR-000395-sJpO9KMY). */
+    eventOff: false,
+    /** Show in Files finds nothing on disk (FR-000396-sJpO9KMY). */
+    revealGone: false,
+    /** s1's version against the app's, and why Upgrade… cannot act on it (FR-000391-sJpO9KMY). */
+    version: undefined as string | undefined,
+    needsUpgrade: false,
+    cannotUpgrade: undefined as string | undefined,
   };
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
@@ -73,7 +91,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     panels: panels.map((id) => ({
       id,
       name: projects.find((p) => p.id === id)?.name ?? "",
-      dirty: false,
+      dirty: opts.dirty,
       sumps: [
         {
           id: "s1",
@@ -91,6 +109,9 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
               : null,
           ...(opts.mismatch ? { mismatch: true as const } : {}),
           recording: opts.recording,
+          ...(opts.version ? { version: opts.version } : {}),
+          ...(opts.needsUpgrade ? { needsUpgrade: true } : {}),
+          ...(opts.cannotUpgrade ? { cannotUpgrade: opts.cannotUpgrade } : {}),
           stale: false,
           streams: [
             {
@@ -101,7 +122,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
               ...(opts.viaSilent ? { viaSilent: opts.viaSilent } : {}),
             },
           ],
-          events: [{ id: "evt-1", name: "slow" }],
+          events: [{ id: "evt-1", name: "slow", ...(opts.eventOff ? { off: true as const } : {}) }],
         },
         ...opts.children,
       ],
@@ -109,6 +130,16 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
         { kind: "file", id: `m:${id}:a.recording`, name: "a.recording" },
         ...(opts.external
           ? [{ kind: "file" as const, id: `x:${id}:ext-1`, name: "old.recording", external: true }]
+          : []),
+        ...(opts.gone
+          ? [
+              {
+                kind: "file" as const,
+                id: `m:${id}:gone.recording`,
+                name: "gone.recording",
+                missing: "not found",
+              },
+            ]
           : []),
       ],
     })),
@@ -211,9 +242,13 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
           "You left deploy@host; your streams on it are removed, and it left Payments. It keeps running for its other users.",
       }),
     ),
-    // Update… and Keep Running on Its Own… (FR-000338, FR-000339-sJpO9KMY).
-    updateChild: vi.fn(async () =>
-      answer({ message: "Updated web1 (sub-Sump) to deploy@host's version; its data was kept." }),
+    removeMissing: vi.fn(async () => answer()),
+    // Upgrade… and Keep Running on Its Own… (FR-000338, FR-000339-sJpO9KMY).
+    upgradeSump: vi.fn(async () =>
+      answer({ message: "Upgraded deploy@host to 0.1.0; its records were kept." }),
+    ),
+    upgradeChild: vi.fn(async () =>
+      answer({ message: "Upgraded web1 (sub-Sump) to deploy@host's version; its data was kept." }),
     ),
     detachChild: vi.fn(async () =>
       answer({
@@ -226,7 +261,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       }),
     ),
     removeNamed: vi.fn(async () => answer()),
-    revalidate: vi.fn(async () => answer()),
+    revalidate: vi.fn(async (_id?: string) => answer()),
     acceptSump: vi.fn(async () => {
       opts.mismatch = false;
       return answer();
@@ -238,7 +273,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       warnings: [],
       open: { files: [], active: null },
       row: "o:loose.recording",
-      message: "Copied it into Orphaned metrics; Move to Project… gives it to Payments.",
+      message: "Copied it into Retained metrics; Move to Project… gives it to Payments.",
     })),
     // The metric file explorer (REQ-000073-sJpO9KMY).
     newFolder: vi.fn(async (row: string, name: string) => answer({ row: `${row}/${name}` })),
@@ -251,6 +286,11 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
         : answer({ row: `${target}/a.recording` }),
     ),
     duplicate: vi.fn(async (row: string) => answer({ row })),
+    reveal: vi.fn(async (_row: string) =>
+      opts.revealGone
+        ? { ok: false, message: "a.recording is not on disk any more." }
+        : { ok: true },
+    ),
     trash: vi.fn(async () => answer()),
     describe: vi.fn(async () => ({ ok: true, name: "a.recording", folder: false, open: true })),
     folders: vi.fn(async (row: string) => ({
@@ -418,7 +458,7 @@ describe("REQ-000064-sJpO9KMY: the toolbar and panels", () => {
     expect(props.onPreferences).toHaveBeenCalled();
   });
 
-  it("draws a panel per loaded project with Log Sumps and Metrics, then Orphaned metrics", async () => {
+  it("draws a panel per loaded project with Log Sumps and Metrics, then Retained metrics", async () => {
     store.seed("Payments", true);
     await mount();
     const labels = [...host.querySelectorAll('[role="treeitem"]')].map((r) =>
@@ -434,7 +474,7 @@ describe("REQ-000064-sJpO9KMY: the toolbar and panels", () => {
       "slow",
       "Metrics",
       "a.recording",
-      "Orphaned metrics",
+      "Retained metrics",
     ]);
   });
 
@@ -552,7 +592,16 @@ describe("REQ-000065-sJpO9KMY: Load", () => {
 });
 
 describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
-  it("has Save, Rename, Delete Project…, New Log Sump…, Import Metrics File… and Close Panel", async () => {
+  /** Right-click a row; its menu's entries. */
+  const menuOf = async (id: string) => {
+    await act(async () =>
+      host
+        .querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`)
+        ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })),
+    );
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+  it("has Save, Revert to Saved…, Rename, Delete Project…, New and Join Log Sump…, Import, Export and Close Panel", async () => {
     const id = store.seed("Payments", true);
     await mount();
     const row = host.querySelector<HTMLElement>(`[data-id="p:${id}"] > .pn-row`);
@@ -562,17 +611,61 @@ describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
     const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
     expect(entries.map((e) => e.textContent)).toEqual([
       "SaveCtrl+S",
+      "Revert to Saved…",
       "RenameF2",
       "Delete Project…Delete",
       "New Log Sump…",
+      "Join Log Sump…",
       "Import Metrics File…",
+      "Export Project…",
       "Close Panel",
     ]);
-    expect(entries[2]?.dataset.danger).toBe("true");
+    expect(entries[3]?.dataset.danger).toBe("true");
+    // Nothing unsaved: nothing to revert (FR-000393-sJpO9KMY).
+    expect(entries[1]?.disabled).toBe(true);
     // Import Metrics File… works since Phase 4 (REQ-000075-sJpO9KMY).
-    expect(entries[4]?.disabled).toBe(false);
-    await act(async () => entries[5]?.click());
+    expect(entries[6]?.disabled).toBe(false);
+    await act(async () => entries[8]?.click());
     expect(store.close).toHaveBeenCalledWith(id);
+  });
+
+  it("TEST-000394-sJpO9KMY: Join Log Sump… joins into that project; Export Project… exports it, not the selected one", async () => {
+    const id = store.seed("Payments", true);
+    const other = store.seed("Billing", true);
+    await store.select(other);
+    await mount();
+    await act(async () =>
+      (await menuOf(`p:${id}`)).find((e) => e.textContent === "Join Log Sump…")?.click(),
+    );
+    await flush();
+    expect(props.onNewSump).toHaveBeenLastCalledWith("join");
+    await act(async () =>
+      (await menuOf(`p:${id}`)).find((e) => e.textContent === "Export Project…")?.click(),
+    );
+    await flush();
+    expect(store.exportProject).toHaveBeenLastCalledWith(id, false);
+    expect(said).toContain("Exported Payments to x.zip.");
+  });
+
+  it("TEST-000394-sJpO9KMY: Revert to Saved… asks first, then reloads the project as saved", async () => {
+    const id = store.seed("Payments", true);
+    store.opts.dirty = true;
+    await mount();
+    const revert = (await menuOf(`p:${id}`)).find((e) => e.textContent === "Revert to Saved…");
+    expect(revert?.disabled).toBe(false);
+    await act(async () => revert?.click());
+    const dialog = document.querySelector("#dlg-confirm-delete");
+    expect(dialog?.textContent).toMatch(/Revert Payments to Saved\?/);
+    expect(dialog?.textContent).toMatch(
+      /Every change to Payments since it was last saved is dropped/,
+    );
+    const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
+    expect(buttons.slice(-2).map((b) => b.textContent)).toEqual(["Cancel", "Revert Payments"]);
+    expect(store.resolve).not.toHaveBeenCalled();
+    await act(async () => buttons.slice(-1)[0]?.click());
+    await flush();
+    expect(store.resolve).toHaveBeenCalledWith(id, "disk");
+    expect(said.slice(-1)[0]).toBe("Payments is as it was last saved.");
   });
 
   it("confirms a deletion listing its Sumps and the orphan folder, Cancel first", async () => {
@@ -586,7 +679,7 @@ describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
       /deploy@host is uninstalled from its host: its containers, image and data are removed/,
     );
     expect(dialog?.textContent).toMatch(
-      /Orphaned metrics, in a folder named “Payments \(deleted …\)”/,
+      /Retained metrics, in a folder named “Payments \(deleted …\)”/,
     );
     const buttons = [...(dialog?.querySelectorAll("button") ?? [])].map((b) => b.textContent);
     expect(buttons.slice(-2)).toEqual(["Cancel", "Delete Payments"]);
@@ -685,19 +778,18 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     const entries = await menuOf(`s:${id}:s1`);
     expect(entries.map((e) => e.textContent)).toEqual([
       "Edit…",
+      "Upgrade…",
       "Delete Log Sump…",
-      "New Log Sump…",
-      "Join Log Sump…",
       "Save as Template…",
       "Capture Metrics",
       "Take Snapshot…",
       "Import Metrics File…",
       "New Data Stream…",
-      "Create Event…",
+      "New Event…",
     ]);
-    expect(entries[1]?.dataset.danger).toBe("true");
-    expect(entries[7]?.disabled).toBe(false);
-    await act(async () => entries[5]?.click());
+    expect(entries[2]?.dataset.danger).toBe("true");
+    expect(entries[6]?.disabled).toBe(false);
+    await act(async () => entries[4]?.click());
     expect(props.onNode).toHaveBeenCalledWith("capture-metrics", { sump: "s1" });
   });
 
@@ -710,8 +802,9 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
     expect(store.sumpUsers).toHaveBeenCalledWith("s1");
     const byLabel = new Map(entries.map((e) => [e.textContent, e]));
-    expect(entries.slice(0, 3).map((e) => e.textContent)).toEqual([
+    expect(entries.slice(0, 4).map((e) => e.textContent)).toEqual([
       "Edit…",
+      "Upgrade…",
       "Leave Log Sump…",
       "Delete Log Sump…",
     ]);
@@ -770,11 +863,84 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(props.onNewSump).toHaveBeenLastCalledWith("join");
   });
 
+  it("TEST-000392-sJpO9KMY: Upgrade… is enabled only for an older Sump this user installed, and asks first", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    const upgrade = async () => {
+      // The fake store's view pushed again, as a change would.
+      await act(async () => void (await store.revalidate("s1")));
+      await menuOf(`s:${id}:s1`);
+      await flush();
+      return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')].find(
+        (e) => e.textContent === "Upgrade…",
+      );
+    };
+    store.opts.version = "0.1.0";
+    let item = await upgrade();
+    expect(item?.disabled).toBe(true);
+    expect(item?.title).toBe("deploy@host already runs this app's version (0.1.0)");
+    // Another version: marked in the tree, but only its installer upgrades it.
+    store.opts.version = "0.0.9";
+    store.opts.needsUpgrade = true;
+    store.opts.mine = false;
+    item = await upgrade();
+    expect(host.querySelector(`[data-id="s:${id}:s1"]`)?.getAttribute("aria-label")).toContain(
+      "needs upgrading",
+    );
+    expect(item?.disabled).toBe(true);
+    expect(item?.title).toBe("Only alice upgrades deploy@host");
+    store.opts.mine = true;
+    store.opts.cannotUpgrade = "This computer's Sump is not upgraded from here";
+    expect((await upgrade())?.title).toBe("This computer's Sump is not upgraded from here");
+    store.opts.cannotUpgrade = undefined;
+    item = await upgrade();
+    expect(item?.disabled).toBe(false);
+    await act(async () => item?.click());
+    const dialog = document.querySelector("#dlg-confirm-delete");
+    expect(dialog?.textContent).toMatch(/Upgrade deploy@host\?/);
+    expect(dialog?.textContent).toMatch(
+      /with this app's version, from 0\.0\.9; it stops for a moment/,
+    );
+    expect(dialog?.textContent).toMatch(/Its records, data streams, events and settings are kept/);
+    expect(dialog?.textContent).toMatch(/put back as it was/);
+    const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
+    expect(buttons.slice(-2).map((b) => b.textContent)).toEqual(["Cancel", "Upgrade deploy@host"]);
+    expect(store.upgradeSump).not.toHaveBeenCalled();
+    await act(async () => buttons.slice(-1)[0]?.click());
+    await flush();
+    expect(store.upgradeSump).toHaveBeenCalledWith("s1");
+    expect(said.slice(-1)[0]).toBe("Upgraded deploy@host to 0.1.0; its records were kept.");
+  });
+
+  it("TEST-000392-sJpO9KMY: Upgrade… is disabled for an imported Sump and one that does not answer", () => {
+    const base = {
+      id: "s1",
+      label: "box",
+      state: "active" as const,
+      selected: false,
+      live: "active",
+      problem: null,
+      recording: false,
+      stale: false,
+      streams: [],
+      events: [],
+      needsUpgrade: true,
+    };
+    const mine = { ok: true as const, users: 1, alone: true, owner: "me", mine: true };
+    expect(upgradeWhyNot(base, mine)).toBeNull();
+    expect(upgradeWhyNot({ ...base, state: "needs-reconnect" }, mine)).toBe("Reconnect box first");
+    expect(upgradeWhyNot({ ...base, live: "unreachable", problem: "x" }, mine)).toBe(
+      "box does not answer",
+    );
+    expect(upgradeWhyNot({ ...base, busy: "being upgraded" }, mine)).toBe("box is being upgraded");
+    expect(upgradeWhyNot(base, undefined)).toBe("Asking box who installed it");
+  });
+
   it("deletes a Sump after a confirmation listing the uninstall, Cancel first", async () => {
     const id = store.seed("Payments", true);
     await mount();
     const entries = await menuOf(`s:${id}:s1`);
-    await act(async () => entries[1]?.click());
+    await act(async () => entries[2]?.click());
     const dialog = document.querySelector("#dlg-confirm-delete");
     expect(dialog?.textContent).toMatch(/deploy@host is uninstalled from its host/);
     expect(dialog?.textContent).toMatch(/deploy@host leaves Payments/);
@@ -812,7 +978,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       "api, disabled: deploy@host no longer has this data stream",
     );
     const entries = await menuOf(`st:${id}:s1:str-api`);
-    expect(entries.map((e) => e.textContent)).toEqual(["Revalidate", "Delete…"]);
+    expect(entries.map((e) => e.textContent)).toEqual(["Revalidate", "Remove Data Stream…"]);
     await act(async () => entries[1]?.click());
     const confirm = [...document.querySelectorAll("#dlg-confirm-delete button")].slice(-1)[0];
     await act(async () => (confirm as HTMLButtonElement | undefined)?.click());
@@ -868,16 +1034,17 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(await labels(`st:${id}:s1:str-api`)).toEqual([
       ["Use Data Stream", false],
       ["Edit Followed Containers…", false],
-      ["Close Data Stream", false],
+      ["Pause Data Stream", false],
       ["Remove Data Stream…", true],
       ["Create Sub-Sump on This Host…", false],
     ]);
     expect(await labels(`es:${id}:s1`)).toEqual([
-      ["Create Event…", false],
+      ["New Event…", false],
       ["Edit Events…", false],
     ]);
     expect(await labels(`ev:${id}:s1:evt-1`)).toEqual([
       ["Edit Event…", false],
+      ["Turn Off Event", false],
       ["Delete Event…", true],
     ]);
 
@@ -885,7 +1052,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     await pick(`ds:${id}:s1`, "Edit Data Streams…");
     await pick(`st:${id}:s1:str-api`, "Remove Data Stream…");
     await pick(`st:${id}:s1:str-api`, "Create Sub-Sump on This Host…");
-    await pick(`es:${id}:s1`, "Create Event…");
+    await pick(`es:${id}:s1`, "New Event…");
     await pick(`es:${id}:s1`, "Edit Events…");
     await pick(`ev:${id}:s1:evt-1`, "Edit Event…");
     expect(props.onNode.mock.calls).toEqual([
@@ -898,8 +1065,8 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       ["edit-event", { sump: "s1", event: "evt-1" }],
     ]);
 
-    // Close Data Stream pauses the stream on its own Sump, with no dialog.
-    await pick(`st:${id}:s1:str-api`, "Close Data Stream");
+    // Pause Data Stream pauses the stream on its own Sump, with no dialog.
+    await pick(`st:${id}:s1:str-api`, "Pause Data Stream");
     expect(sumpRequest).toHaveBeenLastCalledWith(
       expect.objectContaining({
         sump: "s1",
@@ -908,7 +1075,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
         body: { paused: true },
       }),
     );
-    expect(said.slice(-1)[0]).toBe("Closed data stream api; its selection is kept");
+    expect(said.slice(-1)[0]).toBe("Paused data stream api; its selection is kept");
 
     // Delete Event… confirms, Cancel first, then deletes that event's version on its Sump.
     await pick(`ev:${id}:s1:evt-1`, "Delete Event…");
@@ -931,6 +1098,41 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(said).toContain("Deleted the event slow.");
   });
 
+  it("TEST-000396-sJpO9KMY: Turn Off Event and Turn On Event ask the Sump, then the tree asks again", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    const entries = (await menuOf(`ev:${id}:s1:evt-1`)).map((e) => e.textContent);
+    expect(entries).toContain("Turn Off Event");
+    // The Sump answers it off when the tree asks again.
+    store.opts.eventOff = true;
+    await act(async () =>
+      (await menuOf(`ev:${id}:s1:evt-1`)).find((e) => e.textContent === "Turn Off Event")?.click(),
+    );
+    await flush();
+    expect(sumpRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sump: "s1",
+        method: "PUT",
+        path: "/events/evt-1",
+        body: { enabled: false, version: 3 },
+      }),
+    );
+    expect(store.revalidate).toHaveBeenCalledWith("s1");
+    expect(said.slice(-1)[0]).toBe("Turned off the event slow.");
+    // Off: the tree says so, and the menu turns it on.
+    expect(host.querySelector(`[data-id="ev:${id}:s1:evt-1"] > .pn-row`)?.textContent).toContain(
+      "off",
+    );
+    await act(async () =>
+      (await menuOf(`ev:${id}:s1:evt-1`)).find((e) => e.textContent === "Turn On Event")?.click(),
+    );
+    await flush();
+    expect(sumpRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({ method: "PUT", body: { enabled: true, version: 3 } }),
+    );
+    expect(said.slice(-1)[0]).toBe("Turned on the event slow.");
+  });
+
   it("TEST-000375-sJpO9KMY: New Data Stream… on the Sump's node makes a stream on that Sump", async () => {
     const id = store.seed("Payments", true);
     await mount();
@@ -940,7 +1142,30 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(props.onNode).toHaveBeenLastCalledWith("new-data-stream", { sump: "s1" });
   });
 
-  it("TEST-000375-sJpO9KMY: a stream's menu uses it, edits what it follows, and opens it when closed", async () => {
+  it("TEST-000388-sJpO9KMY: a stream's menu says Checking…, disabled, until its Sump answers", async () => {
+    type Reply = Awaited<ReturnType<typeof sumpRequest>>;
+    let answer: (v: Reply) => void = () => {};
+    sumpRequest.mockImplementationOnce(
+      () =>
+        new Promise<Reply>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const id = store.seed("Payments", true);
+    await mount();
+    const entries = await menuOf(`st:${id}:s1:str-api`);
+    const checking = entries.find((e) => e.textContent === "Checking…");
+    expect(checking?.disabled).toBe(true);
+    expect(entries.map((e) => e.textContent)).not.toContain("Pause Data Stream");
+    await act(async () =>
+      answer({ ok: true, value: { streams: [{ id: "str-api", paused: true }] } }),
+    );
+    await flush();
+    const now = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    expect(now.map((e) => e.textContent)).toContain("Resume Data Stream");
+  });
+
+  it("TEST-000375-sJpO9KMY: a stream's menu uses it, edits what it follows, and resumes it when paused", async () => {
     listedStreams = [{ id: "str-api", paused: true }];
     const id = store.seed("Payments", true);
     await mount();
@@ -951,9 +1176,9 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     };
     await menu();
     const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
-    expect(entries.map((e) => e.textContent)).toContain("Open Data Stream");
-    expect(entries.map((e) => e.textContent)).not.toContain("Close Data Stream");
-    const open = entries.find((e) => e.textContent === "Open Data Stream");
+    expect(entries.map((e) => e.textContent)).toContain("Resume Data Stream");
+    expect(entries.map((e) => e.textContent)).not.toContain("Pause Data Stream");
+    const open = entries.find((e) => e.textContent === "Resume Data Stream");
     await act(async () => open?.click());
     await flush();
     expect(sumpRequest).toHaveBeenLastCalledWith(
@@ -963,7 +1188,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
         body: { paused: false },
       }),
     );
-    expect(said.slice(-1)[0]).toBe("Opened data stream api; its selection is kept");
+    expect(said.slice(-1)[0]).toBe("Resumed data stream api; its selection is kept");
     for (const [label, action] of [
       ["Use Data Stream", "use-stream"],
       ["Edit Followed Containers…", "edit-data-streams"],
@@ -1007,8 +1232,9 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
     };
     const labels = (await entries()).map((e) => e.textContent);
-    expect(labels.slice(labels.indexOf("Edit…"), labels.indexOf("Edit…") + 2)).toEqual([
+    expect(labels.slice(labels.indexOf("Edit…"), labels.indexOf("Edit…") + 3)).toEqual([
       "Edit…",
+      "Upgrade…",
       "Show Sump Log",
     ]);
     expect(get).toHaveBeenCalledWith("s1");
@@ -1095,7 +1321,7 @@ describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)
   /** Click a row, so it is the tree's focused row (keys act on it). */
   const select = (row: string) =>
     act(async () => host.querySelector<HTMLElement>(`[data-id="${row}"] > .pn-row`)?.click());
-  /** Open Orphaned metrics. */
+  /** Open Retained metrics. */
   const openOrphans = () =>
     act(async () =>
       host.querySelector<HTMLElement>('[data-id="orphans"] > .pn-row .pn-twisty')?.click(),
@@ -1114,19 +1340,37 @@ describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)
     expect((await rightClick(`p:${id}/metrics`)).map((e) => e.textContent)).toEqual([
       "New Folder…",
       "Import Metrics File…",
+      "Show in Files",
     ]);
     await key(document.querySelector("#ctxmenu"), "Escape");
     expect((await rightClick(`m:${id}:a.recording`)).map((e) => e.textContent)).toEqual([
       "Open",
       "RenameF2",
       "Move to…",
+      "Move to Project…",
       "Duplicate",
+      "Show in Files",
       "Delete…Delete",
     ]);
     await key(document.querySelector("#ctxmenu"), "Escape");
     await openOrphans();
     const orphan = await rightClick("o:loose.recording");
     expect(orphan.map((e) => e.textContent)).toContain("Move to Project…");
+  });
+
+  it("TEST-000397-sJpO9KMY: Show in Finder / Explorer / Files reveals the item; a refusal is said", async () => {
+    expect(fileManager("MacIntel")).toBe("Finder");
+    expect(fileManager("Win32")).toBe("Explorer");
+    expect(fileManager("Linux x86_64")).toBe("Files");
+    const id = store.seed("Payments", true);
+    await mount();
+    await pick(await rightClick(`m:${id}:a.recording`), "Show in Files");
+    expect(store.reveal).toHaveBeenLastCalledWith(`m:${id}:a.recording`);
+    store.opts.revealGone = true;
+    await pick(await rightClick(`p:${id}/metrics`), "Show in Files");
+    await flush();
+    expect(store.reveal).toHaveBeenLastCalledWith(`p:${id}/metrics`);
+    expect(said.slice(-1)[0]).toBe("a.recording is not on disk any more.");
   });
 
   it("renames in place, keeping the editor with the reason on a refusal", async () => {
@@ -1198,6 +1442,39 @@ describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)
     expect(store.moveEntries).toHaveBeenCalledWith(["o:loose.recording"], `p:${id}/metrics`, false);
   });
 
+  it("TEST-000395-sJpO9KMY: moves a project's file to another project, its own not listed", async () => {
+    store.seed("Archive", false);
+    const id = store.seed("Payments", true);
+    const other = store.seed("Billing", true);
+    await mount();
+    await pick(await rightClick(`m:${id}:a.recording`), "Move to Project…");
+    const list = dialog("dlg-move-to")?.querySelector("select");
+    expect([...(list?.options ?? [])].map((o) => o.textContent)).toEqual(["Billing", "Archive"]);
+    await act(async () => button("dlg-move-to", "Move")?.click());
+    await flush();
+    expect(store.moveEntries).toHaveBeenLastCalledWith(
+      [`m:${id}:a.recording`],
+      `p:${other}/metrics`,
+      false,
+    );
+    expect(said.slice(-1)[0]).toBe("Moved a.recording to Billing.");
+    // A name taken there is asked about, never overwritten (folders share the menu's code).
+    store.opts.taken = true;
+    await pick(await rightClick(`m:${id}:a.recording`), "Move to Project…");
+    await act(async () => button("dlg-move-to", "Move")?.click());
+    await flush();
+    expect(dialog("dlg-keep-both")?.hasAttribute("open")).toBe(true);
+  });
+
+  it("says there is no other project to move to when there is none", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await pick(await rightClick(`m:${id}:a.recording`), "Move to Project…");
+    expect(said.slice(-1)[0]).toBe(
+      "There is no other project to move it to; New Project makes one.",
+    );
+  });
+
   it("drops a file on a Metrics node", async () => {
     const a = store.seed("Payments", true);
     const b = store.seed("Billing", true);
@@ -1227,18 +1504,40 @@ describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)
     expect(said).toContain("a.recording is in the trash; the trash can give it back.");
   });
 
-  it("imports from the project menu into Orphaned metrics, selecting the copy", async () => {
+  it("TEST-000388-sJpO9KMY: imports from a project's menu into that project's Metrics, selecting the copy", async () => {
     const id = store.seed("Payments", true);
     await mount();
+    store.importCttc.mockResolvedValueOnce({
+      ok: true,
+      refused: [],
+      warnings: [],
+      open: { files: [], active: null },
+      row: `m:${id}:a.recording`,
+      message: "Copied it into Payments's Metrics.",
+    });
     await pick(await rightClick(`p:${id}`), "Import Metrics File…");
     await flush();
-    expect(store.importCttc).toHaveBeenCalled();
-    expect(said).toContain(
-      "Copied it into Orphaned metrics; Move to Project… gives it to Payments.",
-    );
+    expect(store.importCttc).toHaveBeenCalledWith(`p:${id}/metrics`);
+    expect(said).toContain("Copied it into Payments's Metrics.");
     expect(
-      host.querySelector('[data-id="o:loose.recording"] > .pn-row')?.getAttribute("data-selected"),
+      host
+        .querySelector(`[data-id="m:${id}:a.recording"] > .pn-row`)
+        ?.getAttribute("data-selected"),
     ).toBe("true");
+  });
+
+  it("TEST-000388-sJpO9KMY: imports from Retained metrics, a folder and a Sump into the folder chosen on", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    await pick(await rightClick("orphans"), "Import Metrics File…");
+    await flush();
+    expect(store.importCttc).toHaveBeenLastCalledWith("orphans");
+    await pick(await rightClick(`p:${id}/metrics`), "Import Metrics File…");
+    await flush();
+    expect(store.importCttc).toHaveBeenLastCalledWith(`p:${id}/metrics`);
+    await pick(await rightClick(`s:${id}:s1`), "Import Metrics File…");
+    await flush();
+    expect(store.importCttc).toHaveBeenLastCalledWith(`p:${id}/metrics`);
   });
 });
 
@@ -1355,7 +1654,7 @@ describe("Phase 4: verified project deletion (REQ-000076-sJpO9KMY)", () => {
 });
 
 describe("FEAT-000091-sJpO9KMY: each node's type icon", () => {
-  it("draws an icon on every row of a project's tree and of Orphaned metrics", async () => {
+  it("draws an icon on every row of a project's tree and of Retained metrics", async () => {
     store.seed("Payments", true);
     await mount();
     await act(async () =>
@@ -1497,8 +1796,11 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the tree, and Delete Sub-Sump… (F
     const id = store.seed("Payments", true);
     await mount();
     const entries = await menuOf(`cs:${id}:web1`);
-    // Keep Running on Its Own… came with phase 3 (FR-000339-sJpO9KMY); Delete is still last.
+    // Keep Running on Its Own… came with phase 3 (FR-000339-sJpO9KMY), Upgrade… always shown
+    // (FR-000386-sJpO9KMY); Delete is still last.
     expect(entries.map((e) => [e.textContent, e.dataset.danger === "true"])).toEqual([
+      ["Edit…", false],
+      ["Upgrade…", false],
       ["Keep Running on Its Own…", false],
       ["Delete Sub-Sump…", true],
     ]);
@@ -1625,31 +1927,31 @@ describe("Phase 2 of hierarchical Sumps: a sub-Sump's replication in the tree (d
     expect(rowOf(`cs:${id}:web4`)?.title).toContain("clock 2.0 s ahead");
   });
 
-  it("TEST-000330-sJpO9KMY: a sub-Sump of another version shows needs updating, ⚠ grey", async () => {
+  it("TEST-000330-sJpO9KMY: a sub-Sump of another version shows needs upgrading, ⚠ grey", async () => {
     store.opts.children = [
       sub("web1", {
-        needsUpdate: true,
+        needsUpgrade: true,
         version: "0.8.0",
         reason:
-          "needs updating: it runs 0.8.0, not deploy@host's version, so deploy@host does not copy its records",
+          "needs upgrading: it runs 0.8.0, not deploy@host's version, so deploy@host does not copy its records",
       }),
-      // An older parent's report: version_ok false carried as needsUpdate, no reason of its own.
-      sub("web2", { needsUpdate: true }, null),
-      // Unknown while its parent is silent: the last report does not say it needs updating.
-      sub("web3", { needsUpdate: true, live: "unknown", reason: "deploy@host does not answer" }),
+      // An older parent's report: version_ok false carried as needsUpgrade, no reason of its own.
+      sub("web2", { needsUpgrade: true }, null),
+      // Unknown while its parent is silent: the last report does not say it needs upgrading.
+      sub("web3", { needsUpgrade: true, live: "unknown", reason: "deploy@host does not answer" }),
     ];
     const id = store.seed("Payments", true);
     await mount();
     const mark = (c: string) => rowOf(`cs:${id}:${c}`)?.querySelector(".pn-mark")?.textContent;
     expect(mark("web1")).toBe("⚠");
     expect(rowOf(`cs:${id}:web1`)?.dataset.muted).toBe("true");
-    expect(detailOf(`cs:${id}:web1`)).toBe("needs updating");
+    expect(detailOf(`cs:${id}:web1`)).toBe("needs upgrading");
     expect(itemOf(`cs:${id}:web1`)?.getAttribute("aria-label")).toContain(
-      ", needs updating: it runs 0.8.0, not deploy@host's version",
+      ", needs upgrading: it runs 0.8.0, not deploy@host's version",
     );
     expect(mark("web2")).toBe("⚠");
     expect(rowOf(`cs:${id}:web2`)?.title).toBe(
-      "web2 (sub-Sump) needs updating: needs updating; version 0.9.0",
+      "web2 (sub-Sump) needs upgrading: needs upgrading; version 0.9.0",
     );
     expect(mark("web3")).toBeUndefined();
     expect(detailOf(`cs:${id}:web3`)).toBeUndefined();
@@ -1731,52 +2033,62 @@ describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, 
   const button = (text: string) =>
     [...(dialog()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === text);
 
-  it("TEST-000338-sJpO9KMY: Update… is on a sub-Sump's menu only while it needs updating and its parent answers", async () => {
-    store.opts.children = [sub("web1", { needsUpdate: true }), sub("web2")];
+  it("TEST-000338-sJpO9KMY, TEST-000387-sJpO9KMY: Upgrade… is on every sub-Sump's menu, enabled only while it needs upgrading and its parent answers", async () => {
+    store.opts.children = [sub("web1", { needsUpgrade: true }), sub("web2")];
     const id = store.seed("Payments", true);
     await mount();
-    expect(labels(await menuOf(`cs:${id}:web1`))).toEqual([
-      "Update…",
+    const closeMenu = () =>
+      act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    const web1 = await menuOf(`cs:${id}:web1`);
+    expect(labels(web1)).toEqual([
+      "Edit…",
+      "Upgrade…",
       "Keep Running on Its Own…",
       "Delete Sub-Sump…",
     ]);
-    await act(async () =>
-      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
-    );
-    expect(labels(await menuOf(`cs:${id}:web2`))).not.toContain("Update…");
-    await act(async () =>
-      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
-    );
-    // Its parent does not answer: no Update….
+    expect(web1[1]?.disabled).toBe(false);
+    await closeMenu();
+    const web2 = await menuOf(`cs:${id}:web2`);
+    expect(web2[1]?.textContent).toBe("Upgrade…");
+    expect(web2[1]?.disabled).toBe(true);
+    expect(web2[1]?.title).toBe("web2 (sub-Sump) already runs deploy@host's version");
+    await closeMenu();
+    // Its parent does not answer: Upgrade… disabled, saying so.
     store.opts.parentLive = "unreachable";
     await act(async () => void (await store.refresh()));
-    expect(labels(await menuOf(`cs:${id}:web1`))).not.toContain("Update…");
+    const silent = await menuOf(`cs:${id}:web1`);
+    expect(silent[1]?.disabled).toBe(true);
+    expect(silent[1]?.title).toBe("deploy@host does not answer");
+    // TEST-000393-sJpO9KMY: Edit… renames it in this app, on the window showing the live view.
+    expect(silent[0]?.textContent).toBe("Edit…");
+    await act(async () => silent[0]?.click());
+    expect(props.onNode).toHaveBeenLastCalledWith("edit-sump", { sump: "web1" });
   });
 
-  it("TEST-000338-sJpO9KMY: Update… confirms, asks the store (the parent) to update it, then says the result", async () => {
-    store.opts.children = [sub("web1", { needsUpdate: true })];
+  it("TEST-000338-sJpO9KMY, TEST-000387-sJpO9KMY: Upgrade… confirms, asks the store (the parent) to upgrade it, then says the result", async () => {
+    store.opts.children = [sub("web1", { needsUpgrade: true })];
     const id = store.seed("Payments", true);
     await mount();
     const entries = await menuOf(`cs:${id}:web1`);
-    await act(async () => entries[0]?.click());
+    await act(async () => entries[1]?.click());
     expect(dialog()?.textContent).toContain(
       "deploy@host pulls its own image on web1 and recreates web1 (sub-Sump) with it",
     );
     expect(dialog()?.textContent).toContain("data is kept");
-    await act(async () => button("Update web1 (sub-Sump)")?.click());
+    await act(async () => button("Upgrade web1 (sub-Sump)")?.click());
     await flush();
-    expect(store.updateChild).toHaveBeenCalledWith("web1");
-    expect(said).toContain("Asking deploy@host to update web1 (sub-Sump)…");
-    expect(said).toContain("Updated web1 (sub-Sump) to deploy@host's version; its data was kept.");
+    expect(store.upgradeChild).toHaveBeenCalledWith("web1");
+    expect(said).toContain("Asking deploy@host to upgrade web1 (sub-Sump)…");
+    expect(said).toContain("Upgraded web1 (sub-Sump) to deploy@host's version; its data was kept.");
   });
 
-  it("TEST-000338-sJpO9KMY: a sub-Sump being updated is busy: the spinner and what is going on, its actions off", async () => {
-    store.opts.children = [sub("web1", { busy: "being updated", needsUpdate: true })];
+  it("TEST-000338-sJpO9KMY: a sub-Sump being upgraded is busy: the spinner and what is going on, its actions off", async () => {
+    store.opts.children = [sub("web1", { busy: "being upgraded", needsUpgrade: true })];
     const id = store.seed("Payments", true);
     await mount();
     expect(rowOf(`cs:${id}:web1`)?.textContent).toContain("⏳");
     // The row's state is in its accessible name.
-    expect(itemOf(`cs:${id}:web1`)?.getAttribute("aria-label")).toMatch(/, being updated/);
+    expect(itemOf(`cs:${id}:web1`)?.getAttribute("aria-label")).toMatch(/, being upgraded/);
     const entries = await menuOf(`cs:${id}:web1`);
     expect(entries.every((e) => e.disabled || e.getAttribute("aria-disabled") === "true")).toBe(
       true,
@@ -1880,7 +2192,9 @@ describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, 
     store.opts.parentLive = "unreachable";
     const id = store.seed("Payments", true);
     await mount();
-    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…");
+    const entry = (await menuOf(`s:${id}:s1`)).find(
+      (e) => e.textContent === "Remove from Project…",
+    );
     await act(async () => entry?.click());
     expect(dialog()?.textContent).toContain("deploy@host does not answer");
     expect(dialog()?.textContent).toContain(
@@ -1909,7 +2223,7 @@ describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, 
     const entries = await menuOf(`os:${id}:web1`);
     expect(entries.map((e) => [e.textContent, e.dataset.danger === "true"])).toEqual([
       ["Reconnect…", false],
-      ["Remove from Project", true],
+      ["Remove from Project…", true],
     ]);
     await act(async () => entries[0]?.click());
     const reconnect = document.querySelector<HTMLDialogElement>("#dlg-reconnect-sump");
@@ -1921,10 +2235,141 @@ describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, 
         .find((b) => b.textContent === "Cancel")
         ?.click(),
     );
+    // TEST-000389-sJpO9KMY: Remove from Project… confirms first; Cancel changes nothing.
+    const confirmDialog = () => document.querySelector<HTMLDialogElement>("#dlg-confirm-delete");
+    const press = (text: string) =>
+      act(async () =>
+        [...(confirmDialog()?.querySelectorAll("button") ?? [])]
+          .find((b) => b.textContent === text)
+          ?.click(),
+      );
     const again = await menuOf(`os:${id}:web1`);
     await act(async () => again[1]?.click());
+    expect(confirmDialog()?.textContent).toContain("Remove web1 (sub-Sump) from Payments?");
+    expect(confirmDialog()?.textContent).toContain("It keeps running on its host");
+    await press("Cancel");
+    expect(store.deleteSump).not.toHaveBeenCalled();
+    await act(async () => (await menuOf(`os:${id}:web1`))[1]?.click());
+    await press("Remove web1 (sub-Sump)");
     await flush();
     expect(store.deleteSump).toHaveBeenCalledWith("web1");
+  });
+});
+
+describe("TEST-000390-sJpO9KMY: group, stream and event items follow their Sump's state", () => {
+  const menuAt = async (row: string) => {
+    await act(async () =>
+      host
+        .querySelector<HTMLElement>(`[data-id="${row}"] > .pn-row`)
+        ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })),
+    );
+    await flush();
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    const got = entries.map((e) => [e.textContent, e.disabled, e.title]);
+    await key(document.querySelector("#ctxmenu"), "Escape");
+    return got;
+  };
+
+  it("disables the stream items of an imported Sump, saying to reconnect it; events stay", async () => {
+    store.opts.sumpState = "needs-reconnect";
+    const id = store.seed("Payments", true);
+    await mount();
+    for (const [, disabled, title] of await menuAt(`ds:${id}:s1`)) {
+      expect(disabled).toBe(true);
+      expect(title).toBe("Reconnect deploy@host first");
+    }
+    for (const [, disabled] of await menuAt(`st:${id}:s1:str-api`)) expect(disabled).toBe(true);
+    for (const [, disabled] of await menuAt(`es:${id}:s1`)) expect(disabled).toBe(false);
+  });
+
+  it("disables every group, stream and event item while the Sump is being uninstalled", async () => {
+    store.opts.sumpState = "uninstalling";
+    const id = store.seed("Payments", true);
+    await mount();
+    for (const row of [`ds:${id}:s1`, `st:${id}:s1:str-api`, `es:${id}:s1`, `ev:${id}:s1:evt-1`])
+      for (const [, disabled, title] of await menuAt(row)) {
+        expect(disabled, row).toBe(true);
+        expect(title).toBe("deploy@host is being uninstalled");
+      }
+  });
+
+  it("leaves them enabled on a Sump that answers", async () => {
+    const id = store.seed("Payments", true);
+    await mount();
+    for (const [, disabled] of await menuAt(`ds:${id}:s1`)) expect(disabled).toBe(false);
+    for (const [, disabled] of await menuAt(`ev:${id}:s1:evt-1`)) expect(disabled).toBe(false);
+  });
+});
+
+describe("TEST-000391-sJpO9KMY: Check Again on a Sump that does not answer", () => {
+  const entriesOf = async (row: string) => {
+    await act(async () =>
+      host
+        .querySelector<HTMLElement>(`[data-id="${row}"] > .pn-row`)
+        ?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 })),
+    );
+    await flush();
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+
+  it("is offered only while the Sump does not answer, and says what the probe found", async () => {
+    store.opts.parentLive = "unreachable";
+    const id = store.seed("Payments", true);
+    await mount();
+    let entries = await entriesOf(`s:${id}:s1`);
+    expect(entries[0]?.textContent).toBe("Check Again");
+    // Still silent.
+    await act(async () => entries[0]?.click());
+    await flush();
+    expect(store.revalidate).toHaveBeenCalledWith("s1");
+    expect(said).toContain("Asking deploy@host again…");
+    expect(said.slice(-1)[0]).toBe("deploy@host still does not answer: Not answering: timed out.");
+    // It answers now.
+    store.revalidate.mockImplementationOnce(async () => {
+      store.opts.parentLive = "active";
+      return store.refresh();
+    });
+    entries = await entriesOf(`s:${id}:s1`);
+    await act(async () => entries[0]?.click());
+    await flush();
+    expect(said.slice(-1)[0]).toBe("deploy@host answers again.");
+    entries = await entriesOf(`s:${id}:s1`);
+    expect(entries.map((e) => e.textContent)).not.toContain("Check Again");
+  });
+});
+
+describe("TEST-000389-sJpO9KMY: a missing file's Remove from Project… confirms first", () => {
+  it("asks from the menu and from the Delete key; Cancel changes nothing, confirming removes it", async () => {
+    store.opts.gone = true;
+    const id = store.seed("Payments", true);
+    await mount();
+    const row = `m:${id}:gone.recording`;
+    const rowEl = () => host.querySelector<HTMLElement>(`[data-id="${row}"] > .pn-row`);
+    const confirmDialog = () => document.querySelector<HTMLDialogElement>("#dlg-confirm-delete");
+    const press = (text: string) =>
+      act(async () =>
+        [...(confirmDialog()?.querySelectorAll("button") ?? [])]
+          .find((b) => b.textContent === text)
+          ?.click(),
+      );
+    await act(async () =>
+      rowEl()?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
+      ),
+    );
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    expect(entries.map((e) => e.textContent)).toEqual(["Remove from Project…"]);
+    await act(async () => entries[0]?.click());
+    expect(confirmDialog()?.textContent).toContain("Remove gone.recording from Payments?");
+    await press("Cancel");
+    expect(store.removeMissing).not.toHaveBeenCalled();
+    const item = host.querySelector<HTMLElement>(`[data-id="${row}"]`);
+    await act(async () => item?.focus());
+    await key(item, "Delete");
+    expect(confirmDialog()?.textContent).toContain("Remove gone.recording from Payments?");
+    await press("Remove gone.recording");
+    await flush();
+    expect(store.removeMissing).toHaveBeenCalledWith(row);
   });
 });
 
@@ -2000,11 +2445,16 @@ describe("Phase 3 of hierarchical Sumps, the user's decisions: Reconnect… afte
     expect(store.reconnectSump).not.toHaveBeenCalled();
   });
 
-  it("TEST-000341-sJpO9KMY: Delete Log Sump… on any Sump that does not answer only takes it out", async () => {
+  it("TEST-000341-sJpO9KMY, TEST-000388-sJpO9KMY: Remove from Project… on any Sump that does not answer only takes it out", async () => {
     store.opts.parentLive = "unreachable";
     const id = store.seed("Payments", true);
     await mount();
-    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…");
+    const entries = await menuOf(`s:${id}:s1`);
+    expect(entries.map((e) => e.textContent)).not.toContain("Delete Log Sump…");
+    const entry = entries.find((e) => e.textContent === "Remove from Project…");
+    expect(entry?.title).toBe(
+      "deploy@host does not answer: it leaves Payments; nothing is uninstalled on its host",
+    );
     await act(async () => entry?.click());
     const dialog = confirmDialog();
     expect(dialog?.textContent).toContain("Remove deploy@host from Payments?");
@@ -2142,26 +2592,34 @@ describe("TEST-000357-sJpO9KMY: removing the recording's own Sump abandons the r
   const ABANDON = "The recording on deploy@host is abandoned: what it captured is not saved.";
 
   it.each([
-    ["Delete Log Sump… on a Sump that answers", "active", "Delete deploy@host"],
-    ["Delete Log Sump… on a Sump that does not answer", "unreachable", "Remove deploy@host"],
-  ])("%s names the recording as abandoned; Cancel changes nothing", async (_name, live, yes) => {
-    store.opts.recording = true;
-    store.opts.parentLive = live;
-    const id = store.seed("Payments", true);
-    await mount();
-    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…");
-    await act(async () => entry?.click());
-    expect(confirmDialog()?.textContent).toContain(ABANDON);
-    expect(confirmDialog()?.textContent).not.toMatch(/is saved/);
-    await press(confirmDialog(), "Cancel");
-    expect(store.deleteSump).not.toHaveBeenCalled();
-    await act(async () =>
-      (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Delete Log Sump…")?.click(),
-    );
-    await press(confirmDialog(), yes);
-    await flush();
-    expect(store.deleteSump).toHaveBeenCalledTimes(1);
-  });
+    ["Delete Log Sump… on a Sump that answers", "active", "Delete deploy@host", "Delete Log Sump…"],
+    [
+      "Remove from Project… on a Sump that does not answer",
+      "unreachable",
+      "Remove deploy@host",
+      "Remove from Project…",
+    ],
+  ])(
+    "%s names the recording as abandoned; Cancel changes nothing",
+    async (_name, live, yes, item) => {
+      store.opts.recording = true;
+      store.opts.parentLive = live;
+      const id = store.seed("Payments", true);
+      await mount();
+      const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === item);
+      await act(async () => entry?.click());
+      expect(confirmDialog()?.textContent).toContain(ABANDON);
+      expect(confirmDialog()?.textContent).not.toMatch(/is saved/);
+      await press(confirmDialog(), "Cancel");
+      expect(store.deleteSump).not.toHaveBeenCalled();
+      await act(async () =>
+        (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === item)?.click(),
+      );
+      await press(confirmDialog(), yes);
+      await flush();
+      expect(store.deleteSump).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("Delete Project… names the recording as abandoned", async () => {
     store.opts.recording = true;

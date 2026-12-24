@@ -19,7 +19,8 @@ import {
   type Outcome,
   recoverUninstalls,
   type UninstallDeps,
-  updateChild,
+  upgradeChild,
+  upgradeSump,
 } from "../uninstall.js";
 import { type SumpShownState, Workspace } from "../workspace.js";
 
@@ -153,7 +154,7 @@ describe("REQ-000071-sJpO9KMY: deleting a project with its Sumps (br-PROJ-000005
     expect(r.steps.map((s) => s.what)).toEqual([
       "Uninstall u@s1",
       "Uninstall u@s2",
-      "Keep its metrics in Orphaned metrics",
+      "Keep its metrics in Retained metrics",
     ]);
     expect(store.get(p.id)).toBeUndefined();
     expect(existsSync(r.orphan as string)).toBe(true);
@@ -303,30 +304,78 @@ function family(
   return { store, ws, p, deps, log, seen, ids };
 }
 
-describe("TEST-000338-sJpO9KMY: Update… a sub-Sump", () => {
-  it("TEST-000338-sJpO9KMY: is busy during the call, then says it was updated, its data kept", async () => {
+describe("TEST-000338-sJpO9KMY: Upgrade… a sub-Sump", () => {
+  it("TEST-000338-sJpO9KMY: is busy during the call, then says it was upgraded, its data kept", async () => {
     const { ws, deps, log, seen } = family();
-    const r = await updateChild(ws, "web1", deps);
+    const r = await upgradeChild(ws, "web1", deps);
     expect(r).toEqual({
       ok: true,
-      message: "Updated web1 (sub-Sump) to u@gw's version (0.9.1); its data was kept.",
+      message: "Upgraded web1 (sub-Sump) to u@gw's version (0.9.1); its data was kept.",
     });
     expect(log).toEqual(["upgrade web1"]);
-    expect(seen.web1).toBe("being updated");
+    expect(seen.web1).toBe("being upgraded");
     expect(ws.view().panels[0]?.sumps.find((s) => s.id === "web1")?.busy).toBeUndefined();
   });
 
   it("TEST-000338-sJpO9KMY: a failure says the parent's reason; nothing changes, and a busy one is refused", async () => {
     const { ws, deps, ids } = family(["web1"], { upgrade: "pull the image on web1: denied" });
-    expect(await updateChild(ws, "web1", deps)).toEqual({
+    expect(await upgradeChild(ws, "web1", deps)).toEqual({
       ok: false,
       message:
-        "Could not update web1 (sub-Sump): pull the image on web1: denied. It stays as it was.",
+        "Could not upgrade web1 (sub-Sump): pull the image on web1: denied. It stays as it was.",
     });
     expect(ids()).toEqual(["gw", "web1"]);
     ws.markBusy("web1", "being detached");
-    await expect(updateChild(ws, "web1", deps)).rejects.toThrow(/is being detached/);
-    await expect(updateChild(ws, "gw", deps)).rejects.toThrow(/not in a project/);
+    await expect(upgradeChild(ws, "web1", deps)).rejects.toThrow(/is being detached/);
+    await expect(upgradeChild(ws, "gw", deps)).rejects.toThrow(/not in a project/);
+  });
+});
+
+describe("TEST-000392-sJpO9KMY: Upgrade… a Sump of a project", () => {
+  it("is busy during the upgrade, then says its version and that its records were kept", async () => {
+    const { ws, deps, seen } = family();
+    const log: string[] = [];
+    deps.upgradeTop = async (id) => {
+      log.push(`upgrade ${id}`);
+      seen[id] = ws.view().panels[0]?.sumps.find((s) => s.id === id)?.busy;
+      return { ok: true, version: "0.1.0" };
+    };
+    expect(await upgradeSump(ws, "gw", deps)).toEqual({
+      ok: true,
+      message: "Upgraded u@gw to 0.1.0; its records were kept.",
+    });
+    expect(log).toEqual(["upgrade gw"]);
+    expect(seen.gw).toBe("being upgraded");
+    expect(ws.view().panels[0]?.sumps[0]?.busy).toBeUndefined();
+  });
+
+  it("says why it failed; refuses a sub-Sump, a busy Sump, and one not offered", async () => {
+    const { ws, deps } = family();
+    deps.upgradeTop = async () => ({
+      ok: false,
+      message: "wait for the Sump: no healthy answer on the host; it was put back as it was",
+    });
+    expect(await upgradeSump(ws, "gw", deps)).toEqual({
+      ok: false,
+      message:
+        "Could not upgrade u@gw: wait for the Sump: no healthy answer on the host; it was put back as it was.",
+    });
+    await expect(upgradeSump(ws, "web1", deps)).rejects.toThrow(/not in a project/);
+    ws.markBusy("gw", "being upgraded");
+    await expect(upgradeSump(ws, "gw", deps)).rejects.toThrow(/is being upgraded/);
+    ws.clearBusy("gw");
+    deps.upgradeTop = undefined;
+    await expect(upgradeSump(ws, "gw", deps)).rejects.toThrow(/not available/);
+  });
+
+  it("shows a top Sump's version against the app's, as its live state says", () => {
+    const store = openStore();
+    const ws = new Workspace(store, {
+      sumpState: () => ({ state: "active", reason: "", version: "0.0.9", needsUpgrade: true }),
+    });
+    const p = ws.create("Payments");
+    store.addSump(p.id, { id: "gw", label: "u@gw", state: "active", streams: [], events: [] });
+    expect(ws.view().panels[0]?.sumps[0]).toMatchObject({ version: "0.0.9", needsUpgrade: true });
   });
 });
 
@@ -420,7 +469,7 @@ describe("TEST-000340-sJpO9KMY: deleting a parent handles its sub-Sumps first", 
       "Keep web1 (sub-Sump) running on its own",
       "Uninstall web2 (sub-Sump) through u@gw",
       "Uninstall u@gw",
-      "Keep its metrics in Orphaned metrics",
+      "Keep its metrics in Retained metrics",
     ]);
     rmSync(dir, { recursive: true, force: true });
     const bad = family(["web1", "web2"], { uninstall: { web1: "refused" } });
@@ -558,7 +607,7 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
       "Take u@gw out of the project (it does not answer; nothing uninstalled)",
       "Take web1 (sub-Sump) out of the project",
       "Take web2 (sub-Sump) out of the project",
-      "Keep its metrics in Orphaned metrics",
+      "Keep its metrics in Retained metrics",
     ]);
     expect(log.some((l) => l.startsWith("uninstall"))).toBe(false);
     // Each sub-Sump's catalog entry retired once it left.
@@ -579,7 +628,7 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
       "Take web1 (sub-Sump) out of the project (it does not answer; nothing uninstalled)",
       "Uninstall web2 (sub-Sump) through u@gw",
       "Uninstall u@gw",
-      "Keep its metrics in Orphaned metrics",
+      "Keep its metrics in Retained metrics",
     ]);
     expect(store.get(p.id)).toBeUndefined();
     rmSync(dir, { recursive: true, force: true });

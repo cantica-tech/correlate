@@ -89,7 +89,7 @@ export class FileOps {
         abs,
         folder: true,
         root: true,
-        name: "Orphaned metrics",
+        name: "Retained metrics",
       };
     }
     const [kind, ...rest] = row.split(":");

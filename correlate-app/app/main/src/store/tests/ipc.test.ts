@@ -169,7 +169,7 @@ describe("REQ-000064-sJpO9KMY: showing files by their IDs", () => {
     }
   });
 
-  it("copies captures from outside into Orphaned metrics and shows them, refusing an unreadable one (REQ-000073)", async () => {
+  it("copies captures from outside into Retained metrics and shows them, refusing an unreadable one (REQ-000073)", async () => {
     const { call, workspace } = setup();
     await call(STORE_CHANNELS.create, { name: "Payments" });
     const outside = path.join(dir, "run.recording");
@@ -184,7 +184,7 @@ describe("REQ-000064-sJpO9KMY: showing files by their IDs", () => {
     expect(r.refused).toEqual([expect.stringMatching(/^Could not open .*bad\.recording/)]);
     expect(r.row).toBe("o:run.recording");
     expect(r.message).toBe(
-      "Copied it into Orphaned metrics; Move to Project… gives it to Payments.",
+      "Copied it into Retained metrics; Move to Project… gives it to Payments.",
     );
     expect(r.open.active).toBe(path.join(dir, "data", "metrics", ".orphaned", "run.recording"));
     expect(workspace.view().orphans.map((n) => n.name)).toEqual(["run.recording"]);
@@ -229,7 +229,7 @@ describe("br-ANLYS-000009-sJpO9KMY: importing cttc's files", () => {
     expect(r.ok).toBe(true);
     expect(r.open.active).toBe(path.join(dir, "data", "metrics", ".orphaned", "trip.recording"));
     expect(r.message).toBe(
-      "Imported 1 cttc file; x.cttc-metric skipped: not a zip. Copied it into Orphaned metrics; Move to Project… gives it to Payments.",
+      "Imported 1 cttc file; x.cttc-metric skipped: not a zip. Copied it into Retained metrics; Move to Project… gives it to Payments.",
     );
     expect(workspace.selectedProject()?.external).toEqual([]);
   });
@@ -249,6 +249,80 @@ describe("br-ANLYS-000009-sJpO9KMY: importing cttc's files", () => {
     expect(await call<ShowAnswer>(STORE_CHANNELS.importCttc)).toMatchObject({
       ok: false,
       message: "No cttc file imported; x.cttc-metric skipped: not a zip",
+    });
+  });
+});
+
+describe("TEST-000393-sJpO9KMY: Edit…'s name for a Sump, kept in its project", () => {
+  it("renames the Sump the tree shows, unsaved until Save; refuses a bad name or a Sump in no project", async () => {
+    const { call, workspace } = setup();
+    await call(STORE_CHANNELS.create, { name: "Payments" });
+    expect(workspace.adoptSump("s1", "deploy@host")).toBe(true);
+    const r = await call(STORE_CHANNELS.relabelSump, { sump: "s1", label: "  edge  " });
+    expect(r.ok).toBe(true);
+    const panel = r.view.panels.find((p) => p.name === "Payments");
+    expect(panel?.sumps.find((s) => s.id === "s1")?.label).toBe("edge");
+    expect(panel?.dirty).toBe(true);
+    expect(await call(STORE_CHANNELS.relabelSump, { sump: "s1", label: " " })).toMatchObject({
+      ok: false,
+      message: "A Sump's name is 1 to 100 characters.",
+    });
+    expect(await call(STORE_CHANNELS.relabelSump, { sump: "nope", label: "x" })).toMatchObject({
+      ok: false,
+      message: "That Sump is not in a project.",
+    });
+  });
+});
+
+describe("TEST-000388-sJpO9KMY: Import Metrics File… into the folder it was chosen on", () => {
+  const withOps = (answers: { imports?: string[] } = {}) =>
+    setup(answers, (workspace) => ({
+      fileOps: new FileOps(workspace, { trash: async () => {} }),
+    }));
+
+  it("copies into a project's Metrics, saying where, and selects the copy there", async () => {
+    const outside = path.join(dir, "run.recording");
+    writeFileSync(outside, archive());
+    const { call } = withOps({ imports: [outside] });
+    const { created } = await call(STORE_CHANNELS.create, { name: "Payments" });
+    const r = await call<ShowAnswer>(STORE_CHANNELS.importCttc, `p:${created}/metrics`);
+    expect(r.ok).toBe(true);
+    expect(r.row).toBe(`m:${created}:run.recording`);
+    expect(r.message).toBe("Copied it into Payments's Metrics.");
+    expect(readFileSync(path.join(dir, "data", "metrics", "Payments", "run.recording"))).toEqual(
+      readFileSync(outside),
+    );
+  });
+
+  it("copies into a project's folder, and into Retained metrics as before", async () => {
+    const outside = path.join(dir, "run.recording");
+    writeFileSync(outside, archive());
+    const { call } = withOps({ imports: [outside] });
+    const { created } = await call(STORE_CHANNELS.create, { name: "Payments" });
+    const folder = await call<StoreAnswer & { row?: string }>(STORE_CHANNELS.newFolder, {
+      row: `p:${created}/metrics`,
+      name: "old",
+    });
+    expect(folder.ok).toBe(true);
+    const r = await call<ShowAnswer>(STORE_CHANNELS.importCttc, `f:${created}:old`);
+    expect(r.row).toBe(`m:${created}:old/run.recording`);
+    expect(r.message).toBe("Copied it into Payments's old.");
+    const o = await call<ShowAnswer>(STORE_CHANNELS.importCttc, "orphans");
+    expect(o.row).toBe("o:run.recording");
+    expect(o.message).toBe(
+      "Copied it into Retained metrics; Move to Project… gives it to Payments.",
+    );
+  });
+
+  it("refuses a folder no longer in the tree, copying nothing", async () => {
+    const outside = path.join(dir, "run.recording");
+    writeFileSync(outside, archive());
+    const { call } = withOps({ imports: [outside] });
+    await call(STORE_CHANNELS.create, { name: "Payments" });
+    const r = await call<ShowAnswer>(STORE_CHANNELS.importCttc, "f:prj-gone:x");
+    expect(r).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/not in the tree any more/),
     });
   });
 });
@@ -456,6 +530,29 @@ describe("REQ-000073-sJpO9KMY: the file explorer's channels", () => {
     expect((await call(STORE_CHANNELS.trash, { row: `m:${p.id}:run.recording` })).ok).toBe(true);
     expect(trashed).toEqual([file]);
     expect((await call(STORE_CHANNELS.trash, { row: `m:${p.id}:run.recording` })).ok).toBe(false);
+  });
+});
+
+describe("TEST-000397-sJpO9KMY: store:reveal shows a metric file or folder on disk", () => {
+  it("reveals a file and a Metrics folder, and says a file gone from disk", async () => {
+    const shown: string[] = [];
+    const { call, workspace } = setup({}, (ws) => ({
+      fileOps: new FileOps(ws, { trash: async () => {} }),
+      reveal: (file: string) => shown.push(file),
+    }));
+    const p = workspace.create("Payments");
+    const file = metricFile("Payments", "run.recording");
+    expect(await call(STORE_CHANNELS.reveal, { row: `m:${p.id}:run.recording` })).toEqual({
+      ok: true,
+    });
+    expect(await call(STORE_CHANNELS.reveal, { row: `p:${p.id}/metrics` })).toEqual({ ok: true });
+    expect(shown).toEqual([file, path.dirname(file)]);
+    rmSync(file);
+    expect(await call(STORE_CHANNELS.reveal, { row: `m:${p.id}:run.recording` })).toEqual({
+      ok: false,
+      message: "run.recording is not on disk any more.",
+    });
+    expect(shown).toHaveLength(2);
   });
 });
 

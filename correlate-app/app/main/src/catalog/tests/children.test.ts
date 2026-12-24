@@ -203,7 +203,7 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps' states from their parent's GET /child
 });
 
 describe("Phase 2 of hierarchical Sumps: replication as the parent reports it (design 5.4, 5.5, 6)", () => {
-  it("TEST-000330-sJpO9KMY: maps version-mismatch onto active (the child answers), shown as needing updating", async () => {
+  it("TEST-000330-sJpO9KMY: maps version-mismatch onto active (the child answers), shown as needing upgrading", async () => {
     const { parent, lifecycle, reports, sink } = setup();
     let listed: Child[] = [
       { ...child("ch-m", "web1", "version-mismatch"), version: "0.8.0", version_ok: false },
@@ -217,12 +217,12 @@ describe("Phase 2 of hierarchical Sumps: replication as the parent reports it (d
     expect(lifecycle.get(id("ch-m"))?.state).toBe("active");
     expect(reports.shown(id("ch-m"))).toMatchObject({
       state: "active",
-      needsUpdate: true,
+      needsUpgrade: true,
       version: "0.8.0",
     });
-    expect(reports.shown(id("ch-m"))?.reason).toMatch(/^needs updating: it runs 0\.8\.0, not /);
-    // version_ok false on an active child: needs updating too.
-    expect(reports.shown(id("ch-o"))).toMatchObject({ state: "active", needsUpdate: true });
+    expect(reports.shown(id("ch-m"))?.reason).toMatch(/^needs upgrading: it runs 0\.8\.0, not /);
+    // version_ok false on an active child: needs upgrading too.
+    expect(reports.shown(id("ch-o"))).toMatchObject({ state: "active", needsUpgrade: true });
     // From provisioning, a mismatch is a move to active, as the lifecycle allows.
     listed = [{ ...child("ch-p", "web3", "version-mismatch") }];
     await probe.probeOnce();
@@ -235,7 +235,7 @@ describe("Phase 2 of hierarchical Sumps: replication as the parent reports it (d
     // Updated: no longer needing it.
     listed = [{ ...child("ch-m", "web1", "active"), version_ok: true }];
     await probe.probeOnce();
-    expect(reports.shown(id("ch-m"))?.needsUpdate).toBeUndefined();
+    expect(reports.shown(id("ch-m"))?.needsUpgrade).toBeUndefined();
   });
 
   it("carries the clock offset, last contact, latest record copied, gaps and refused records", () => {
@@ -266,7 +266,7 @@ describe("Phase 2 of hierarchical Sumps: replication as the parent reports it (d
         dropped: 3,
       },
     });
-    expect(reports.shown(id)?.needsUpdate).toBeUndefined();
+    expect(reports.shown(id)?.needsUpgrade).toBeUndefined();
     // Silent parent: unknown, the last report's replication kept.
     reports.report(parent.id, null);
     expect(reports.shown(id)).toMatchObject({
@@ -308,20 +308,20 @@ describe("Phase 2 of hierarchical Sumps: replication as the parent reports it (d
 });
 
 describe("TEST-000338-sJpO9KMY: a sub-Sump's update as its parent reports it", () => {
-  it("TEST-000338-sJpO9KMY: shows it busy while upgrading, then no longer needing updating once the parent answers it", () => {
+  it("TEST-000338-sJpO9KMY: shows it busy while upgrading, then no longer needing upgrading once the parent answers it", () => {
     const { parent, reports, changes } = setup();
     reports.report(parent.id, [
       { ...child("ch-u", "web1", "version-mismatch"), version: "0.8.0", version_ok: false },
     ]);
     const id = catalog.childOf(parent.id, "ch-u")?.id as string;
-    expect(reports.shown(id)).toMatchObject({ state: "active", needsUpdate: true });
+    expect(reports.shown(id)).toMatchObject({ state: "active", needsUpgrade: true });
     reports.report(parent.id, [{ ...child("ch-u", "web1", "upgrading"), version: "0.8.0" }]);
-    expect(reports.shown(id)).toMatchObject({ state: "uninstalling", busy: "being updated" });
+    expect(reports.shown(id)).toMatchObject({ state: "uninstalling", busy: "being upgraded" });
     const before = changes();
     // POST /children/{id}/upgrade answers the child, recreated: applied at once.
     reports.reportChild(parent.id, { ...child("ch-u", "web1", "active"), version_ok: true });
     expect(reports.shown(id)).toMatchObject({ state: "active", version: "0.9.0", host: "web1" });
-    expect(reports.shown(id)?.needsUpdate).toBeUndefined();
+    expect(reports.shown(id)?.needsUpgrade).toBeUndefined();
     expect(reports.shown(id)?.busy).toBeUndefined();
     expect(changes()).toBe(before + 1);
   });

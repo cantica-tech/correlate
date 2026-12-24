@@ -176,13 +176,13 @@ export function EventFormDialog(props: EventFormDialogProps) {
       setBusy(false);
     }
     if (r.ok) {
-      say(`Event "${spec.name}" ${editing ? "updated" : "created"}`);
+      say(`Event "${spec.name}" ${editing ? "edited" : "created"}`);
       // The Sump's word on a snapshot window its streams do not keep (Item 49).
       for (const warning of r.value.warnings ?? []) say(`Event "${spec.name}": ${warning}`);
       onSaved(r.value);
       return onClose();
     }
-    say(`could not ${editing ? "update" : "create"} event: ${r.message}`);
+    say(`could not ${editing ? "edit" : "create"} event: ${r.message}`);
     if (r.stale && editing) onStale(editing);
   };
 

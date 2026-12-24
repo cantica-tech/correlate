@@ -18,7 +18,7 @@
  * once every one succeeded. At the first failure nothing more runs: the
  * parent and the failed sub-Sump stay, and the steps done and failed are
  * answered. An unreachable parent can only be taken out of its project; its
- * sub-Sumps then stay as orphaned (FR-000341-sJpO9KMY). Update… and Keep
+ * sub-Sumps then stay as orphaned (FR-000341-sJpO9KMY). Upgrade… and Keep
  * Running on Its Own… on one sub-Sump are here too (FR-000338, FR-000339).
  * Delete Project… and a parent's delete take out, the same way, every Sump
  * the confirmation named as not answering, a sub-Sump under a parent that
@@ -65,10 +65,15 @@ export interface UninstallDeps {
    */
   detach?(sump: string): Promise<Outcome>;
   /**
-   * Update a sub-Sump to its parent's version through the parent
+   * Upgrade a sub-Sump to its parent's version through the parent
    * (FR-000338-sJpO9KMY); `version`, the version it runs now, when told.
    */
   upgrade?(sump: string): Promise<Outcome & { version?: string | null }>;
+  /**
+   * Upgrade a Sump of a project to the app's version on its host over SSH
+   * (FR-000391-sJpO9KMY); `version`, the version it runs now.
+   */
+  upgradeTop?(sump: string): Promise<Outcome & { version?: string | null }>;
   /** Whether a Sump answers now: an unreachable parent can only be taken out (FR-000341-sJpO9KMY). */
   reachable?(sump: string): boolean;
   /** Where a sub-Sump is reached directly, kept with it when it is orphaned, for Reconnect…. */
@@ -409,7 +414,42 @@ async function deleteLoose(sump: string, deps: UninstallDeps): Promise<SumpDelet
     : { ok: false, message: `Could not uninstall ${name}: ${done.message}.` };
 }
 
-/** A sub-Sump of a project, still under its parent, for Update… and Keep Running on Its Own…. */
+/**
+ * Upgrade… a Sump of a project (FR-000391-sJpO9KMY): marked busy, recreated
+ * on its host with the app's image, then the outcome said; a failure says
+ * why and that it runs as it was.
+ */
+export async function upgradeSump(
+  workspace: Workspace,
+  id: string,
+  deps: UninstallDeps,
+): Promise<{ ok: boolean; message: string }> {
+  const owner = workspace.store.ownerOfSump(id);
+  const sump = owner?.sumps.find((s) => s.id === id);
+  if (!owner || !sump || sump.parent !== undefined)
+    throw new StoreError("That Sump is not in a project.");
+  if (sump.state === "uninstalling")
+    throw new StoreError(`${sump.label} is already being uninstalled.`);
+  if (sump.state !== "active") throw new StoreError(`Reconnect ${sump.label} first.`);
+  const upgrade = deps.upgradeTop;
+  if (!upgrade) throw new StoreError("Upgrading a Sump is not available here.");
+  if (!workspace.markBusy(id, "being upgraded"))
+    throw new StoreError(`${sump.label} is ${workspace.busyWith(id)}: wait until it is done.`);
+  deps.changed();
+  let done: Outcome & { version?: string | null };
+  try {
+    done = await upgrade(id);
+  } catch (error) {
+    done = { ok: false, message: why(error) };
+  }
+  workspace.clearBusy(id);
+  deps.changed();
+  if (!done.ok) return { ok: false, message: `Could not upgrade ${sump.label}: ${done.message}.` };
+  const version = done.version ? ` ${done.version}` : " the app's version";
+  return { ok: true, message: `Upgraded ${sump.label} to${version}; its records were kept.` };
+}
+
+/** A sub-Sump of a project, still under its parent, for Upgrade… and Keep Running on Its Own…. */
 function subSump(
   workspace: Workspace,
   id: string,
@@ -430,19 +470,19 @@ function subSump(
 }
 
 /**
- * Update… a sub-Sump (FR-000338-sJpO9KMY): marked busy, updated through its
+ * Upgrade… a sub-Sump (FR-000338-sJpO9KMY): marked busy, upgraded through its
  * parent, then the outcome said; a failure, with the parent's reason,
  * changes nothing.
  */
-export async function updateChild(
+export async function upgradeChild(
   workspace: Workspace,
   id: string,
   deps: UninstallDeps,
 ): Promise<{ ok: boolean; message: string }> {
   const { child, parent } = subSump(workspace, id);
   const upgrade = deps.upgrade;
-  if (!upgrade) throw new StoreError("Updating a sub-Sump is not available here.");
-  workspace.markBusy(id, "being updated");
+  if (!upgrade) throw new StoreError("Upgrading a sub-Sump is not available here.");
+  workspace.markBusy(id, "being upgraded");
   deps.changed();
   let done: Outcome & { version?: string | null };
   try {
@@ -455,12 +495,12 @@ export async function updateChild(
   if (!done.ok)
     return {
       ok: false,
-      message: `Could not update ${child.label}: ${done.message}. It stays as it was.`,
+      message: `Could not upgrade ${child.label}: ${done.message}. It stays as it was.`,
     };
   const version = done.version ? ` (${done.version})` : "";
   return {
     ok: true,
-    message: `Updated ${child.label} to ${parent.label}'s version${version}; its data was kept.`,
+    message: `Upgraded ${child.label} to ${parent.label}'s version${version}; its data was kept.`,
   };
 }
 
@@ -571,11 +611,11 @@ export async function deleteProject(
   }
   try {
     const orphan = workspace.remove(id);
-    steps.push({ what: "Keep its metrics in Orphaned metrics", ok: true });
+    steps.push({ what: "Keep its metrics in Retained metrics", ok: true });
     deps.changed();
     return { ok: true, steps, orphan };
   } catch (error) {
-    steps.push({ what: "Keep its metrics in Orphaned metrics", ok: false, message: why(error) });
+    steps.push({ what: "Keep its metrics in Retained metrics", ok: false, message: why(error) });
     return { ok: false, steps };
   }
 }

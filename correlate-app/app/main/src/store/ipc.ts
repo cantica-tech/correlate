@@ -25,13 +25,16 @@
  *   `store:deleteSump` (uninstalled, then out of its project); and
  *   `store:remove` uninstalls the project's Sumps first (br-PROJ-000005).
  * - Hierarchical Sumps, phase 3 (FR-000338 to FR-000341-sJpO9KMY):
- *   `store:updateChild` (Update… a sub-Sump through its parent),
+ *   `store:upgradeChild` (Upgrade… a sub-Sump through its parent),
  *   `store:detachChild` (Keep Running on Its Own…); `store:deleteSump` and
  *   `store:remove` take what becomes of each sub-Sump (`children`, sub-Sump
  *   ID → `uninstall`, `detach`, or `takeOut` for one that does not answer),
  *   `store:deleteSump` `takeOut` for an unreachable parent, whose sub-Sumps
  *   stay orphaned, and `store:remove` `takeOut`, the top Sumps that do not
  *   answer (FR-000344-sJpO9KMY).
+ * - The tree's menus (REQ-000127-sJpO9KMY): `store:upgradeSump` (Upgrade… a
+ *   Sump on its host over SSH), `store:relabelSump` (Edit…'s name kept in
+ *   the project), `store:reveal` (Show in Finder / Explorer / Files).
  * - Phase 4, the metric file explorer (REQ-000073-sJpO9KMY): `store:newFolder`,
  *   `store:renameEntry`, `store:moveEntries` (a name taken there answers
  *   `conflicts` and moves nothing, unless `keepBoth`), `store:duplicate`,
@@ -46,14 +49,14 @@
  *
  * Every value from the renderer is checked; a refusal says why.
  */
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { type ImportResult, importSummary } from "../analysis/cttcImport.js";
 import { type OpenFiles, type OpenList, openFiles } from "../analysis/ipc.js";
 import { kindOf } from "../opened.js";
 import type { IpcEventLike, IpcMainLike } from "../sump/ipc.js";
 import { type DescribeSump, importArchive, planExport, writeArchive } from "./archive.js";
-import type { FileOps } from "./files.js";
+import type { Entry, FileOps } from "./files.js";
 import { type MigrationReport, reportLines } from "./migrate.js";
 import type { Monitor } from "./monitor.js";
 import type { Tracks } from "./schema.js";
@@ -66,7 +69,8 @@ import {
   leaveSump,
   type Step,
   type UninstallDeps,
-  updateChild,
+  upgradeChild,
+  upgradeSump,
 } from "./uninstall.js";
 import type { Conflict, Workspace, WorkspaceView } from "./workspace.js";
 
@@ -89,12 +93,14 @@ export const STORE_CHANNELS = {
   adopt: "store:adopt",
   revalidate: "store:revalidate",
   acceptSump: "store:acceptSump",
+  relabelSump: "store:relabelSump",
   removeNamed: "store:removeNamed",
   removeMissing: "store:removeMissing",
   deleteSump: "store:deleteSump",
   leaveSump: "store:leaveSump",
   sumpUsers: "store:sumpUsers",
-  updateChild: "store:updateChild",
+  upgradeChild: "store:upgradeChild",
+  upgradeSump: "store:upgradeSump",
   detachChild: "store:detachChild",
   newFolder: "store:newFolder",
   renameEntry: "store:renameEntry",
@@ -103,6 +109,7 @@ export const STORE_CHANNELS = {
   trash: "store:trash",
   describe: "store:describe",
   folders: "store:folders",
+  reveal: "store:reveal",
   openTab: "store:openTab",
   adoptSump: "store:adoptSump",
   reconnectSump: "store:reconnectSump",
@@ -205,6 +212,8 @@ export interface StoreIpcDeps {
     label: (id: string) => string | undefined;
     keyFile: (file: string) => string;
   };
+  /** Show a file or folder in the system's file manager (FR-000396-sJpO9KMY). */
+  reveal?: (file: string) => void;
   /** Bring the main window forward: a tab opened from the detached sidebar (REQ-000077-sJpO9KMY). */
   focusMain?: () => void;
   /** A deleted project's folder moved to its orphan folder: its open views follow (FEAT-000082). */
@@ -327,13 +336,17 @@ export function registerStoreIpc(
    * orphaned area (ADR-000003, REQ-000073-sJpO9KMY); the last one's row is
    * answered to select it, and the status bar suggests Move to Project….
    */
-  const addPaths = async (paths: string[]): Promise<ShowAnswer> => {
+  /**
+   * Show files, those from outside copied into the store: into `into` (a
+   * resolved folder of the explorer, FR-000387-sJpO9KMY) or the orphaned area.
+   */
+  const addPaths = async (paths: string[], into?: Entry): Promise<ShowAnswer> => {
     const shown: string[] = [];
     const copies: string[] = [];
     const failed: string[] = [];
     for (const file of paths) {
       try {
-        const at = workspace.importFile(file);
+        const at = workspace.importFile(file, into?.abs);
         if (at !== path.resolve(file)) copies.push(at);
         shown.push(at);
       } catch (error) {
@@ -341,7 +354,7 @@ export function registerStoreIpc(
       }
     }
     const answer = shown.length > 0 ? await show(shown) : { ...(await show([])), ok: false };
-    // A copy that could not be read is not kept in the orphaned area.
+    // A copy that could not be read is not kept.
     const window = mainId();
     for (const copy of copies.filter((c) => !files.has(window, c))) rmSync(copy, { force: true });
     const copied = copies.filter((c) => files.has(window, c)).length;
@@ -353,9 +366,13 @@ export function registerStoreIpc(
       refused: [...answer.refused, ...failed],
       row: last ? workspace.rowOfFile(last) : null,
       message:
-        copied > 0
-          ? `Copied ${copied === 1 ? "it" : `${copied} files`} into Orphaned metrics; Move to Project… gives ${copied === 1 ? "it" : "them"} to ${project ? project.name : "a project"}.`
-          : answer.message,
+        copied === 0
+          ? answer.message
+          : into && into.place.project !== null
+            ? `Copied ${copied === 1 ? "it" : `${copied} files`} into ${workspace.store.get(into.place.project)?.name ?? "the project"}'s ${into.root ? "Metrics" : into.name}.`
+            : into && !into.root
+              ? `Copied ${copied === 1 ? "it" : `${copied} files`} into Retained metrics / ${into.name}.`
+              : `Copied ${copied === 1 ? "it" : `${copied} files`} into Retained metrics; Move to Project… gives ${copied === 1 ? "it" : "them"} to ${project ? project.name : "a project"}.`,
     };
   };
 
@@ -449,12 +466,21 @@ export function registerStoreIpc(
       return { ok: false, message: (error as Error).message };
     }
   });
-  // Update… a sub-Sump through its parent (FR-000338-sJpO9KMY).
+  // Upgrade… a sub-Sump through its parent (FR-000338-sJpO9KMY).
   ipcMain.handle(
-    STORE_CHANNELS.updateChild,
+    STORE_CHANNELS.upgradeChild,
     changeLater(async (m) => {
-      if (!deps.uninstall) throw new Error("Updating a sub-Sump is not available here.");
-      const r = await updateChild(workspace, text(field(m, "sump"), "A sub-Sump"), deps.uninstall);
+      if (!deps.uninstall) throw new Error("Upgrading a sub-Sump is not available here.");
+      const r = await upgradeChild(workspace, text(field(m, "sump"), "A sub-Sump"), deps.uninstall);
+      return { ok: r.ok, message: r.message };
+    }),
+  );
+  // Upgrade… a Sump of a project, on its host over SSH (FR-000391-sJpO9KMY).
+  ipcMain.handle(
+    STORE_CHANNELS.upgradeSump,
+    changeLater(async (m) => {
+      if (!deps.uninstall) throw new Error("Upgrading a Sump is not available here.");
+      const r = await upgradeSump(workspace, text(field(m, "sump"), "A Sump"), deps.uninstall);
       return { ok: r.ok, message: r.message };
     }),
   );
@@ -478,6 +504,14 @@ export function registerStoreIpc(
       const id = sump === undefined ? undefined : text(sump, "A Sump");
       if (id !== undefined) await deps.identity?.recheck(id);
       await deps.monitor?.pass(id === undefined ? undefined : [id]);
+      return undefined;
+    }),
+  );
+  // Edit…'s name for a Sump or sub-Sump, in its project (FR-000392-sJpO9KMY).
+  ipcMain.handle(
+    STORE_CHANNELS.relabelSump,
+    change((m) => {
+      workspace.relabelSump(text(field(m, "sump"), "A Sump"), field(m, "label"));
       return undefined;
     }),
   );
@@ -687,8 +721,19 @@ export function registerStoreIpc(
   // -000009-sJpO9KMY): cttc's files converted beside the originals as
   // before, the app's own taken as they are; then copied into the orphaned
   // area and shown.
-  ipcMain.handle(STORE_CHANNELS.importCttc, async (event): Promise<ShowAnswer> => {
+  // `into`: the explorer row it was chosen on (a project's Metrics, a folder,
+  // the orphaned area), which takes the copies (FR-000387-sJpO9KMY).
+  ipcMain.handle(STORE_CHANNELS.importCttc, async (event, into): Promise<ShowAnswer> => {
     const open = () => files.list(mainId());
+    const target = typeof into === "string" ? ops().resolve(into) : null;
+    if (typeof into === "string" && !target?.folder)
+      return {
+        ok: false,
+        message: "That folder is not in the tree any more; Refresh shows what is.",
+        refused: [],
+        warnings: [],
+        open: open(),
+      };
     if (!deps.askImport || !deps.importCttc)
       return {
         ok: false,
@@ -703,7 +748,8 @@ export function registerStoreIpc(
     const isCttc = (f: string) => /\.cttc-(record|metric)$/i.test(f) || kindOf(f) === null;
     const own = chosen.filter((f) => !isCttc(f));
     const cttc = chosen.filter(isCttc);
-    if (cttc.length === 0) return addPaths(own);
+    const dest = target ?? undefined;
+    if (cttc.length === 0) return addPaths(own, dest);
     const result = deps.importCttc(cttc);
     const summary = importSummary(result);
     if (result.imported.length === 0 && own.length === 0)
@@ -715,7 +761,7 @@ export function registerStoreIpc(
         warnings: [],
         open: open(),
       };
-    const added = await addPaths([...own, ...result.imported.map((i) => i.to)]);
+    const added = await addPaths([...own, ...result.imported.map((i) => i.to)], dest);
     return {
       ...added,
       message: [summary, added.message].filter(Boolean).join(". "),
@@ -792,6 +838,21 @@ export function registerStoreIpc(
       return { ok: true, folders: ops().folders(text(field(m, "row"), "A file or folder")) };
     } catch (error) {
       return { ok: false, message: (error as Error).message, folders: [] };
+    }
+  });
+  // Show in Finder / Explorer / Files (FR-000396-sJpO9KMY): a metric file or
+  // folder of the tree, or an external file; one gone from disk is said.
+  ipcMain.handle(STORE_CHANNELS.reveal, (_event, m) => {
+    try {
+      const row = text(field(m, "row"), "A file or folder");
+      if (!deps.reveal) throw new Error("Showing a file is not available here.");
+      const file = ops().resolve(row)?.abs ?? workspace.rowPath(row);
+      if (!file) throw new Error("That is not in the tree any more; Refresh shows what is.");
+      if (!existsSync(file)) throw new Error(`${path.basename(file)} is not on disk any more.`);
+      deps.reveal(file);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
     }
   });
   // Project archives (REQ-000074-sJpO9KMY).

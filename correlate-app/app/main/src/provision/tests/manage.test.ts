@@ -330,7 +330,7 @@ describe("TEST-000322-sJpO9KMY: a sub-Sump is uninstalled through its parent, ne
   });
 });
 
-describe("TEST-000338-sJpO9KMY and TEST-000339-sJpO9KMY: Update… and Keep Running on Its Own… go through the parent", () => {
+describe("TEST-000338-sJpO9KMY and TEST-000339-sJpO9KMY: Upgrade… and Keep Running on Its Own… go through the parent", () => {
   /** A parent with one sub-Sump; `reply` is the parent's answer. */
   function withChild(reply: SumpReply) {
     const h = host();
@@ -358,7 +358,7 @@ describe("TEST-000338-sJpO9KMY and TEST-000339-sJpO9KMY: Update… and Keep Runn
     error: { kind: "http", status, message: String(status), detail: { detail } },
   });
 
-  it("TEST-000338-sJpO9KMY: Update… calls the parent's POST /children/{id}/upgrade and answers the child, with no connection to it", async () => {
+  it("TEST-000338-sJpO9KMY: Upgrade… calls the parent's POST /children/{id}/upgrade and answers the child, with no connection to it", async () => {
     const recreated = { id: "ch-5e1a9c03b7d2", host: "web1", state: "active", version: "0.9.1" };
     const { ctx, calls, parent, child, logins } = withChild({
       ok: true,
@@ -379,11 +379,11 @@ describe("TEST-000338-sJpO9KMY and TEST-000339-sJpO9KMY: Update… and Keep Runn
     expect(catalog.get(child.id)?.retiredAt).toBeUndefined();
   });
 
-  it("TEST-000338-sJpO9KMY: a failed update says the parent's reason and changes nothing", async () => {
+  it("TEST-000338-sJpO9KMY: a failed upgrade says the parent's reason and changes nothing", async () => {
     const busy = withChild(refused(409, "another step is running on this sub-Sump"));
     expect(await upgradeChild(busy.ctx, busy.child.id)).toEqual({
       ok: false,
-      step: "update the sub-Sump",
+      step: "upgrade the sub-Sump",
       message: "another step is running on this sub-Sump",
     });
     const pull = withChild(
