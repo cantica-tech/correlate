@@ -349,6 +349,12 @@ export interface Appearance {
 }
 
 /** The own log's state (REQ-000050-sJpO9KMY). */
+/** Whether Docker is never used on this computer, and whether to ask it now (REQ-000122-sJpO9KMY). */
+export interface DockerChoice {
+  refused: boolean;
+  ask: boolean;
+}
+
 export interface OwnLogState {
   enabled: boolean;
   dir: string | null;
@@ -749,6 +755,9 @@ export interface ShellBridge {
     ownLog(): Promise<OwnLogState>;
     setOwnLog(on: boolean): Promise<OwnLogState>;
     hardReset(): Promise<{ ok: boolean }>;
+    /** "Never use Docker on this computer" (REQ-000122-sJpO9KMY); `ask` on a first start. */
+    docker?(): Promise<DockerChoice>;
+    setDocker?(refused: boolean): Promise<DockerChoice & { ok: boolean; message?: string }>;
   };
   /** Each stream's containers' order and hidden set (REQ-000030-sJpO9KMY). */
   series?: {

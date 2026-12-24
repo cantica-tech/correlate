@@ -119,6 +119,8 @@ if (root)
               ownLog: async () => ({ enabled: true, dir: "/Users/me/logs", current: null }),
               setOwnLog: async () => ({ enabled: true, dir: "/Users/me/logs", current: null }),
               hardReset: async () => ({ ok: false }),
+              docker: async () => ({ refused: false, ask: false }),
+              setDocker: async () => ({ ok: true, refused: false, ask: false }),
             },
           } as never
         }

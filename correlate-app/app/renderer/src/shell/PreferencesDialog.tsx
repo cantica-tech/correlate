@@ -15,7 +15,14 @@ import { useEffect, useRef, useState } from "react";
 import { Dialog, SegControl, Switch } from "../components/index.js";
 import { Icon } from "../icons/Icon.js";
 import { APPEARANCE_DEFAULTS, appearance, setAppearance } from "../theme/appearance.js";
-import type { Appearance, LiveSettings, OwnLogState, ShellBridge, ThemeMode } from "./bridge.js";
+import type {
+  Appearance,
+  DockerChoice,
+  LiveSettings,
+  OwnLogState,
+  ShellBridge,
+  ThemeMode,
+} from "./bridge.js";
 import { LivePreferences } from "./LivePreferences.js";
 
 /** The panes, as cttc's ids. */
@@ -50,6 +57,13 @@ export interface PreferencesDialogProps {
   say: (text: string) => void;
 }
 
+/**
+ * What "Never use Docker on this computer" changes (br-CONN-000010-sJpO9KMY),
+ * said in the Settings pane and in the first start's question.
+ */
+export const DOCKER_HELP =
+  "When Docker may not be used here (its licence, your company's policy), correlate-app never runs it on this computer: Log Sumps are installed on other hosts over SSH, from an image the host can pull or a .tar or .tar.gz image file.";
+
 /** The own log's row's words: where it writes, or that it is off. */
 export function ownLogText(state: OwnLogState | null): string {
   if (!state) return "";
@@ -61,6 +75,7 @@ export function PreferencesDialog(props: PreferencesDialogProps) {
   const { open, onClose, bridge, theme, onTheme, statusBar, onStatusBar, live, onLive } = props;
   const [pane, setPane] = useState<Pane>("pane-settings");
   const [ownLog, setOwnLog] = useState<OwnLogState | null>(null);
+  const [docker, setDocker] = useState<DockerChoice | null>(null);
   const [draft, setDraft] = useState<Appearance>(appearance());
   /** The appearance as saved: Cancel puts it back. */
   const saved = useRef<Appearance>(appearance());
@@ -72,6 +87,7 @@ export function PreferencesDialog(props: PreferencesDialogProps) {
     saved.current = appearance();
     setDraft(appearance());
     void bridge.preferences?.ownLog().then(setOwnLog);
+    void bridge.preferences?.docker?.().then(setDocker);
   }, [open, bridge]);
 
   /** Preview a change to the appearance. */
@@ -137,6 +153,30 @@ export function PreferencesDialog(props: PreferencesDialogProps) {
               Settings
             </h2>
             {live ? <LivePreferences live={live} onChange={onLive} /> : null}
+            <fieldset className="keys-box" id="fieldset-docker">
+              <legend>Docker on This Computer</legend>
+              <p className="dlg-section-help muted">{DOCKER_HELP}</p>
+              <label className="ctl switch-row">
+                <span className="switch">
+                  <input
+                    id="no-docker-toggle"
+                    type="checkbox"
+                    checked={docker?.refused ?? false}
+                    disabled={docker === null}
+                    onChange={(e) => {
+                      const on = e.currentTarget.checked;
+                      void bridge.preferences?.setDocker?.(on).then((r) => {
+                        if (r.ok) setDocker({ refused: r.refused, ask: r.ask });
+                      });
+                    }}
+                  />
+                  <span className="switch-track">
+                    <span className="switch-thumb" />
+                  </span>
+                </span>
+                <span>Never use Docker on this computer</span>
+              </label>
+            </fieldset>
             <fieldset className="keys-box" id="fieldset-log-collector">
               <legend>Collect correlate-app's Own Logs</legend>
               <p className="dlg-section-help muted">

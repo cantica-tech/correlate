@@ -30,6 +30,7 @@ import { login } from "../sump/login.js";
 import type { SessionTokens } from "../sump/tokens.js";
 import { ensurePrivateDir } from "../vault/secure.js";
 import type { Vault } from "../vault/vault.js";
+import { DOCKER_REFUSED_MESSAGE, dockerRefused } from "./dockerpolicy.js";
 import { composeAvailable, composeMissing, dockerAvailable } from "./plan.js";
 import { mustRun, ProvisionError, type Runner } from "./runner.js";
 
@@ -291,6 +292,9 @@ export async function provisionLocal(
   const known = ctx.lifecycle.get(LOCAL_ID);
   if (known && known.state !== "retired") {
     return { ok: false, step: "check", message: "this machine already has a Sump; use Edit" };
+  }
+  if (dockerRefused()) {
+    return { ok: false, step: "check Docker", message: DOCKER_REFUSED_MESSAGE };
   }
   if (!(await dockerAvailable(ctx.run))) {
     return { ok: false, step: "check Docker", message: "Docker is not available on this machine" };

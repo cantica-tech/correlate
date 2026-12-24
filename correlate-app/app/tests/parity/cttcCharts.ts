@@ -321,6 +321,18 @@ export function cttcPreferencesDialog(): string {
               <input id="dblclick-resume-secs-sidebar" type="number" min="0" step="1" value="10" /> s
             </label>
           </fieldset>
+          <!-- correlate-app's own (REQ-000122-sJpO9KMY): Docker on this computer, cttc's switch row. -->
+          <fieldset class="keys-box" id="fieldset-docker">
+            <legend>Docker on This Computer</legend>
+            <p class="dlg-section-help muted">When Docker may not be used here (its licence, your company's policy), correlate-app never runs it on this computer: Log Sumps are installed on other hosts over SSH, from an image the host can pull or a .tar or .tar.gz image file.</p>
+            <label class="ctl switch-row">
+              <span class="switch">
+                <input id="no-docker-toggle" type="checkbox" />
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </span>
+              <span>Never use Docker on this computer</span>
+            </label>
+          </fieldset>
           <fieldset class="keys-box" id="fieldset-log-collector">
             <legend>Collect correlate-app's Own Logs</legend>
             <p class="dlg-section-help muted">Write correlate-app's own diagnostic log messages to timestamped .log files in a folder you choose.</p>

@@ -30,6 +30,7 @@ import { privateKeyFrom } from "../identity/sshkey.js";
 import type { Forwards } from "../sump/forward.js";
 import type { SumpReply, SumpRequestMessage, SumpResolver } from "../sump/ipc.js";
 import { login } from "../sump/login.js";
+import { DOCKER_REFUSED_MESSAGE, dockerRefused } from "./dockerpolicy.js";
 import {
   checkComposeLoopback,
   composeFile,
@@ -410,15 +411,23 @@ function lastLine(text: string): string {
   );
 }
 
-/** Whether this computer's Docker has `image`; `docker image inspect` exits 0. */
-export function hasLocalImage(image: string): Promise<boolean> {
+/**
+ * Whether this computer's Docker has `image` (`docker image inspect` exits
+ * 0); "no-docker" when `docker` cannot run here, or is refused
+ * (br-CONN-000010-sJpO9KMY), in which case it is not started.
+ */
+export function hasLocalImage(image: string): Promise<boolean | "no-docker"> {
   return new Promise((resolve) => {
+    if (dockerRefused()) {
+      resolve("no-docker");
+      return;
+    }
     const inspect = spawn("docker", ["image", "inspect", image], {
       shell: false,
       windowsHide: true,
       stdio: "ignore",
     });
-    inspect.on("error", () => resolve(false));
+    inspect.on("error", () => resolve("no-docker"));
     inspect.on("close", (code) => resolve(code === 0));
   });
 }
@@ -430,6 +439,13 @@ export function hasLocalImage(image: string): Promise<boolean> {
 function imageAdvice(image: string): string {
   return `Pull or build ${image} on this computer, or choose another Server image in the dialog: a registry reference the host can pull, or a .tar image file.`;
 }
+
+/**
+ * The advice when this computer cannot copy the image at all (no Docker, or
+ * Docker refused here: br-CONN-000010-sJpO9KMY): only what the host can do.
+ */
+const IMAGE_FILE_ADVICE =
+  "Choose another Server image in the dialog: a registry reference the host can pull, or a .tar or .tar.gz image file (docker save).";
 
 /**
  * Stream `docker save <image>` from here into `docker load` on the host, the
@@ -444,8 +460,10 @@ export async function streamImageOverSsh(
   image: string,
   pullError = "",
   local: {
-    /** Whether this computer has the image; `hasLocalImage`. */
-    hasImage?: (image: string) => Promise<boolean>;
+    /** Whether this computer has the image, or has no Docker; `hasLocalImage`. */
+    hasImage?: (image: string) => Promise<boolean | "no-docker">;
+    /** Whether Docker is refused on this computer; `dockerRefused`. */
+    refused?: () => boolean;
     /** The command that writes the image to its output; `docker save <image>`. */
     save?: (image: string) => [string, string[]];
   } = {},
@@ -453,7 +471,22 @@ export async function streamImageOverSsh(
   const hasImage = local.hasImage ?? hasLocalImage;
   const [command, args] = local.save?.(image) ?? ["docker", ["save", image]];
   const why = lastLine(pullError) || "docker pull failed";
-  if (!(await hasImage(image))) {
+  // Nothing can be copied from a computer where Docker is refused or missing
+  // (br-CONN-000010-sJpO9KMY): the advice names only what the host can do.
+  if ((local.refused ?? dockerRefused)()) {
+    throw new ProvisionError(
+      "get the Sump's image",
+      `the host could not pull ${image} (${why}), and it cannot be copied from this computer: ${DOCKER_REFUSED_MESSAGE}. ${IMAGE_FILE_ADVICE}`,
+    );
+  }
+  const have = await hasImage(image);
+  if (have === "no-docker") {
+    throw new ProvisionError(
+      "get the Sump's image",
+      `the host could not pull ${image} (${why}), and this computer has no Docker to copy it over SSH. ${IMAGE_FILE_ADVICE}`,
+    );
+  }
+  if (!have) {
     throw new ProvisionError(
       "get the Sump's image",
       `the host could not pull ${image} (${why}), and this computer does not have it to copy over SSH. ${imageAdvice(image)}`,

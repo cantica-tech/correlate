@@ -119,4 +119,14 @@ describe("REQ-000050-sJpO9KMY: Hard Reset", () => {
     expect(JSON.parse(readFileSync(settings.file, "utf8"))).toEqual({ themeMode: "system" });
     expect(appearance(settings)).toEqual(APPEARANCE_DEFAULTS);
   });
+
+  it("keeps Never use Docker on this computer (REQ-000122-sJpO9KMY)", () => {
+    settings.setPart("docker", { refused: true });
+    settings.setPart("sidebar", { dock: "right" });
+    settings.reset();
+    expect(JSON.parse(readFileSync(settings.file, "utf8"))).toEqual({
+      themeMode: "system",
+      docker: { refused: true },
+    });
+  });
 });

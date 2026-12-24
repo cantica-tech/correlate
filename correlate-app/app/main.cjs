@@ -120,6 +120,9 @@ const {
   fetchSumpLog,
   registerAppearanceIpc,
   registerPreferencesIpc,
+  loadDockerPolicy,
+  registerDockerPolicyIpc,
+  releaseUnlessAsking,
   readBuildInfo,
   sumpAbout,
   aboutText,
@@ -331,6 +334,11 @@ app.whenReady().then(() => {
   });
   ownLog.start();
   captureConsole(ownLog);
+  // "Never use Docker on this computer" (br-CONN-000010), before anything
+  // here could run docker; said once per start in the own log. Never chosen,
+  // Docker is held refused until the catalog says whether the first start asks.
+  if (loadDockerPolicy(settings))
+    console.log("Docker is not used on this computer (Preferences > Settings)");
   const stopSumpLog = followLocalSump(ownLog, dockerFollow);
   app.on("will-quit", () => stopSumpLog());
   nativeTheme.themeSource = settings.themeMode();
@@ -378,6 +386,14 @@ app.whenReady().then(() => {
   // The instance catalog, ~/.correlate/catalog.db; a corrupt one is left
   // untouched and the app runs without it (br-SUMP-000001).
   const catalog = openCatalog(process.env);
+  // Never chose about Docker and Sumps known (as before the preference):
+  // Docker allowed at once; a first start keeps it refused until answered.
+  const dockerPolicy = {
+    settings,
+    firstStart: () => (catalog?.list() ?? []).length === 0,
+    log: (text) => console.log(text),
+  };
+  releaseUnlessAsking(dockerPolicy);
   activeSumps = new ActiveSumps(catalog);
   // A window whose Sump changes (provisioning, Switch, an uninstall moving it)
   // is told, so its status bar follows (BUG-000109).
@@ -825,6 +841,9 @@ app.whenReady().then(() => {
   registerAppearanceIpc(ipcMain, settings, broadcast);
   // The Settings pane: the own log's switch (asking for a folder) and Hard
   // Reset, confirmed by the system, preferences only (REQ-050).
+  // The Settings pane's "Never use Docker on this computer", which the first
+  // start asks while no Sump is known (REQ-000122).
+  registerDockerPolicyIpc(ipcMain, dockerPolicy);
   registerPreferencesIpc(ipcMain, {
     ownLog,
     settings,

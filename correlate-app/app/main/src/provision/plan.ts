@@ -3,6 +3,7 @@
  * (br-CONN-000003-sJpO9KMY), REQ-000014-sJpO9KMY Requirements 1 and 2.
  */
 import type { Catalog } from "../catalog/catalog.js";
+import { dockerRefused } from "./dockerpolicy.js";
 import type { Runner } from "./runner.js";
 
 /** What the Add Sump flow can offer. */
@@ -59,11 +60,16 @@ export async function dockerAvailable(run: Runner): Promise<boolean> {
 
 /**
  * What to offer: a local Sump only with Docker; a remote Sump always; Skip
- * only on a first run with Docker (br-CONN-000006).
+ * only on a first run with Docker (br-CONN-000006). While Docker is refused
+ * on this computer (`refused`, br-CONN-000010-sJpO9KMY) it is not even asked.
  */
-export async function startupPlan(catalog: Catalog | undefined, run: Runner): Promise<StartupPlan> {
+export async function startupPlan(
+  catalog: Catalog | undefined,
+  run: Runner,
+  refused: () => boolean = dockerRefused,
+): Promise<StartupPlan> {
   const firstRun = (catalog?.list() ?? []).length === 0;
-  const docker = await dockerAvailable(run);
+  const docker = refused() ? false : await dockerAvailable(run);
   const offers: Offer[] = [];
   if (docker) offers.push("local");
   offers.push("remote");

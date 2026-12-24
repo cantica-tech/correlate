@@ -7,6 +7,7 @@
  * A remote Sump's log is fetched only by Ship Logs (Item 51).
  */
 import { type ChildProcess, spawn } from "node:child_process";
+import { dockerRefused, onDockerRefused } from "../provision/dockerpolicy.js";
 import { LOCAL_PROJECT } from "../provision/local.js";
 import { isRoutineSumpLine } from "./classify.js";
 import type { OwnLog } from "./ownlog.js";
@@ -60,10 +61,18 @@ export function followLocalSump(log: OwnLog, deps: FollowDeps): () => void {
   };
 }
 
-/** The real Docker: the container by its compose labels, its log by `docker logs`. */
+/**
+ * The real Docker: the container by its compose labels, its log by `docker
+ * logs`. While Docker is refused on this computer there is no local Sump to
+ * follow, and `docker` is not run (br-CONN-000010-sJpO9KMY).
+ */
 export const dockerFollow: Pick<FollowDeps, "container" | "follow"> = {
   container: () =>
     new Promise((resolve) => {
+      if (dockerRefused()) {
+        resolve(null);
+        return;
+      }
       const child = spawn("docker", [
         "ps",
         "-q",
@@ -90,8 +99,17 @@ export const dockerFollow: Pick<FollowDeps, "container" | "follow"> = {
     // The Sump writes to both; its level, not the stream, says what a line is.
     child.stdout?.on("data", read);
     child.stderr?.on("data", read);
-    child.on("error", onEnd);
-    child.on("close", onEnd);
-    return () => child.kill();
+    // Docker refused while following: the follow ends, and is not tried again.
+    const forget = onDockerRefused(() => child.kill());
+    const end = () => {
+      forget();
+      onEnd();
+    };
+    child.on("error", end);
+    child.on("close", end);
+    return () => {
+      forget();
+      child.kill();
+    };
   },
 };

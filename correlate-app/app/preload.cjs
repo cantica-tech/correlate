@@ -502,6 +502,10 @@ contextBridge.exposeInMainWorld("correlate", {
     setOwnLog: (on) => ipcRenderer.invoke("ownlog:set", on),
     /** Hard Reset, after the system's confirmation: preferences only, then a relaunch. */
     hardReset: () => ipcRenderer.invoke("app:hardReset"),
+    /** "Never use Docker on this computer": `{ refused, ask }`, `ask` on a first start. */
+    docker: () => ipcRenderer.invoke("docker:get"),
+    /** Keep the choice (true: never use Docker here); `{ ok, refused, ask }`. */
+    setDocker: (refused) => ipcRenderer.invoke("docker:set", refused),
   },
   series: {
     /** A stream's containers' `{ order, hidden }` on this window's Sump. */

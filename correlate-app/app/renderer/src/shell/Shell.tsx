@@ -47,6 +47,7 @@ import type {
   WorkspaceView,
 } from "./bridge.js";
 import { DelayDialog } from "./DelayDialog.js";
+import { DockerQuestionDialog } from "./DockerQuestionDialog.js";
 import { NewSumpDialog } from "./NewSumpDialog.js";
 import { PreferencesDialog } from "./PreferencesDialog.js";
 import { UninstallSumpDialog } from "./projects/ProjectDialogs.js";
@@ -98,6 +99,12 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [promoting, setPromoting] = useState(false);
   /** The New Sump dialog: closed, New Log Sump…, or Join Log Sump… (FR-000377-sJpO9KMY). */
   const [newSump, setNewSump] = useState<false | "new" | "join">(false);
+  /** The first start's Docker question (FR-000378-sJpO9KMY), in the main window only. */
+  const [dockerAsk, setDockerAsk] = useState(false);
+  useEffect(() => {
+    if (detached) return;
+    void bridge.preferences?.docker?.().then((choice) => setDockerAsk(choice.ask));
+  }, [bridge, detached]);
   /** Sump Templates… (REQ-000115-sJpO9KMY). */
   const [templatesOpen, setTemplatesOpen] = useState(false);
   // Events (REQ-000046-sJpO9KMY): the form (creating, or the event edited),
@@ -1037,6 +1044,14 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         stream={removing ? removing.stream : undefined}
         onClose={() => setRemoving(false)}
         onRemoved={streamsChanged}
+      />
+      <DockerQuestionDialog
+        open={dockerAsk}
+        onAnswer={(refused) => {
+          setDockerAsk(false);
+          void bridge.preferences?.setDocker?.(refused);
+        }}
+        onDismiss={() => setDockerAsk(false)}
       />
       <NewSumpDialog
         bridge={bridge}

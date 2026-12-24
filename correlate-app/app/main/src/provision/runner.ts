@@ -5,6 +5,7 @@
  * (br-CONN-000005-sJpO9KMY's spirit, for Docker).
  */
 import { spawn } from "node:child_process";
+import { DOCKER_REFUSED_MESSAGE, dockerRefused } from "./dockerpolicy.js";
 
 /** How a command ended. */
 export interface CommandResult {
@@ -32,9 +33,17 @@ export type Runner = (
   options?: RunOptions,
 ) => Promise<CommandResult>;
 
-/** The real runner: `spawn` without a shell, killed at its time limit. */
+/**
+ * The real runner: `spawn` without a shell, killed at its time limit.
+ * `docker` is never started while Docker is refused on this computer
+ * (br-CONN-000010-sJpO9KMY): it ends at once, as a command that could not run.
+ */
 export const runCommand: Runner = (command, args, options = {}) =>
   new Promise((resolve) => {
+    if (command === "docker" && dockerRefused()) {
+      resolve({ code: null, stdout: "", stderr: DOCKER_REFUSED_MESSAGE, timedOut: false });
+      return;
+    }
     const child = spawn(command, args, {
       cwd: options.cwd,
       shell: false,

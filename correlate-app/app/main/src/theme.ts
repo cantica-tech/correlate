@@ -14,6 +14,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { DOCKER_PART } from "./provision/dockerpolicy.js";
 import type { IpcMainLike } from "./sump/ipc.js";
 import { ensurePrivateDir, writeSecretFile } from "./vault/secure.js";
 
@@ -36,6 +37,12 @@ export function defaultSettingsPath(env: Record<string, string | undefined> = pr
  * the app's state (the sidebar's layout, REQ-000021-sJpO9KMY), each under its
  * own key. Writing one part keeps the others.
  */
+/**
+ * Settings parts Hard Reset keeps: "Never use Docker on this computer"
+ * (br-CONN-000010-sJpO9KMY), decided by the user on 2026-12-24.
+ */
+export const KEPT_THROUGH_RESET: ReadonlySet<string> = new Set([DOCKER_PART]);
+
 export class Settings {
   private mode: ThemeMode = "system";
   private readonly parts: Record<string, unknown> = {};
@@ -93,11 +100,15 @@ export class Settings {
   /**
    * Hard Reset (REQ-000050-sJpO9KMY): forget every preference and the window
    * layout, as a never-configured install. The Sumps' catalog, the keys,
-   * projects, recordings and own-log files are elsewhere, and kept.
+   * projects, recordings and own-log files are elsewhere, and kept; so is
+   * "Never use Docker on this computer" (`KEPT_THROUGH_RESET`), which a
+   * licence or a policy may require (REQ-000122-sJpO9KMY).
    */
   reset(): void {
     this.mode = "system";
-    for (const key of Object.keys(this.parts)) delete this.parts[key];
+    for (const key of Object.keys(this.parts)) {
+      if (!KEPT_THROUGH_RESET.has(key)) delete this.parts[key];
+    }
     this.save();
   }
 
