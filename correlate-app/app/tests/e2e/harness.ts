@@ -5,7 +5,7 @@
  * settings are never read or written. Skipped on Linux without a display.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,13 +25,24 @@ export function buildBundles(): void {
   execFileSync(process.execPath, ["build/build-renderer.js"], { cwd: APP, stdio: "ignore" });
 }
 
-/** The environment that points the app at `home` for everything it keeps. */
+/**
+ * The environment that points the app at `home` for everything it keeps.
+ * Its settings start with the Docker choice made ("use Docker when
+ * installed"), as an install past its first start has it, so the first
+ * start's question (FR-000378-sJpO9KMY) does not stand over every test; a
+ * settings file already there is kept as it is.
+ */
 export function appEnv(home: string): Record<string, string> {
+  const settings = path.join(home, ".correlate", "settings.json");
+  if (!existsSync(settings)) {
+    mkdirSync(path.dirname(settings), { recursive: true });
+    writeFileSync(settings, `${JSON.stringify({ themeMode: "system", docker: { refused: false } })}\n`);
+  }
   const env = {
     ...process.env,
     HOME: home,
     USERPROFILE: home,
-    CORRELATE_SETTINGS: path.join(home, ".correlate", "settings.json"),
+    CORRELATE_SETTINGS: settings,
   } as Record<string, string>;
   if (process.platform === "win32") {
     env.APPDATA = path.join(home, "AppData", "Roaming");
