@@ -62,6 +62,11 @@ export interface DockerChoice {
   refused: boolean;
   /** The first start should ask: no Sump known yet, and never chosen. */
   ask: boolean;
+  /**
+   * No Sump is known yet: after the first start's answer "Never Use Docker
+   * Here", the app then opens New Log Sump… (FR-000384-sJpO9KMY).
+   */
+  noSump: boolean;
 }
 
 /** What the channels need. */
@@ -98,7 +103,8 @@ export function releaseUnlessAsking(deps: DockerPolicyDeps): void {
 /** The choice as kept (on only when chosen) and whether to ask it now. */
 export function dockerChoice(deps: DockerPolicyDeps): DockerChoice {
   const kept = parseDockerPart(deps.settings.part(DOCKER_PART));
-  return { refused: kept === true, ask: kept === undefined && deps.firstStart() };
+  const noSump = deps.firstStart();
+  return { refused: kept === true, ask: kept === undefined && noSump, noSump };
 }
 
 /** Keep the choice `on` (true: refuse Docker); anything else is refused. */

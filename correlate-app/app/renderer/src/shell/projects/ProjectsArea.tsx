@@ -91,6 +91,13 @@ export interface ProjectsAreaProps {
   onNewSump: (mode?: "join") => void;
   /** A node's action that opens a dialog, run on its Sump by the window showing the live view. */
   onNode?: (action: NodeAction, target: SidebarTarget) => void;
+  /**
+   * The first start's New Log Sump… (FR-000384-sJpO9KMY), asked each time
+   * this number grows: with no project selected a new one is named first, as
+   * "Create a new project" does, so that the Sump has a project to join;
+   * then New Log Sump… opens. Cancelling the name opens nothing.
+   */
+  firstSump?: number;
 }
 
 /** The node actions run by the window showing the live view. */
@@ -122,7 +129,8 @@ type Tool = (typeof TOOLS)[number]["id"];
 
 /** What is being named: a new project, or a project renamed. */
 type Naming =
-  | { kind: "new" }
+  /** `andSump`: New Log Sump… opens once the project is created (FR-000384-sJpO9KMY). */
+  | { kind: "new"; andSump?: boolean }
   | { kind: "rename"; id: string }
   /** An archive whose name is taken or refused: named again before anything is written. */
   | { kind: "import"; file: string; suggested: string; reason: string }
@@ -502,6 +510,7 @@ export function ProjectsArea({
   onPreferences,
   onNewSump,
   onNode,
+  firstSump = 0,
 }: ProjectsAreaProps) {
   const store = bridge.store;
   const [view, setView] = useState<WorkspaceView | null>(null);
@@ -687,6 +696,21 @@ export function ProjectsArea({
     },
     [store, take],
   );
+  /** The first start's request last answered, once the view is read. */
+  const firstSumpDone = useRef(0);
+  useEffect(() => {
+    if (firstSump <= firstSumpDone.current || !view) return;
+    firstSumpDone.current = firstSump;
+    if (view.selected) {
+      const selected = view.selected;
+      void openProjectTab(selected).then(() => onNewSump());
+      return;
+    }
+    if (!writable) return say(why);
+    opener.current = null;
+    setNaming({ kind: "new", andSump: true });
+    say("Name a project for the new Log Sump.");
+  }, [firstSump, view, writable, why, say, onNewSump, openProjectTab]);
 
   /** "Show Sump Log": the Sump's log tab, opened or brought forward (FR-000381-sJpO9KMY). */
   const openSumpLog = async (panel: PanelView, sump: PanelSumpView) => {
@@ -798,12 +822,14 @@ export function ProjectsArea({
     if (!store) return "The project store is not available.";
     const answer = take(await store.create(name));
     if (!answer?.ok) return answer?.message ?? "Not created.";
+    const andSump = naming?.kind === "new" && naming.andSump === true;
     setNaming(null);
     if (answer.created) {
       setSelectedRow(`p:${answer.created}`);
       focusRow(`p:${answer.created}`);
     }
     say(`Created the project ${name.trim().normalize("NFC")}.`);
+    if (andSump) onNewSump();
     return null;
   };
   const commitRename = async (id: string, name: string): Promise<string | null> => {

@@ -54,11 +54,15 @@ describe("TEST-000379-sJpO9KMY: the choice and the first start's question", () =
     let first = true;
     const deps = { settings, firstStart: () => first };
     expect(policy.loadDockerPolicy(settings)).toBe(false);
-    expect(policy.dockerChoice(deps)).toEqual({ refused: false, ask: true });
+    expect(policy.dockerChoice(deps)).toEqual({ refused: false, ask: true, noSump: true });
     first = false;
-    expect(policy.dockerChoice(deps)).toEqual({ refused: false, ask: false });
+    expect(policy.dockerChoice(deps)).toEqual({ refused: false, ask: false, noSump: false });
     first = true;
-    expect(policy.setDockerChoice(false, deps)).toEqual({ refused: false, ask: false });
+    expect(policy.setDockerChoice(false, deps)).toEqual({
+      refused: false,
+      ask: false,
+      noSump: true,
+    });
     expect(settings.parts.docker).toEqual({ refused: false });
   });
 
@@ -113,11 +117,13 @@ describe("TEST-000379-sJpO9KMY: the choice and the first start's question", () =
     expect(await handlers.get(policy.DOCKER_GET_CHANNEL)?.({} as never, undefined)).toEqual({
       refused: false,
       ask: true,
+      noSump: true,
     });
     expect(await handlers.get(policy.DOCKER_SET_CHANNEL)?.({} as never, true)).toEqual({
       ok: true,
       refused: true,
       ask: false,
+      noSump: true,
     });
     expect(await handlers.get(policy.DOCKER_SET_CHANNEL)?.({} as never, 1)).toMatchObject({
       ok: false,

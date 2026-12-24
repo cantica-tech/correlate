@@ -5,7 +5,20 @@
  * computer" (br-CONN-000010-sJpO9KMY), changed there later.
  */
 import { Button, Dialog } from "../components/index.js";
+import type { DockerChoice } from "./bridge.js";
 import { DOCKER_HELP } from "./PreferencesDialog.js";
+
+/**
+ * Whether the first start's answer opens New Log Sump… (FR-000384-sJpO9KMY):
+ * only "Never Use Docker Here", kept, while no Sump is known; then a Log Sump
+ * is installed on a host over SSH, and the dialog can be cancelled.
+ */
+export function offersNewSump(
+  refused: boolean,
+  kept: (DockerChoice & { ok: boolean }) | undefined,
+): boolean {
+  return refused && kept?.ok === true && kept.refused && kept.noSump === true;
+}
 
 /** The dialog's props. */
 export interface DockerQuestionDialogProps {

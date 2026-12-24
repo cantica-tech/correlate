@@ -2184,3 +2184,65 @@ describe("TEST-000357-sJpO9KMY: removing the recording's own Sump abandons the r
     expect(confirmDialog()?.textContent).not.toContain("recording");
   });
 });
+
+describe("TEST-000385-sJpO9KMY: the first start's New Log Sump…", () => {
+  /** Mount with the first start's request already made. */
+  async function mountAsking() {
+    const bridge = {
+      store,
+      sidebar: { onAsk: () => () => {} },
+      sump: { request: sumpRequest },
+    } as unknown as ShellBridge;
+    await act(async () =>
+      root.render(
+        <ProjectsArea
+          bridge={bridge}
+          collapsed={false}
+          say={(t) => said.push(t)}
+          {...props}
+          firstSump={1}
+        />,
+      ),
+    );
+    await flush();
+  }
+
+  it("names a project first when none is selected, then opens New Log Sump…", async () => {
+    await mountAsking();
+    const input = editor() as HTMLInputElement;
+    expect(input).not.toBeNull();
+    expect(props.onNewSump).not.toHaveBeenCalled();
+    await type(input, "First");
+    await key(input, "Enter");
+    await flush();
+    expect(store.create).toHaveBeenCalledWith("First");
+    expect(props.onNewSump).toHaveBeenCalledTimes(1);
+    expect(props.onNewSump).toHaveBeenLastCalledWith();
+  });
+
+  it("opens nothing when the name is cancelled", async () => {
+    await mountAsking();
+    await key(editor(), "Escape");
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(editor()).toBeNull();
+    expect(store.create).not.toHaveBeenCalled();
+    expect(props.onNewSump).not.toHaveBeenCalled();
+  });
+
+  it("opens New Log Sump… in the selected project at once, its tab first", async () => {
+    const id = store.seed("Payments", true);
+    await store.select(id);
+    await mountAsking();
+    expect(editor()).toBeNull();
+    expect(store.openTab).toHaveBeenCalledWith(`p:${id}`);
+    expect(props.onNewSump).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a request once, not again on a later render", async () => {
+    const id = store.seed("Payments", true);
+    await store.select(id);
+    await mountAsking();
+    await mountAsking();
+    expect(props.onNewSump).toHaveBeenCalledTimes(1);
+  });
+});

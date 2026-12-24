@@ -375,6 +375,8 @@ export type SumpLogChange =
 export interface DockerChoice {
   refused: boolean;
   ask: boolean;
+  /** No Sump known yet (FR-000384-sJpO9KMY); absent from an older main process. */
+  noSump?: boolean;
 }
 
 export interface OwnLogState {

@@ -47,7 +47,7 @@ import type {
   WorkspaceView,
 } from "./bridge.js";
 import { DelayDialog } from "./DelayDialog.js";
-import { DockerQuestionDialog } from "./DockerQuestionDialog.js";
+import { DockerQuestionDialog, offersNewSump } from "./DockerQuestionDialog.js";
 import { NewSumpDialog } from "./NewSumpDialog.js";
 import { PreferencesDialog } from "./PreferencesDialog.js";
 import { UninstallSumpDialog } from "./projects/ProjectDialogs.js";
@@ -102,6 +102,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [newSump, setNewSump] = useState<false | "new" | "join">(false);
   /** The first start's Docker question (FR-000378-sJpO9KMY), in the main window only. */
   const [dockerAsk, setDockerAsk] = useState(false);
+  /** The first start's New Log Sump…, asked of the projects area (FR-000384-sJpO9KMY). */
+  const [firstSump, setFirstSump] = useState(0);
   useEffect(() => {
     if (detached) return;
     void bridge.preferences?.docker?.().then((choice) => setDockerAsk(choice.ask));
@@ -883,6 +885,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       projects={
         <ProjectsArea
           bridge={bridge}
+          firstSump={firstSump}
           collapsed={!detached && layout.collapsed}
           onExpand={() => change({ collapsed: false })}
           say={say}
@@ -1057,7 +1060,9 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         open={dockerAsk}
         onAnswer={(refused) => {
           setDockerAsk(false);
-          void bridge.preferences?.setDocker?.(refused);
+          void bridge.preferences?.setDocker?.(refused).then((kept) => {
+            if (offersNewSump(refused, kept)) setFirstSump((n) => n + 1);
+          });
         }}
         onDismiss={() => setDockerAsk(false)}
       />
