@@ -780,15 +780,17 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
         },
       );
       expect(following.containers).toEqual([SSHD]);
-      const selfOf = async () =>
+      // "self" is followed per user (FR-000372-sJpO9KMY): what the parent
+      // sets is its own set, collected with the others'.
+      const selfOf = async (as: Sump) =>
         (
           await call<{ streams: { id: string; followed: { containers: string[] } }[] }>(
-            asOwner,
+            as,
             "GET",
             "/streams",
           )
         ).streams.find((s) => s.id === "self");
-      expect((await selfOf())?.followed.containers).toEqual([SSHD]);
+      expect((await selfOf(asParent))?.followed.containers).toEqual([SSHD]);
       await call(parent, "PUT", `/children/${child.id}/followed`, {
         body: { containers: [], services: [] },
       });
