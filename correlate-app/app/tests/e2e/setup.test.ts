@@ -70,7 +70,11 @@ describe.skipIf(headless)("the setup wizard, in the app", () => {
           "Add data stream ops@db.invalid:22",
         ]);
       await button(main, "Save as Setup Script…").click();
-      await expect.poll(() => existsSync(file), { timeout: 10_000 }).toBe(true);
+      await expect
+        .poll(async () => existsSync(file) || (await main.locator("#setup-error").textContent()), {
+          timeout: 10_000,
+        })
+        .toBe(true);
       const text = readFileSync(file, "utf8");
       expect(text.split("\n")[0]).toBe("correlate-setup: 1");
       expect(text).toContain("project: Atlas");

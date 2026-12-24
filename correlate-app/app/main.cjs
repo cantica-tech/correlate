@@ -1234,9 +1234,14 @@ app.whenReady().then(() => {
       return r.canceled ? null : (r.filePaths[0] ?? null);
     },
     chooseSave: async (event, suggested) => {
+      // Documents may not exist (a new Windows profile): the home folder then.
+      let folder = app.getPath("home");
+      try {
+        folder = app.getPath("documents");
+      } catch {}
       const options = {
         title: "Save as Setup Script",
-        defaultPath: path.join(app.getPath("documents"), suggested),
+        defaultPath: path.join(folder, suggested),
         filters: [{ name: "Setup script", extensions: ["yaml", "yml"] }],
       };
       const window = windowOfEvent(event);
