@@ -53,3 +53,36 @@ export function recordAt(slot: number, opened: readonly Opened[]): { index: numb
   }
   return { index: slot - shift, line: 0 };
 }
+
+/**
+ * Under Open All Records (FR-000385-sJpO9KMY) the Sump pages lines
+ * (`by=line`): every line is a slot, except the further lines of a record
+ * closed by hand, which `hidden` lists as its first line's row and how many
+ * lines follow it (sorted, as `sortOpened` sorts).
+ */
+export function lineSlotCount(lines: number, hidden: readonly Opened[]): number {
+  let n = lines;
+  for (const h of hidden) if (h.index < lines) n -= Math.min(h.extra, lines - h.index - 1);
+  return n;
+}
+
+/** The slot of line row `index`, `hidden` closed: a hidden line is in its record's first line's slot. */
+export function lineSlotOf(index: number, hidden: readonly Opened[]): number {
+  let shift = 0;
+  for (const h of hidden) {
+    if (h.index >= index) break;
+    if (index <= h.index + h.extra) return h.index - shift;
+    shift += h.extra;
+  }
+  return index - shift;
+}
+
+/** The line row in slot `slot`, `hidden` closed. */
+export function lineAt(slot: number, hidden: readonly Opened[]): number {
+  let shift = 0;
+  for (const h of hidden) {
+    if (slot <= h.index - shift) break;
+    shift += h.extra;
+  }
+  return slot + shift;
+}

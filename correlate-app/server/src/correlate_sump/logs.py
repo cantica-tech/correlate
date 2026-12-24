@@ -94,16 +94,20 @@ async def _rows(
 
 def _lines(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """`records` as a panel's rows: one per line of each record's text, in
-    reading order whatever the records' order; the further lines `cont`."""
+    reading order whatever the records' order; the further lines `cont`.
+    A record of several lines keeps, on its first line, its `id` and
+    `lines`, how many it has: a panel showing every record open
+    (FR-000385-sJpO9KMY) closes one by its mark."""
     rows: list[dict[str, Any]] = []
-    for record in records:
-        record = {k: v for k, v in record.items() if k != "id"}
+    for whole in records:
+        record = {k: v for k, v in whole.items() if k != "id"}
         text = record.get("text")
         if not isinstance(text, str) or "\n" not in text:
             rows.append(record)
             continue
         first, *rest = text.split("\n")
-        rows.append({**record, "text": first})
+        mark = {"id": whole["id"]} if "id" in whole else {}
+        rows.append({**record, **mark, "text": first, "lines": len(rest) + 1})
         rows.extend({"ts": record["ts"], "text": line, "cont": True} for line in rest)
     return rows
 

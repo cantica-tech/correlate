@@ -21,24 +21,26 @@ function failure(reply: { ok: false; error: { message: string } }): Error {
   return new Error(reply.error.message);
 }
 
-/**
- * The panels ask for records (REQ-000124-sJpO9KMY): a Sump without that mode
- * leaves `by` out and answers lines, and the panel shows those as before.
- */
-const BY_RECORD = { by: "record" } as const;
+// The panels ask for records (REQ-000124-sJpO9KMY): a Sump without that mode
+// leaves `by` out and answers lines, and the panel shows those as before.
 
-/** The pages of `source` over `view` in `order`, by record where the Sump can. */
+/**
+ * The pages of `source` over `view` in `order`, by record where the Sump
+ * can; by line (`by` "line") while a panel shows every record open
+ * (FR-000385-sJpO9KMY).
+ */
 export function pageFetcher(
   request: SumpRequester,
   source: string,
   view: Viewport,
   order: Order,
+  by: "line" | "record" = "record",
 ): FetchPage {
   return async (page) => {
     const reply = await request({
       method: "GET",
       path: "/records/logs",
-      query: { source, ...range(view), offset: page * PAGE, limit: PAGE, order, ...BY_RECORD },
+      query: { source, ...range(view), offset: page * PAGE, limit: PAGE, order, by },
     });
     if (!reply.ok) throw failure(reply);
     return reply.value as PageReply;
@@ -58,11 +60,12 @@ export async function findRow(
   q: string,
   fromIndex: number,
   direction: "next" | "previous",
+  by: "line" | "record" = "record",
 ): Promise<{ ok: true; index: number | null; line: number } | { ok: false; message: string }> {
   const reply = await request({
     method: "GET",
     path: "/records/logs/find",
-    query: { source, ...range(view), order, q, from_index: fromIndex, direction, ...BY_RECORD },
+    query: { source, ...range(view), order, q, from_index: fromIndex, direction, by },
   });
   if (!reply.ok) return { ok: false, message: reply.error.message };
   const found = reply.value as { index: number | null; line?: number };

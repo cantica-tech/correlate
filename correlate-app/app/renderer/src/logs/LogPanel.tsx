@@ -31,7 +31,16 @@ import type { SumpRequester } from "../shell/bridge.js";
 import { useRemembered, useTabMemory } from "../shell/tabMemory.js";
 import { ansiSpans, hasEscapes, stripEscapes } from "./ansi.js";
 import { clock, findRow, levelOf, nearestRow, type Order, pageFetcher } from "./api.js";
-import { type Opened, recordAt, slotCount, slotOf, sortOpened } from "./layout.js";
+import {
+  lineAt,
+  lineSlotCount,
+  lineSlotOf,
+  type Opened,
+  recordAt,
+  slotCount,
+  slotOf,
+  sortOpened,
+} from "./layout.js";
 import { type LogRow, PAGE, PageCache } from "./pages.js";
 
 /** A row's height: cttc's `ROWH`. */
@@ -57,6 +66,31 @@ export function AnsiText({ text }: { text: string }) {
 }
 
 /** The mark's label: what a click does (FEAT-000099-sJpO9KMY, the REQ's Accessibility). */
+/** A panel's slots, and the record (or line) and its line in each, as last laid out. */
+interface Layout {
+  slots: number;
+  slotOf(index: number, line?: number): number;
+  at(slot: number): { index: number; line: number };
+}
+
+/** Paged by record: an open record takes a slot per further line (REQ-000124-sJpO9KMY). */
+function recordLayout(records: number, opened: readonly Opened[]): Layout {
+  return {
+    slots: slotCount(records, opened),
+    slotOf: (index, line = 0) => slotOf(index, opened, line),
+    at: (slot) => recordAt(slot, opened),
+  };
+}
+
+/** Paged by line under Open All Records: a record closed by hand hides its further lines (FR-000385-sJpO9KMY). */
+function lineLayout(lines: number, hidden: readonly Opened[]): Layout {
+  return {
+    slots: lineSlotCount(lines, hidden),
+    slotOf: (index) => lineSlotOf(index, hidden),
+    at: (slot) => ({ index: lineAt(slot, hidden), line: 0 }),
+  };
+}
+
 export function markLabel(open: boolean, lines: number): string {
   if (open) return "Hide lines";
   const more = lines - 1;
@@ -121,8 +155,16 @@ export function LogPanel({
   const [status, setStatus] = useState("");
   /** The records opened (br-LOGV-000002-sJpO9KMY), by id: open while the panel is. */
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set());
-  /** The open records' places, as last laid out, for the cursor's and search's scrolling. */
-  const openedRef = useRef<Opened[]>([]);
+  /**
+   * Open All Records (FR-000385-sJpO9KMY): every record open, those read or
+   * arriving later too, the Sump paging lines; `closedIds`, the records
+   * closed by hand meanwhile. Close All Records ends it.
+   */
+  const [allOpen, setAllOpen] = useState(false);
+  const [closedIds, setClosedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const by = allOpen ? "line" : "record";
+  /** The slots as last laid out, for the cursor's and search's scrolling. */
+  const layoutRef = useRef<Layout>(recordLayout(0, []));
   const [cursorIdx, setCursorIdxState] = useState<number | null>(null);
   const cursorIdxRef = useRef<number | null>(null);
   const setCursorIdx = (index: number | null) => {
@@ -145,12 +187,18 @@ export function LogPanel({
   useEffect(() => () => cache.dispose(), [cache]);
 
   // Another source or order: everything again, from the top.
-  const shown = useRef({ source: "", order: "" });
+  // Open All or Close All pages otherwise (by line, by record): again too.
+  const shown = useRef({ source: "", order: "", by: "" });
   useEffect(() => {
-    const fetch = pageFetcher(request, source, view, order);
-    if (shown.current.source !== source || shown.current.order !== order) {
-      if (shown.current.source !== source) setOpenIds(new Set());
-      shown.current = { source, order };
+    const fetch = pageFetcher(request, source, view, order, by);
+    const was = shown.current;
+    if (was.source !== source || was.order !== order || was.by !== by) {
+      if (was.source !== source) {
+        setOpenIds(new Set());
+        setClosedIds(new Set());
+        setAllOpen(false);
+      }
+      shown.current = { source, order, by };
       cache.clear(fetch);
       cursorIdxRef.current = null;
       setCursorIdxState(null);
@@ -160,7 +208,7 @@ export function LogPanel({
       cache.reset(fetch);
     }
     setTick((t) => t + 1);
-  }, [cache, request, source, order, view]);
+  }, [cache, request, source, order, view, by]);
 
   useEffect(() => {
     const el = bodyRef.current;
@@ -176,21 +224,26 @@ export function LogPanel({
   const total = cache.total ?? 0;
   // The head counts records: a traceback is one entry, however many lines.
   const recordCount = cache.records ?? 0;
-  // By record, each record a slot and an open one a slot per further line.
-  const located = cache.byRecord
-    ? cache.locate(openIds)
-    : new Map<string, { index: number; row: LogRow }>();
-  const opened = sortOpened(
+  // By record, each record a slot and an open one a slot per further line;
+  // under Open All, by line, each line a slot but those of a record closed by hand.
+  const byLine = allOpen;
+  const located = byLine
+    ? cache.locate(closedIds)
+    : cache.byRecord
+      ? cache.locate(openIds)
+      : new Map<string, { index: number; row: LogRow }>();
+  const runs = sortOpened(
     [...located.values()].map(({ index, row }) => ({ index, extra: (row.lines ?? 1) - 1 })),
   );
-  openedRef.current = opened;
-  const slots = slotCount(total, opened);
+  const layout = byLine ? lineLayout(total, runs) : recordLayout(total, runs);
+  layoutRef.current = layout;
+  const slots = layout.slots;
   const { i0, i1 } =
     cache.total === null
       ? { i0: 0, i1: 0 }
       : visibleRange(scrollTop, height || ROW_HEIGHT * 10, ROW_HEIGHT, slots);
-  const r0 = recordAt(i0, opened).index;
-  const r1 = recordAt(Math.max(i0, i1), opened).index;
+  const r0 = layout.at(i0).index;
+  const r1 = layout.at(Math.max(i0, i1)).index;
   useEffect(() => {
     cache.want(r0, Math.max(r0, r1));
   });
@@ -205,11 +258,11 @@ export function LogPanel({
   }, [slots]);
 
   /** Mark row (record) `index` as the cursor's and scroll its line `line` to the middle. */
-  function centre(index: number, line = 0, layout: readonly Opened[] = openedRef.current) {
+  function centre(index: number, line = 0, placed: Layout = layoutRef.current) {
     setCursorIdx(index);
     const body = bodyRef.current;
     if (!body) return;
-    const slot = slotOf(index, layout, line);
+    const slot = placed.slotOf(index, line);
     const top = Math.max(0, slot * ROW_HEIGHT - body.clientHeight / 2 + ROW_HEIGHT / 2);
     body.scrollTop = top;
     setScrollTop(top);
@@ -230,7 +283,7 @@ export function LogPanel({
     const moved = previous.t !== cursorT;
     if (moved && own.current === cursorT && previous.view === view) return;
     let live = true;
-    void nearestRow(request, source, view, order, cursorT).then((r) => {
+    void nearestRow(request, source, view, order, cursorT, by).then((r) => {
       if (!live) return;
       if (!r.ok) {
         console.warn(`the row nearest the cursor in ${source}: ${r.message}`);
@@ -241,8 +294,8 @@ export function LogPanel({
       const body = bodyRef.current;
       if ((moved && own.current !== cursorT) || before === null || !body) return centre(r.index);
       if (r.index === before) return;
-      const layout = openedRef.current;
-      const shift = slotOf(r.index, layout) - slotOf(before, layout);
+      const placed = layoutRef.current;
+      const shift = placed.slotOf(r.index) - placed.slotOf(before);
       const top = Math.max(0, body.scrollTop + shift * ROW_HEIGHT);
       setCursorIdx(r.index);
       body.scrollTop = top;
@@ -251,7 +304,7 @@ export function LogPanel({
     return () => {
       live = false;
     };
-  }, [cursorT, view, order, source, request]);
+  }, [cursorT, view, order, source, request, by]);
 
   /** A row's click: the cursor at its time, the charts recentred. */
   const pick = (index: number, ts: number) => {
@@ -262,7 +315,7 @@ export function LogPanel({
 
   /** Open or close record `id` (its mark): nothing is fetched, the cursor stays. */
   const toggle = (id: string) =>
-    setOpenIds((before) => {
+    (allOpen ? setClosedIds : setOpenIds)((before) => {
       const next = new Set(before);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -285,7 +338,7 @@ export function LogPanel({
   const rows = [];
   let previousHl = false;
   for (let slot = i0; slot <= i1 && cache.total !== null; slot++) {
-    const { index: i, line } = recordAt(slot, opened);
+    const { index: i, line } = layout.at(slot);
     const row = cache.row(i);
     if (!row) {
       previousHl = false;
@@ -293,12 +346,17 @@ export function LogPanel({
     }
     const ts = Date.parse(row.ts);
     const texts = row.text.split("\n");
-    const many = cache.byRecord && texts.length > 1;
-    const open = many && row.id !== undefined && located.has(row.id);
+    // By line (Open All), a record's first line says how many lines it has.
+    const markLines = byLine ? (row.cont ? 1 : (row.lines ?? 1)) : texts.length;
+    const many = byLine
+      ? markLines > 1 && row.id !== undefined
+      : cache.byRecord && texts.length > 1;
+    const open =
+      many && row.id !== undefined && (byLine ? !closedIds.has(row.id) : located.has(row.id));
     const text = texts[line] ?? "";
     const cont = line > 0 || row.cont === true;
     const hl = isHighlighted(ts, cursorT, windowMs);
-    const after = hl && slot < i1 ? recordAt(slot + 1, opened) : undefined;
+    const after = hl && slot < i1 ? layout.at(slot + 1) : undefined;
     const next = after ? cache.row(after.index) : undefined;
     const nextHl = next ? isHighlighted(Date.parse(next.ts), cursorT, windowMs) : false;
     // A record's further line is of its first line's level.
@@ -349,8 +407,8 @@ export function LogPanel({
             type="button"
             className="log-more"
             aria-expanded={open}
-            aria-label={markLabel(open, texts.length)}
-            title={markLabel(open, texts.length)}
+            aria-label={markLabel(open, markLines)}
+            title={markLabel(open, markLines)}
             // The mark opens or closes; it neither sets the cursor nor selects on a chart.
             onClick={(e) => {
               e.stopPropagation();
@@ -381,6 +439,7 @@ export function LogPanel({
       query,
       from,
       forward ? "next" : "previous",
+      by,
     );
     inputRef.current?.focus();
     if (!r.ok) return setStatus(r.message);
@@ -389,16 +448,38 @@ export function LogPanel({
     const index = r.index;
     const row =
       cache.row(index) ??
-      (await pageFetcher(request, source, view, order)(Math.floor(index / PAGE)).catch(() => null))
-        ?.rows[index % PAGE];
+      (
+        await pageFetcher(
+          request,
+          source,
+          view,
+          order,
+          by,
+        )(Math.floor(index / PAGE)).catch(() => null)
+      )?.rows[index % PAGE];
     // A match on a closed record's hidden line opens it (FEAT-000099-sJpO9KMY decision 4).
-    let layout = openedRef.current;
-    if (r.line > 0 && row?.id !== undefined && !openIds.has(row.id)) {
+    // Under Open All, a match on a line of a record closed by hand opens it again.
+    let placed = layoutRef.current;
+    if (byLine) {
+      for (const [id, run] of located) {
+        const extra = (run.row.lines ?? 1) - 1;
+        if (index <= run.index || index > run.index + extra) continue;
+        setClosedIds((before) => {
+          const next = new Set(before);
+          next.delete(id);
+          return next;
+        });
+        placed = lineLayout(
+          total,
+          runs.filter((h) => h.index !== run.index),
+        );
+      }
+    } else if (r.line > 0 && row?.id !== undefined && !openIds.has(row.id)) {
       const id = row.id;
       setOpenIds((before) => new Set(before).add(id));
-      layout = sortOpened([...layout, { index, extra: (row.lines ?? 1) - 1 }]);
+      placed = recordLayout(total, sortOpened([...runs, { index, extra: (row.lines ?? 1) - 1 }]));
     }
-    centre(index, r.line, layout);
+    centre(index, r.line, placed);
     // The match sets the cursor, as cttc's jumpToIndex, for the charts and the other panels.
     if (row) {
       own.current = Date.parse(row.ts);
@@ -439,6 +520,23 @@ export function LogPanel({
       icon: "sort-down",
       active: order === "newest",
       onSelect: () => onOrder("newest"),
+    },
+    // Every record open, also those read or arriving later, until Close All (FR-000385-sJpO9KMY).
+    {
+      label: "Open All Records",
+      active: allOpen,
+      onSelect: () => {
+        setClosedIds(new Set());
+        setAllOpen(true);
+      },
+    },
+    {
+      label: "Close All Records",
+      onSelect: () => {
+        setAllOpen(false);
+        setOpenIds(new Set());
+        setClosedIds(new Set());
+      },
     },
     { label: "Export", icon: "export", onSelect: onExport },
   ];

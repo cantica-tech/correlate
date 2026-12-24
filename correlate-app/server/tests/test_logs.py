@@ -213,8 +213,20 @@ async def test_by_record_a_row_is_a_whole_record_with_its_lines_and_id() -> None
     assert all("cont" not in r for r in page["rows"])
     again = await log_page(redis, "self/web", offset=1, limit=1, **args)
     assert again["rows"][0]["id"] == page["rows"][1]["id"]  # the same in every read
-    lines = await log_page(redis, "self/web", start=at(0), end=at(60), offset=0, limit=10)
-    assert lines["by"] == "line" and all("id" not in r for r in lines["rows"])
+    lines = await log_page(
+        redis, "self/web", start=at(0), end=at(60), offset=0, limit=10, order="oldest"
+    )
+    assert lines["by"] == "line"
+    # By line, a record of several lines keeps its id and line count on its
+    # first line (FR-000385-sJpO9KMY), the others none.
+    marked = [(r["text"], r.get("lines"), r.get("id")) for r in lines["rows"]]
+    assert marked == [
+        ("before", None, None),
+        ("boom", 3, page["rows"][1]["id"]),
+        ("Traceback", None, None),
+        ("ValueError: bad", None, None),
+        ("after", None, None),
+    ]
 
 
 async def test_by_record_the_search_says_which_line_and_the_cursor_counts_records() -> None:
