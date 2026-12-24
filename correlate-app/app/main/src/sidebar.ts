@@ -32,6 +32,8 @@ const RETIRED_KEYS: readonly string[] = ["expanded"];
 /** Every action an entry of the sidebar can ask for. */
 export const SIDEBAR_ACTIONS = [
   "new-sump",
+  // Join Log Sump…, a private Sump with its access key (FR-000377-sJpO9KMY).
+  "join-sump",
   "new-data-stream",
   "edit-data-streams",
   "close-data-streams",

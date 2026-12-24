@@ -9,6 +9,7 @@ import { SessionTokens } from "../../sump/tokens.js";
 import {
   AUDIT_CHANNEL,
   CHOOSE_FILE_CHANNEL,
+  FREE_PORTS_CHANNEL,
   IDENTITY_KEY_CHANNEL,
   JOIN_CHANNEL,
   LIST_CHANNEL,
@@ -116,6 +117,7 @@ describe("REQ-000014-sJpO9KMY: provisioning over the bridge", () => {
         IDENTITY_KEY_CHANNEL,
         CHOOSE_FILE_CHANNEL,
         JOIN_CHANNEL,
+        FREE_PORTS_CHANNEL,
       ].sort(),
     );
   });

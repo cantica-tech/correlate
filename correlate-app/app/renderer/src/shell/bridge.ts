@@ -147,6 +147,10 @@ export interface RemoteProvision {
   switchTo?: boolean;
   /** A template's id: its streams and events are set up on the new Sump (REQ-000114-sJpO9KMY). */
   template?: string;
+  /** A private Sump, behind an access key, on its own ports (FR-000375-sJpO9KMY). */
+  private?: boolean;
+  /** A private Sump's log input port. */
+  fluentPort?: number;
 }
 
 /** What a data stream follows, in a template. */
@@ -226,7 +230,16 @@ export interface TemplatesBridge {
 
 /** How many use a Sump, and whether this user is its only one (FR-000370-sJpO9KMY). */
 export type SumpUsers =
-  | { ok: true; users: number; alone: boolean; owner: string | null }
+  | {
+      ok: true;
+      users: number;
+      alone: boolean;
+      owner: string | null;
+      /** A private Sump, behind an access key (br-SUMP-000014-sJpO9KMY). */
+      private?: boolean;
+      /** Whether this user owns it: only they replace its access key. */
+      mine?: boolean;
+    }
   | { ok: false; message: string };
 
 /** The host's running shared Sump, which New Log Sump… offers to join (FR-000368-sJpO9KMY). */
@@ -238,7 +251,13 @@ export interface ProvisionJoin {
 
 /** What provisioning answers: done (the new Sump's id), or the step that failed and why. */
 export type ProvisionAnswer =
-  | { ok: true; id: string; switched?: boolean }
+  | {
+      ok: true;
+      id: string;
+      switched?: boolean;
+      /** A private Sump's access key, answered this once (FR-000376-sJpO9KMY). */
+      accessKey?: string;
+    }
   | {
       ok: false;
       step: string;
@@ -782,9 +801,19 @@ export interface ShellBridge {
     /** Join the host's running shared Sump a provisioning offered (FR-000368-sJpO9KMY). */
     join?(
       details:
-        | (Omit<RemoteProvision, "image" | "template"> & { sumpPort: number })
+        | (Omit<RemoteProvision, "image" | "template"> & { sumpPort: number; accessKey?: string })
         | { local: true; sumpPort: number; switchTo?: boolean },
     ): Promise<JoinAnswer>;
+    /** The next free ports on a host, for a private Sump (FR-000375-sJpO9KMY). */
+    freePorts?(details: {
+      sshTarget: string;
+      sshPort: number;
+      keyPem?: string;
+      keyFile?: string;
+    }): Promise<
+      | { ok: true; sumpPort: number; fluentPort: number }
+      | { ok: false; step: string; message: string }
+    >;
     /** The app's own public key, for a host's authorized_keys. */
     identityKey?(): Promise<{ ok: true; publicKey: string } | { ok: false; message: string }>;
     /** A file chosen with the system's dialog; null when cancelled. */

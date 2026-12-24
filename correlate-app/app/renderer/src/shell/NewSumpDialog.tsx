@@ -11,6 +11,12 @@
  * SSH and loaded there: a host that cannot reach the registry gets a Sump
  * too. A failure says its step; nothing is left on the host (br-SUMP-000007).
  *
+ * The Sump is the host's shared one (the default), or a private one beside it
+ * (FR-000375-sJpO9KMY) on ports filled in with the next free ones there,
+ * whose access key is shown once when it is installed (FR-000376-sJpO9KMY);
+ * or the dialog joins a private Sump with its port and access key
+ * (FR-000377-sJpO9KMY), as Join Log Sump… opens it.
+ *
  * It can start from a template (REQ-000114-sJpO9KMY): its image and ports
  * fill the form, and once the Sump is added the main process sets the
  * template's streams and events up on it, what is refused said in the
@@ -35,10 +41,14 @@ export interface NewSumpDialogProps {
   onClose: () => void;
   /** Said once the Sump is added and this window is on it. */
   onAdded?: (id: string) => void;
+  /** Opened as Join Log Sump…: joining a private Sump with its access key. */
+  joining?: boolean;
 }
 
 type KeyMode = "own" | "path" | "paste";
 type ImageMode = "default" | "registry" | "tarball";
+/** The host's shared Sump, a private one, or joining a private one (REQ-000121-sJpO9KMY). */
+export type SumpKind = "shared" | "private" | "join";
 
 /** What the form holds. */
 export interface NewSumpForm {
@@ -53,8 +63,13 @@ export interface NewSumpForm {
   imagePath: string;
   /** The template started from; "" for none. */
   template: string;
-  /** The Sump port a template gives; null: the default. */
+  /** The Sump port a template gives, or a private Sump's; null: the default. */
   sumpPort: number | null;
+  kind: SumpKind;
+  /** A private Sump's log input port; null until filled in. */
+  fluentPort: number | null;
+  /** The access key a private Sump is joined with. */
+  accessKey: string;
 }
 
 export const EMPTY_FORM: NewSumpForm = {
@@ -69,6 +84,9 @@ export const EMPTY_FORM: NewSumpForm = {
   imagePath: "",
   template: "",
   sumpPort: null,
+  kind: "shared",
+  fluentPort: null,
+  accessKey: "",
 };
 
 /** The form once template `t` is chosen: its image and ports; host, user and key kept. */
@@ -111,6 +129,18 @@ export function provisionFor(form: NewSumpForm): RemoteProvision | string {
     switchTo: true,
   };
   if (form.sumpPort !== null) request.sumpPort = form.sumpPort;
+  if (form.kind !== "shared") {
+    const port = (n: number | null) => n !== null && Number.isInteger(n) && n >= 1 && n <= 65535;
+    if (!port(form.sumpPort)) return "The Sump port is a whole number from 1 to 65535.";
+    if (form.kind === "join" && !form.accessKey.trim()) return "Paste the Sump's access key.";
+    if (form.kind === "private") {
+      if (!port(form.fluentPort)) return "The log input port is a whole number from 1 to 65535.";
+      if (form.fluentPort === form.sumpPort)
+        return "The Sump port and the log input port must differ.";
+      request.private = true;
+      request.fluentPort = form.fluentPort as number;
+    }
+  }
   if (form.template) request.template = form.template;
   if (form.keyMode === "path") {
     if (!form.keyPath) return "Choose the SSH private key file.";
@@ -141,13 +171,18 @@ export function waitText(form: NewSumpForm): string {
   return `Installing the Sump on ${host}, please wait… ${how}`;
 }
 
-/** What the dialog says while it joins a host's shared Sump (FR-000368-sJpO9KMY). */
+/** What the dialog says while it joins a host's shared Sump (FR-000368-sJpO9KMY), or a private one. */
 export function joinWaitText(form: NewSumpForm): string {
-  return `Joining the shared Sump on ${form.host.trim() || "the host"}, please wait…`;
+  const which = form.kind === "join" ? "private" : "shared";
+  return `Joining the ${which} Sump on ${form.host.trim() || "the host"}, please wait…`;
 }
 
+/** What the owner is told with a new private Sump's access key (FR-000376-sJpO9KMY). */
+export const KEY_SHOWN_ONCE =
+  "This is the Sump's access key, shown this once: copy it now and give it only to those who may join. Neither the app nor the Sump can show it again; Replace Access Key… makes a new one.";
+
 /** The dialog. */
-export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogProps) {
+export function NewSumpDialog({ bridge, open, onClose, onAdded, joining }: NewSumpDialogProps) {
   const [form, setForm] = useState<NewSumpForm>(EMPTY_FORM);
   const [ownKey, setOwnKey] = useState("");
   const [error, setError] = useState("");
@@ -155,21 +190,25 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
   const [offer, setOffer] = useState<ProvisionJoin | undefined>();
   const [busy, setBusy] = useState(false);
   const [templates, setTemplates] = useState<SumpTemplate[]>([]);
+  /** A new private Sump's access key, shown once until Done (FR-000376-sJpO9KMY). */
+  const [shown, setShown] = useState<{ key: string; id: string } | null>(null);
+  const [findingPorts, setFindingPorts] = useState(false);
   const { ensure } = useVaultGate();
 
   // Each opening: a fresh form, the app's own key to show (the vault opened
   // for it first, BUG-000104-sJpO9KMY), and the templates.
   useEffect(() => {
     if (!open) return;
-    setForm(EMPTY_FORM);
+    setForm(joining ? { ...EMPTY_FORM, kind: "join" } : EMPTY_FORM);
     setError("");
     setOffer(undefined);
     setBusy(false);
+    setShown(null);
     void ensure()
       .then(() => bridge.sump.identityKey?.())
       .then((r) => r && setOwnKey(r.ok ? r.publicKey : r.message));
     void bridge.templates?.list().then((r) => setTemplates(r.ok ? r.value : []));
-  }, [open, bridge, ensure]);
+  }, [open, bridge, ensure, joining]);
 
   const set = (change: Partial<NewSumpForm>) => setForm((f) => ({ ...f, ...change }));
   const choose = async (kind: "key" | "image") => {
@@ -177,8 +216,29 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
     if (file) set(kind === "key" ? { keyPath: file } : { imagePath: file });
   };
 
+  /** Fill a private Sump's ports with the next free ones on the host (FR-000375-sJpO9KMY). */
+  const findPorts = async () => {
+    const user = form.user.trim();
+    const host = form.host.trim();
+    if (!user || !host) return setError("Fill in the SSH username and the remote SSH host first.");
+    if (!bridge.sump.freePorts) return setError("This window cannot look for free ports.");
+    if (!(await ensure())) return setError("The key vault is locked: unlock it first.");
+    setError("");
+    setFindingPorts(true);
+    const answer = await bridge.sump.freePorts({
+      sshTarget: `${user}@${host}`,
+      sshPort: form.port,
+      ...(form.keyMode === "path" && form.keyPath ? { keyFile: form.keyPath } : {}),
+      ...(form.keyMode === "paste" && form.keyPaste.trim() ? { keyPem: form.keyPaste } : {}),
+    });
+    setFindingPorts(false);
+    if (!answer.ok) return setError(failureText(answer));
+    set({ sumpPort: answer.sumpPort, fluentPort: answer.fluentPort });
+  };
+
   const connect = async (event?: FormEvent) => {
     event?.preventDefault();
+    if (form.kind === "join") return void joinPrivate();
     const request = provisionFor(form);
     if (typeof request === "string") return setError(request);
     if (!bridge.sump.provisionRemote) return setError("This window cannot add a Sump.");
@@ -194,12 +254,47 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
       setOffer(answer.join);
       return setError(failureText(answer));
     }
-    void bridge.status.add(`Sump ${request.name} added, and this window is on it`);
+    void bridge.status.add(
+      `${request.private ? "Private Sump" : "Sump"} ${request.name} added, and this window is on it`,
+    );
     const template = templates.find((t) => t.id === request.template);
     if (template) {
       void bridge.status.add(`Setting template ${template.name} up on ${request.name}…`);
     }
+    // A private Sump's key: shown once, the dialog kept open until Done.
+    if (answer.accessKey) return setShown({ key: answer.accessKey, id: answer.id });
     onAdded?.(answer.id);
+    onClose();
+  };
+
+  // Join a private Sump with its access key (FR-000377-sJpO9KMY): this
+  // machine's key is added as a new user there, through the SSH forward.
+  const joinPrivate = async () => {
+    const request = provisionFor(form);
+    if (typeof request === "string") return setError(request);
+    if (!bridge.sump.join) return setError("This window cannot join a Sump.");
+    if (!(await ensure())) return setError("The key vault is locked: unlock it to join the Sump.");
+    setError("");
+    setBusy(true);
+    const { image: _image, template: _template, ...rest } = request;
+    const answer = await bridge.sump.join({
+      ...rest,
+      sumpPort: form.sumpPort as number,
+      accessKey: form.accessKey.trim(),
+    });
+    setBusy(false);
+    if (!answer.ok) return setError(failureText(answer));
+    void bridge.status.add(
+      `You joined the private Sump on ${request.name}; it is in your project, and this window is on it`,
+    );
+    onAdded?.(answer.id);
+    onClose();
+  };
+
+  const done = () => {
+    const id = shown?.id;
+    setShown(null);
+    if (id) onAdded?.(id);
     onClose();
   };
 
@@ -228,12 +323,70 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
   };
 
   return (
-    <Dialog id="dlg-gateway-setup" open={open} onClose={busy ? () => {} : onClose} title="New Sump">
+    <Dialog
+      id="dlg-gateway-setup"
+      open={open}
+      onClose={busy || shown ? () => {} : onClose}
+      title={joining ? "Join Log Sump" : "New Sump"}
+    >
       <p id="gw-intro" className="dlg-intro muted">
         Run a Sump on a separate Docker-enabled host over ssh -- it collects that host's containers
         and is reached through its own SSH forward.
       </p>
-      <form id="gw-form" hidden={busy} onSubmit={(e) => void connect(e)}>
+      {shown ? (
+        <div id="gw-key-shown" role="alert">
+          <p className="dlg-intro">{KEY_SHOWN_ONCE}</p>
+          <div className="ctl">
+            <input
+              id="gw-access-key"
+              type="text"
+              readOnly
+              aria-label="Access key"
+              value={shown.key}
+              onFocus={(e) => e.currentTarget.select()}
+            />
+            <Button
+              id="gw-btn-copy-key"
+              onClick={() => void navigator.clipboard?.writeText(shown.key)}
+            >
+              Copy
+            </Button>
+          </div>
+          <div className="dlg-actions">
+            <Button id="gw-btn-key-done" kind="primary" onClick={done}>
+              Done
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      <form id="gw-form" hidden={busy || Boolean(shown)} onSubmit={(e) => void connect(e)}>
+        <fieldset className="keys-box" id="gw-kind">
+          <legend>Log Sump</legend>
+          {(
+            [
+              ["shared", "The host's shared Sump (joined when one runs)"],
+              ["private", "A private Sump beside it, behind an access key"],
+              ["join", "Join a private Sump with its access key"],
+            ] as const
+          ).map(([kind, text]) => (
+            <label className="radio-row" key={kind}>
+              <input
+                type="radio"
+                name="gw-kind"
+                value={kind}
+                checked={form.kind === kind}
+                onChange={() => {
+                  set({ kind, ...(kind === "shared" ? { sumpPort: null, fluentPort: null } : {}) });
+                  setOffer(undefined);
+                  // A private Sump's ports: the next free ones, as soon as the host is known.
+                  if (kind === "private" && form.sumpPort === null && form.user && form.host)
+                    void findPorts();
+                }}
+              />{" "}
+              {text}
+            </label>
+          ))}
+        </fieldset>
         {templates.length > 0 ? (
           <label className="ctl block">
             Template
@@ -361,7 +514,67 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
           />
         </fieldset>
 
-        <fieldset className="keys-box">
+        {form.kind !== "shared" ? (
+          <fieldset className="keys-box" id="gw-ports">
+            <legend>{form.kind === "private" ? "Ports on the host" : "The private Sump"}</legend>
+            <label className="ctl block">
+              Sump port
+              <input
+                id="gw-sump-port"
+                type="number"
+                min={1}
+                max={65535}
+                value={form.sumpPort ?? ""}
+                onChange={(e) =>
+                  set({
+                    sumpPort: e.currentTarget.value === "" ? null : Number(e.currentTarget.value),
+                  })
+                }
+              />
+            </label>
+            {form.kind === "private" ? (
+              <>
+                <label className="ctl block">
+                  Log input port
+                  <input
+                    id="gw-fluent-port"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={form.fluentPort ?? ""}
+                    onChange={(e) =>
+                      set({
+                        fluentPort:
+                          e.currentTarget.value === "" ? null : Number(e.currentTarget.value),
+                      })
+                    }
+                  />
+                </label>
+                <Button
+                  id="gw-btn-ports"
+                  disabled={findingPorts}
+                  title="Fill in the next free ports on the host; you may change them"
+                  onClick={() => void findPorts()}
+                >
+                  {findingPorts ? "Looking…" : "Find Free Ports"}
+                </Button>
+              </>
+            ) : (
+              <label className="ctl block">
+                Access key
+                <input
+                  id="gw-join-key"
+                  type="password"
+                  autoComplete="off"
+                  value={form.accessKey}
+                  onChange={(e) => set({ accessKey: e.currentTarget.value })}
+                />
+              </label>
+            )}
+          </fieldset>
+        ) : null}
+
+        <fieldset className="keys-box" hidden={form.kind === "join"}>
           <legend>Server image</legend>
           <label className="radio-row">
             <input
@@ -433,14 +646,16 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded }: NewSumpDialogP
             Cancel
           </Button>
           <Button id="gw-btn-connect" kind="primary" type="submit">
-            Connect
+            {form.kind === "join" ? "Join" : "Connect"}
           </Button>
         </div>
       </form>
 
       <div id="gw-wait" className="wait" hidden={!busy}>
         <div className="spinner" />
-        <p id="gw-wait-msg">{offer ? joinWaitText(form) : waitText(form)}</p>
+        <p id="gw-wait-msg">
+          {offer || form.kind === "join" ? joinWaitText(form) : waitText(form)}
+        </p>
       </div>
     </Dialog>
   );

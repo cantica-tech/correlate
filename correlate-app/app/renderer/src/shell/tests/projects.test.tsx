@@ -55,6 +55,9 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     recording: false,
     /** s1 answers as another Sump (br-PROJ-000008-sJpO9KMY). */
     mismatch: false,
+    /** s1 is a private Sump, and whether this user owns it (FR-000376-sJpO9KMY). */
+    private: false,
+    mine: true,
   };
   const projects: { id: string; name: string }[] = [];
   let panels: string[] = [];
@@ -199,6 +202,8 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       users: opts.users,
       alone: opts.users === 1,
       owner: "alice",
+      private: opts.private,
+      mine: opts.mine,
     })),
     leaveSump: vi.fn(async (_id: string) =>
       answer({
@@ -681,6 +686,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       "Edit…",
       "Delete Log Sump…",
       "New Log Sump…",
+      "Join Log Sump…",
       "Save as Template…",
       "Capture Metrics",
       "Take Snapshot…",
@@ -689,8 +695,8 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       "Create Event…",
     ]);
     expect(entries[1]?.dataset.danger).toBe("true");
-    expect(entries[6]?.disabled).toBe(false);
-    await act(async () => entries[4]?.click());
+    expect(entries[7]?.disabled).toBe(false);
+    await act(async () => entries[5]?.click());
     expect(props.onNode).toHaveBeenCalledWith("capture-metrics", { sump: "s1" });
   });
 
@@ -750,10 +756,17 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     const id = store.seed("Payments", true);
     await mount();
     const entries = await menuOf(`p:${id}/sumps`);
-    expect(entries.map((e) => [e.textContent, e.disabled])).toEqual([["New Log Sump…", false]]);
+    expect(entries.map((e) => [e.textContent, e.disabled])).toEqual([
+      ["New Log Sump…", false],
+      ["Join Log Sump…", false],
+    ]);
     await act(async () => entries[0]?.click());
     await flush();
-    expect(props.onNewSump).toHaveBeenCalled();
+    expect(props.onNewSump).toHaveBeenLastCalledWith();
+    // TEST-000378-sJpO9KMY: Join Log Sump… opens it to join a private Sump.
+    await act(async () => (await menuOf(`p:${id}/sumps`))[1]?.click());
+    await flush();
+    expect(props.onNewSump).toHaveBeenLastCalledWith("join");
   });
 
   it("deletes a Sump after a confirmation listing the uninstall, Cancel first", async () => {
@@ -980,6 +993,44 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       expect(menu?.getAttribute("aria-label")).toBe(name);
       await key(menu, "Escape");
     }
+  });
+
+  it("TEST-000377-sJpO9KMY: Replace Access Key… for a private Sump's owner, the new key shown once", async () => {
+    store.opts.private = true;
+    const id = store.seed("Payments", true);
+    await mount();
+    const entries = async () => {
+      await menuOf(`s:${id}:s1`);
+      await flush();
+      return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    };
+    const replace = (await entries()).find((e) => e.textContent === "Replace Access Key…");
+    expect(replace?.disabled).toBe(false);
+    // The Sump's answer: the new key, this once.
+    sumpRequest.mockImplementationOnce((async () => ({
+      ok: true as const,
+      value: { access_key: "n3w-key" },
+    })) as unknown as typeof sumpRequest);
+    await act(async () => replace?.click());
+    const confirm = [...document.querySelectorAll("#dlg-confirm-delete button")];
+    expect(confirm.slice(-2).map((b) => b.textContent)).toEqual(["Cancel", "Replace Access Key"]);
+    await act(async () => (confirm[confirm.length - 1] as HTMLButtonElement).click());
+    await flush();
+    expect(sumpRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ sump: "s1", method: "POST", path: "/access-key" }),
+    );
+    expect(document.querySelector("#dlg-access-key")?.hasAttribute("open")).toBe(true);
+    expect(document.querySelector<HTMLInputElement>("#ak-key")?.value).toBe("n3w-key");
+    await act(async () => document.querySelector<HTMLButtonElement>("#ak-done")?.click());
+    expect(document.querySelector("#dlg-access-key")?.hasAttribute("open")).toBe(false);
+    // Another user sees it disabled, with who may; a shared Sump has none.
+    store.opts.mine = false;
+    const theirs = (await entries()).find((e) => e.textContent === "Replace Access Key…");
+    expect(theirs?.disabled).toBe(true);
+    expect(theirs?.title).toBe("Only alice replaces deploy@host's access key");
+    await key(document.querySelector("#ctxmenu"), "Escape");
+    store.opts.private = false;
+    expect((await entries()).map((e) => e.textContent)).not.toContain("Replace Access Key…");
   });
 
   it("lists each step when a project's deletion fails part-way; the project stays", async () => {

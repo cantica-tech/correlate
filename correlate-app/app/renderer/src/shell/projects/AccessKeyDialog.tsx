@@ -1,0 +1,47 @@
+/**
+ * A private Sump's new access key, shown once (FR-000376-sJpO9KMY): after
+ * Replace Access Key…, with Copy, until Done. Nothing keeps it: neither the
+ * app nor the Sump can show it again.
+ */
+import { Button, Dialog } from "../../components/index.js";
+import { KEY_SHOWN_ONCE } from "../NewSumpDialog.js";
+
+/** The dialog's props: the Sump's label and its new key; null when closed. */
+export interface AccessKeyDialogProps {
+  shown: { label: string; key: string } | null;
+  onClose: () => void;
+}
+
+/** The dialog. */
+export function AccessKeyDialog({ shown, onClose }: AccessKeyDialogProps) {
+  return (
+    <Dialog
+      id="dlg-access-key"
+      open={shown !== null}
+      onClose={onClose}
+      title={`New access key for ${shown?.label ?? ""}`}
+    >
+      <p className="dlg-intro" role="alert">
+        {KEY_SHOWN_ONCE} The old key joins no one from now on; its users stay.
+      </p>
+      <div className="ctl">
+        <input
+          id="ak-key"
+          type="text"
+          readOnly
+          aria-label="Access key"
+          value={shown?.key ?? ""}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <Button id="ak-copy" onClick={() => void navigator.clipboard?.writeText(shown?.key ?? "")}>
+          Copy
+        </Button>
+      </div>
+      <div className="dlg-actions">
+        <Button id="ak-done" kind="primary" onClick={onClose}>
+          Done
+        </Button>
+      </div>
+    </Dialog>
+  );
+}

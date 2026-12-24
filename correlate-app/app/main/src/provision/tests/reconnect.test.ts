@@ -245,3 +245,109 @@ describe("FR-000368-sJpO9KMY: joining a host's running shared Sump", () => {
     expect(result, JSON.stringify(result)).toMatchObject({ ok: true, already: true });
   });
 });
+
+/**
+ * A fake private Sump: /health, the login, and `POST /join`, which takes
+ * `RIGHT_KEY` for a new user, refuses another key (403) and a taken name (409).
+ */
+const RIGHT_KEY = "the-right-access-key";
+async function privateSump(joins: unknown[]): Promise<TestServer> {
+  const s = await serve((req, res) => {
+    let body = "";
+    req.on("data", (c) => {
+      body += c;
+    });
+    req.on("end", () => {
+      const json = (status: number, value: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(value));
+      };
+      if (req.url === "/health") return json(200, { status: "ok", redis: true });
+      if (req.url === "/join") {
+        const asked = JSON.parse(body) as { user: string; access_key: string };
+        joins.push(asked);
+        if (asked.access_key !== RIGHT_KEY) return json(403, { detail: "wrong access key" });
+        if (asked.user === "alice")
+          return json(409, { detail: "the user name alice is taken on this Sump; choose another" });
+        return json(201, { user: asked.user, owner: "alice" });
+      }
+      if (req.url === "/session/challenge") {
+        return json(200, { challenge: "c", namespace: LOGIN_NAMESPACE, expires_in: 60 });
+      }
+      if (req.url === "/session/login") {
+        return json(200, { token: "t", user: JSON.parse(body).user, owner: false });
+      }
+      return json(404, { detail: "no such route" });
+    });
+  });
+  cleanups.push(() => s.close());
+  return s;
+}
+
+describe("TEST-000378-sJpO9KMY: joining a private Sump with its access key", () => {
+  it("sends the key through the forward, with no Docker on the host, and records the Sump", async () => {
+    const joins: unknown[] = [];
+    const sump = await privateSump(joins);
+    const ctx = context();
+    const host = await sshHost(unlockedIdentity(ctx).key, (c) => healthyHost(c, ""));
+    cleanups.push(() => host.close());
+    const sumpPort = Number(new URL(sump.sump.baseUrl).port);
+    const result = await reconnectRemote(
+      ctx,
+      { sshTarget: "ops@127.0.0.1", sshPort: host.port, sumpPort, name: "box" },
+      { joining: true, accessKey: RIGHT_KEY },
+    );
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true, already: false });
+    if (!result.ok) return;
+    expect(joins).toEqual([
+      {
+        user: "olivier",
+        public_key: unlockedIdentity(ctx).publicKey,
+        access_key: RIGHT_KEY,
+      },
+    ]);
+    // Nothing run on the host: no Docker, no add-key.
+    expect(host.commands).toEqual([]);
+    expect(catalog.get(result.id)).toMatchObject({ kind: "remote", sumpPort, user: "olivier" });
+    expect(ctx.lifecycle.get(result.id)?.state).toBe("active");
+  });
+
+  it("a wrong key is refused, said plainly, and nothing is recorded", async () => {
+    const sump = await privateSump([]);
+    const ctx = context();
+    const host = await sshHost(unlockedIdentity(ctx).key, (c) => healthyHost(c, ""));
+    cleanups.push(() => host.close());
+    const sumpPort = Number(new URL(sump.sump.baseUrl).port);
+    const result = await reconnectRemote(
+      ctx,
+      { sshTarget: "ops@127.0.0.1", sshPort: host.port, sumpPort },
+      { joining: true, accessKey: "a guess" },
+    );
+    expect(result).toEqual({
+      ok: false,
+      step: "join with the access key",
+      message: "the access key is wrong; nothing was changed",
+    });
+    expect(catalog.list()).toEqual([]);
+    expect(ctx.lifecycle.states()[0]?.state).toBe("retired");
+  });
+
+  it("a name already used there is refused with the Sump's reason", async () => {
+    const sump = await privateSump([]);
+    const ctx = context();
+    ctx.env = { ...ctx.env, CORRELATE_USER: "alice" };
+    const host = await sshHost(unlockedIdentity(ctx).key, (c) => healthyHost(c, ""));
+    cleanups.push(() => host.close());
+    const sumpPort = Number(new URL(sump.sump.baseUrl).port);
+    const result = await reconnectRemote(
+      ctx,
+      { sshTarget: "ops@127.0.0.1", sshPort: host.port, sumpPort },
+      { joining: true, accessKey: RIGHT_KEY },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      step: "join with the access key",
+      message: "the user name alice is taken on this Sump; choose another",
+    });
+  });
+});

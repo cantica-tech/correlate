@@ -51,6 +51,7 @@ import type {
   TreeNodeView,
   WorkspaceView,
 } from "../bridge.js";
+import { AccessKeyDialog } from "./AccessKeyDialog.js";
 import { explorerRow, treeOf, useExplorer } from "./Explorer.js";
 import { NameEditor } from "./NameEditor.js";
 import { fileIcon } from "./nodeIcons.js";
@@ -82,8 +83,11 @@ export interface ProjectsAreaProps {
   /** Tell the user, in the status bar's live region. */
   say: (text: string) => void;
   onPreferences: () => void;
-  /** New Log Sump…: the New Sump dialog, for the selected project. */
-  onNewSump: () => void;
+  /**
+   * New Log Sump…: the New Sump dialog, for the selected project; `join`:
+   * Join Log Sump…, joining a private Sump with its access key (FR-000377-sJpO9KMY).
+   */
+  onNewSump: (mode?: "join") => void;
   /** A node's action that opens a dialog, run on its Sump by the window showing the live view. */
   onNode?: (action: NodeAction, target: SidebarTarget) => void;
 }
@@ -513,6 +517,8 @@ export function ProjectsArea({
    */
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const [confirming, setConfirming] = useState<Confirming | null>(null);
+  /** A private Sump's new access key, shown once (FR-000376-sJpO9KMY). */
+  const [newKey, setNewKey] = useState<{ label: string; key: string; back: string } | null>(null);
   const [failedSteps, setFailedSteps] = useState<FailedSteps | null>(null);
   /** What the open confirmation has chosen for each sub-Sump it lists (FR-000340-sJpO9KMY). */
   const [choices, setChoices] = useState<Record<string, ChildChoice>>({});
@@ -955,6 +961,36 @@ export function ProjectsArea({
     });
   };
   /**
+   * Replace Access Key… (FR-000376-sJpO9KMY): its owner, after a
+   * confirmation, gets a new key, shown once; the old one joins no one from
+   * then on, and users already in stay.
+   */
+  const askReplaceKey = (panel: PanelView, sump: PanelSumpView) => {
+    const back = `s:${panel.id}:${sump.id}`;
+    confirm({
+      title: `Replace ${sump.label}'s access key?`,
+      steps: [
+        `${sump.label} makes a new access key, shown to you once.`,
+        "The current key joins no one from then on; the users already in stay.",
+      ],
+      button: "Replace Access Key",
+      kind: "primary",
+      run: async () => {
+        const r = await onSump(sump.id)({ method: "POST", path: "/access-key" });
+        const key = r.ok ? (r.value as { access_key?: unknown }).access_key : undefined;
+        if (typeof key !== "string") {
+          say(
+            `Could not replace the access key: ${r.ok ? "the Sump answered no key" : r.error.message}`,
+          );
+          return focusRow(back);
+        }
+        say(`${sump.label} has a new access key; the old one joins no one any more`);
+        setNewKey({ label: sump.label, key, back });
+      },
+      back,
+    });
+  };
+  /**
    * Delete Log Sump…: its recording saved, then uninstalled, then out of the
    * project. A parent's sub-Sumps first, each uninstalled or kept running on
    * its own, as chosen (FR-000340-sJpO9KMY); a Sump that does not answer only
@@ -1387,7 +1423,7 @@ export function ProjectsArea({
         disabled: !writable,
         title: cannot ?? "Install a Sump on a host over SSH; it joins this project",
         onSelect: () => {
-          void openProjectTab(id).then(onNewSump);
+          void openProjectTab(id).then(() => onNewSump());
         },
       },
       "separator",
@@ -1465,6 +1501,21 @@ export function ProjectsArea({
         title: busy ?? `Rename ${sump.label} in this app, or give it another SSH key`,
         onSelect: () => node("update-sump", target),
       },
+      // A private Sump's key, replaced by its owner only (FR-000376-sJpO9KMY).
+      ...(shared?.ok && shared.private
+        ? [
+            {
+              label: "Replace Access Key…",
+              disabled: Boolean(busy) || !shared.mine,
+              title:
+                busy ??
+                (shared.mine
+                  ? `A new access key for ${sump.label}; the current one joins no one from then on`
+                  : `Only ${shared.owner ?? "its owner"} replaces ${sump.label}'s access key`),
+              onSelect: () => askReplaceKey(panel, sump),
+            },
+          ]
+        : []),
       ...(others > 0
         ? [
             {
@@ -1500,7 +1551,17 @@ export function ProjectsArea({
         disabled: !writable,
         title: writable ? `Install a Sump on a host over SSH; it joins ${panel.name}` : why,
         onSelect: () => {
-          void openProjectTab(panel.id).then(onNewSump);
+          void openProjectTab(panel.id).then(() => onNewSump());
+        },
+      },
+      {
+        label: "Join Log Sump…",
+        disabled: !writable,
+        title: writable
+          ? `Join a private Sump with its address and access key; it joins ${panel.name}`
+          : why,
+        onSelect: () => {
+          void openProjectTab(panel.id).then(() => onNewSump("join"));
         },
       },
       {
@@ -1676,7 +1737,17 @@ export function ProjectsArea({
             disabled: !writable,
             title: writable ? `Install a Sump on a host over SSH; it joins ${name}` : why,
             onSelect: () => {
-              void openProjectTab(group).then(onNewSump);
+              void openProjectTab(group).then(() => onNewSump());
+            },
+          },
+          {
+            label: "Join Log Sump…",
+            disabled: !writable,
+            title: writable
+              ? `Join a private Sump with its address and access key; it joins ${name}`
+              : why,
+            onSelect: () => {
+              void openProjectTab(group).then(() => onNewSump("join"));
             },
           },
         ],
@@ -2048,6 +2119,14 @@ export function ProjectsArea({
           }}
         />
       ) : null}
+      <AccessKeyDialog
+        shown={newKey}
+        onClose={() => {
+          const was = newKey;
+          setNewKey(null);
+          if (was) focusRow(was.back);
+        }}
+      />
       <ConfirmDeleteDialog
         asked={confirming}
         choices={choices}

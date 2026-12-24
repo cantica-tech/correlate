@@ -16,7 +16,12 @@ import {
   switchSump,
   uninstallSump,
 } from "../manage.js";
-import { type PendingSump, type RemoteContext, sshKeyIdFor } from "../remote.js";
+import {
+  type PendingSump,
+  PRIVATE_INSTALLS_COMMAND,
+  type RemoteContext,
+  sshKeyIdFor,
+} from "../remote.js";
 import type { CommandResult } from "../runner.js";
 import type { RemoteShell, SshTarget } from "../ssh.js";
 
@@ -137,6 +142,13 @@ function host(
       hostKey: "SHA256:host",
       exec: async (command) => {
         commands.push(command);
+        // The SSH user's private Sumps' folders (FR-000375-sJpO9KMY).
+        if (command === PRIVATE_INSTALLS_COMMAND) {
+          const names = Object.keys(installs)
+            .filter((dir) => /^~\/\.correlate-sump-[0-9a-f]{12}$/.test(dir))
+            .map((dir) => dir.slice(2));
+          return { ...ok, stdout: names.map((n) => `${n}\n`).join("") };
+        }
         const cat = command.match(/^cat (\S+)\/docker-compose\.yml$/);
         if (cat) {
           const port = installs[cat[1] as string];
@@ -271,6 +283,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     });
     const compose = "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump";
     expect(h.commands).toEqual([
+      PRIVATE_INSTALLS_COMMAND,
       "cat ~/.correlate-sump/docker-compose.yml",
       onlyUserCheck(compose, "olivier"),
       `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ~/.correlate-sump`,
@@ -388,13 +401,45 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     );
     const result = await uninstallSump(ctx, secondary.id, { confirmed: true });
     expect(result).toMatchObject({ ok: true, id: secondary.id });
-    const acting = h.commands.filter((c) => !c.startsWith("cat "));
+    const acting = h.commands.filter(
+      (c) => !c.startsWith("cat ") && c !== PRIVATE_INSTALLS_COMMAND,
+    );
     const compose =
       "docker compose -f ~/.correlate-sump-secondary/docker-compose.yml -p correlate-sump-secondary";
     expect(acting).toEqual([
       onlyUserCheck(compose, "olivier"),
       `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ~/.correlate-sump-secondary`,
     ]);
+    expect(h.commands.join("\n")).not.toMatch(
+      /-p correlate-sump (down|ps)|rm -rf ~\/\.correlate-sump$/m,
+    );
+  });
+
+  it("TEST-000376-sJpO9KMY: removes a private Sump's own install only, the shared one left", async () => {
+    const h = host(false, true, {
+      "~/.correlate-sump": 8765,
+      "~/.correlate-sump-0123456789ab": 8766,
+    });
+    const mine = catalog.recordConnect({
+      kind: "remote",
+      sumpPort: 8766,
+      sshTarget: "ops@box",
+      hostKey: "SHA256:host",
+      sshKeyId: "identity",
+    });
+    const ctx = context({ connect: h.connect });
+    const { generateKeyPairSync } = await import("node:crypto");
+    ctx.vault?.put(
+      "identity",
+      generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }) as string,
+    );
+    const result = await uninstallSump(ctx, mine.id, { confirmed: true });
+    expect(result).toMatchObject({ ok: true, id: mine.id });
+    const compose =
+      "docker compose -f ~/.correlate-sump-0123456789ab/docker-compose.yml -p correlate-sump-0123456789ab";
+    expect(h.commands.at(-1)).toBe(
+      `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ~/.correlate-sump-0123456789ab`,
+    );
     expect(h.commands.join("\n")).not.toMatch(
       /-p correlate-sump (down|ps)|rm -rf ~\/\.correlate-sump$/m,
     );
@@ -422,7 +467,9 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
       message: "no Sump on ops@box serves port 9000; nothing was removed",
       containerRemains: true,
     });
-    expect(h.commands.every((c) => c.startsWith("cat "))).toBe(true);
+    expect(h.commands.every((c) => c.startsWith("cat ") || c === PRIVATE_INSTALLS_COMMAND)).toBe(
+      true,
+    );
     expect(catalog.get(other.id)?.retiredAt).toBeUndefined();
   });
 });

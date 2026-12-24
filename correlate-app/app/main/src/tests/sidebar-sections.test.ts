@@ -11,6 +11,7 @@ describe("REQ-000021-sJpO9KMY: the sidebar's actions", () => {
   it("are the menus' entries, the project panels' and the tree's node actions", () => {
     expect([...SIDEBAR_ACTIONS]).toEqual([
       "new-sump",
+      "join-sump",
       "new-data-stream",
       "edit-data-streams",
       "close-data-streams",

@@ -5,7 +5,9 @@
  * The SSH key is chosen per Sump (FEAT-000015-sJpO9KMY): the identity key, or
  * a key imported for this Sump under `ssh:<id>`. The host key is accepted on
  * first use and kept with the pending Sump. On the host: Docker is checked,
- * the compose file goes to `~/.correlate-sump/`, the Sump starts with its
+ * the compose file goes to `~/.correlate-sump/` (a private Sump's to
+ * `~/.correlate-sump-<id>/`, project `correlate-sump-<id>`, on ports checked
+ * free first, FR-000375-sJpO9KMY), the Sump starts with its
  * ports on the host's loopback only (br-SUMP-000009-sJpO9KMY); if the host
  * cannot pull the image, it is streamed over SSH (`docker save` here, `docker
  * load` there). The owner is set with the identity key. The Sump then stays
@@ -139,6 +141,81 @@ export const REMOTE_INSTALLS: readonly RemoteInstall[] = [
   { dir: "~/.correlate-sump-secondary", project: "correlate-sump-secondary" },
 ];
 
+/** A private Sump's install name: `correlate-sump-` and 12 hex digits (FR-000375-sJpO9KMY). */
+const PRIVATE_PROJECT = /^correlate-sump-[0-9a-f]{12}$/;
+
+/** A private Sump's folder and Compose project, from its 12 hex digits. */
+export function privateInstall(tag: string): RemoteInstall {
+  const project = `correlate-sump-${tag}`;
+  if (!PRIVATE_PROJECT.test(project)) throw new Error(`not a private Sump's tag: ${tag}`);
+  return { dir: `~/.${project}`, project };
+}
+
+/** Lists the SSH user's private Sump folders that hold a compose file, by name. */
+export const PRIVATE_INSTALLS_COMMAND =
+  'for d in ~/.correlate-sump-*; do [ -f "$d/docker-compose.yml" ] && basename "$d"; done; true';
+
+/** The private installs `PRIVATE_INSTALLS_COMMAND` listed; other names left out. */
+export function parsePrivateInstalls(stdout: string): RemoteInstall[] {
+  return stdout
+    .split("\n")
+    .map((l) => l.trim().replace(/^\./, ""))
+    .filter((name) => PRIVATE_PROJECT.test(name))
+    .map((project) => ({ dir: `~/.${project}`, project }));
+}
+
+/**
+ * Lists the TCP ports in use on a host: the kernel's listening sockets, `ss`
+ * or `netstat`, and what Docker publishes, as a sub-Sump's install reads
+ * them (`promote.py`'s `_PORTS_SCRIPT`): nothing is started to look.
+ */
+export const PORTS_COMMAND =
+  "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; echo ---; " +
+  "(ss -Hltn 2>/dev/null || netstat -ltn 2>/dev/null || netstat -an 2>/dev/null); echo ---; " +
+  "docker ps --format '{{.Ports}}'";
+
+/** The ports `PORTS_COMMAND`'s output says are taken. */
+export function usedPorts(listing: string): Set<number> {
+  const used = new Set<number>();
+  let part = 0;
+  for (const line of listing.split("\n")) {
+    if (line.trim() === "---") {
+      part = Math.min(part + 1, 2);
+      continue;
+    }
+    const fields = line.trim().split(/\s+/);
+    if (part === 0) {
+      // `sl local_address rem_address st ...`; st 0A is LISTEN.
+      if (fields.length > 3 && fields[3] === "0A" && fields[1]?.includes(":")) {
+        used.add(Number.parseInt(fields[1].split(":").at(-1) as string, 16));
+      }
+    } else if (part === 1) {
+      const local = fields[3]?.match(/[:.](\d+)$/);
+      if (line.includes("LISTEN") && local) used.add(Number(local[1]));
+    } else {
+      for (const m of line.matchAll(/:(\d+)(?:-(\d+))?->/g)) {
+        const from = Number(m[1]);
+        const to = m[2] ? Number(m[2]) : from;
+        for (let p = from; p <= to && p - from < 1024; p++) used.add(p);
+      }
+    }
+  }
+  return used;
+}
+
+/** Where a private Sump's ports are first looked for (FR-000375-sJpO9KMY). */
+export const PRIVATE_PORTS = { sumpPort: 8766, fluentPort: 5141 } as const;
+
+/** The first free Sump and log input ports from `PRIVATE_PORTS` up, not `used`. */
+export function freePorts(used: Set<number>): { sumpPort: number; fluentPort: number } {
+  const first = (start: number, taken: Set<number>) => {
+    for (let p = start; p < start + 200; p++) if (!taken.has(p)) return p;
+    throw new ProvisionError("find free ports", `no free port from ${start} to ${start + 199}`);
+  };
+  const sumpPort = first(PRIVATE_PORTS.sumpPort, used);
+  return { sumpPort, fluentPort: first(PRIVATE_PORTS.fluentPort, new Set([...used, sumpPort])) };
+}
+
 /** The `docker compose` command for one install. */
 export function composeOf(install: RemoteInstall): string {
   return `docker compose -f ${install.dir}/docker-compose.yml -p ${install.project}`;
@@ -160,7 +237,10 @@ export async function findInstall(
   shell: RemoteShell,
   sumpPort: number,
 ): Promise<RemoteInstall | undefined> {
-  for (const install of REMOTE_INSTALLS) {
+  // A private Sump's, too, in a folder of its own (FR-000375-sJpO9KMY).
+  const listed = await shell.exec(PRIVATE_INSTALLS_COMMAND, { timeoutMs: 30_000 });
+  const privates = listed.code === 0 ? parsePrivateInstalls(listed.stdout) : [];
+  for (const install of [...REMOTE_INSTALLS, ...privates]) {
     const compose = await shell.exec(`cat ${install.dir}/docker-compose.yml`, {
       timeoutMs: 30_000,
     });
@@ -407,6 +487,44 @@ export async function streamImageOverSsh(
   }
 }
 
+/**
+ * The next free Sump and log input ports on `details.sshTarget`, for New Log
+ * Sump… to fill in for a private Sump (FR-000375-sJpO9KMY): one listing over
+ * SSH, nothing changed there. `keyPem` opens the host when given, otherwise
+ * the identity key.
+ */
+export async function hostFreePorts(
+  ctx: RemoteContext,
+  details: Pick<RemoteDetails, "sshTarget" | "sshPort">,
+  keyPem?: string,
+): Promise<
+  { ok: true; sumpPort: number; fluentPort: number } | { ok: false; step: string; message: string }
+> {
+  const at = details.sshTarget.lastIndexOf("@");
+  const host = (at === -1 ? details.sshTarget : details.sshTarget.slice(at + 1)).replace(
+    /^\[|\]$/g,
+    "",
+  );
+  const username = at === -1 ? userInfo().username : details.sshTarget.slice(0, at);
+  let shell: RemoteShell | undefined;
+  try {
+    const key = keyPem ? privateKeyFrom(keyPem) : unlockedIdentity(ctx).key;
+    try {
+      shell = await (ctx.connect ?? connectSsh)({ host, port: details.sshPort, username, key });
+    } catch (error) {
+      throw new ProvisionError("connect over SSH", (error as Error).message);
+    }
+    const listing = await must(shell, "find free ports", PORTS_COMMAND, { timeoutMs: 20_000 });
+    return { ok: true, ...freePorts(usedPorts(listing.stdout)) };
+  } catch (error) {
+    if (error instanceof ProvisionError)
+      return { ok: false, step: error.step, message: error.reason };
+    return { ok: false, step: "find free ports", message: (error as Error).message };
+  } finally {
+    shell?.close();
+  }
+}
+
 async function must(shell: RemoteShell, step: string, command: string, options = {}) {
   const result = await shell.exec(command, options);
   if (result.code !== 0) {
@@ -452,7 +570,12 @@ export async function provisionRemote(
   const username = at === -1 ? userInfo().username : details.sshTarget.slice(0, at);
   const choice = options.image ?? { kind: "default" };
   let image = choice.kind === "registry" ? choice.ref : sumpImage(ctx.env, ctx.appVersion);
-  const composeCommand = `docker compose -f ${REMOTE_DIR}/docker-compose.yml -p ${REMOTE_PROJECT}`;
+  // A private Sump's own folder and project (FR-000375-sJpO9KMY).
+  const install: RemoteInstall = details.private
+    ? privateInstall(id.replaceAll("-", "").slice(0, 12))
+    : { dir: REMOTE_DIR, project: REMOTE_PROJECT };
+  const composeCommand = composeOf(install);
+  let accessKey: string | undefined;
   ctx.lifecycle.provision(id, `provisioning on ${details.sshTarget}`);
   let imported = false;
   let started = false;
@@ -493,9 +616,22 @@ export async function provisionRemote(
     // `correlate-sump`, so another would restart it and, failing, take it
     // down with its data. Its containers or its data volume refuse the
     // install before anything changes there.
-    const existing = await must(shell, "use this host", SUMP_ON_HOST, {
-      timeoutMs: 20_000,
-    });
+    // A private Sump sits beside the shared one, on ports free on the host,
+    // refused before anything changes (FR-000375-sJpO9KMY).
+    if (details.private) {
+      const listing = await must(shell, "check the ports", PORTS_COMMAND, { timeoutMs: 20_000 });
+      const used = usedPorts(listing.stdout);
+      const taken = [details.sumpPort, details.fluentPort ?? 5141].filter((p) => used.has(p));
+      if (taken.length) {
+        throw new ProvisionError(
+          "check the ports",
+          `port ${taken.join(" and ")} ${taken.length > 1 ? "are" : "is"} in use on ${host}; nothing was changed`,
+        );
+      }
+    }
+    const existing = details.private
+      ? { stdout: "" }
+      : await must(shell, "use this host", SUMP_ON_HOST, { timeoutMs: 20_000 });
     if (existing.stdout.trim()) {
       // Running, it is joined, not replaced (FR-000368-sJpO9KMY); stopped, or
       // only its data, it is refused as before.
@@ -507,7 +643,7 @@ export async function provisionRemote(
     const prepared = await must(
       shell,
       "prepare the host",
-      `if [ -e ${REMOTE_DIR} ]; then echo there; fi; mkdir -p ${REMOTE_DIR} && chmod 700 ${REMOTE_DIR}`,
+      `if [ -e ${install.dir} ]; then echo there; fi; mkdir -p ${install.dir} && chmod 700 ${install.dir}`,
     );
     madeDir = prepared.stdout.trim() !== "there";
     // The image first: the socket's group is read with it (REQ-000024-sJpO9KMY).
@@ -540,9 +676,14 @@ export async function provisionRemote(
       `docker ${socketGroupArgs(image).map(shellQuote).join(" ")}`,
       { timeoutMs: 60_000 },
     );
-    const compose = composeFile(image, details.sumpPort, parseSocketGroup(group.stdout));
+    const compose = composeFile(
+      image,
+      details.sumpPort,
+      parseSocketGroup(group.stdout),
+      details.fluentPort,
+    );
     checkComposeLoopback(compose);
-    await must(shell, "write the compose file", `cat > ${REMOTE_DIR}/docker-compose.yml`, {
+    await must(shell, "write the compose file", `cat > ${install.dir}/docker-compose.yml`, {
       input: compose,
     });
     started = true;
@@ -565,12 +706,25 @@ export async function provisionRemote(
       `${composeCommand} exec -T sump python -m correlate_sump.users set-owner --user ${shellQuote(user)}`,
       { input: `${identity.publicKey}\n`, timeoutMs: 30_000 },
     );
+    if (details.private) {
+      // Its access key, made by the Sump, which keeps only its hash; shown
+      // once to its owner (FR-000376-sJpO9KMY) and never logged here.
+      const made = await must(
+        shell,
+        "make its access key",
+        `${composeCommand} exec -T sump python -m correlate_sump.access new`,
+        { timeoutMs: 30_000 },
+      );
+      accessKey = made.stdout.trim();
+      if (!accessKey) throw new ProvisionError("make its access key", "the Sump printed no key");
+    }
     const pending: PendingSump = { id, details, hostKey: shell.hostKey, sshKeyId };
     ctx.pending.set(id, pending);
     log.info(`Sump ${id} provisioned on ${details.sshTarget}`);
     shell.close();
     shell = undefined;
-    if (!ctx.forwards) return { ok: true, id, switched: false };
+    const key1 = accessKey ? { accessKey } : {};
+    if (!ctx.forwards) return { ok: true, id, switched: false, ...key1 };
     // The first connect: through its own SSH forward, then the login
     // (br-SUMP-000007-sJpO9KMY, br-SUMP-000008-sJpO9KMY).
     const forward = ctx.forwards.ensure({
@@ -607,7 +761,7 @@ export async function provisionRemote(
       ctx.active.set(options.windowId, id);
       switched = true;
     }
-    return { ok: true, id, switched };
+    return { ok: true, id, switched, ...key1 };
   } catch (error) {
     const step = error instanceof ProvisionError ? error.step : "provision";
     const message =
@@ -634,7 +788,7 @@ export async function provisionRemote(
         await cleanup?.exec(`${composeCommand} down${madeDir ? " -v" : ""}`, {
           timeoutMs: 120_000,
         });
-      if (madeDir) await cleanup?.exec(`rm -rf ${REMOTE_DIR}`, { timeoutMs: 60_000 });
+      if (madeDir) await cleanup?.exec(`rm -rf ${install.dir}`, { timeoutMs: 60_000 });
       if (cleanup !== shell) cleanup?.close();
     }
     if (imported) ctx.vault?.remove(sshKeyId);

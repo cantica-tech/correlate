@@ -16,7 +16,9 @@ a sub-Sump, its parent's user may only read, follow and pause "self", and
 log out (`federation.parent_may`, br-FED-000011, FR-000335), checked by the
 same guard for every route. The owner manages users' keys under `/users`;
 any user reads how many use the Sump (`GET /users/summary`) and leaves it
-(`DELETE /users/me`, br-SUMP-000013-sJpO9KMY). The Sump
+(`DELETE /users/me`, br-SUMP-000013-sJpO9KMY). A private Sump is joined
+with its access key without a session (`POST /join`), and its owner replaces
+that key (`POST /access-key`, br-SUMP-000014-sJpO9KMY). The Sump
 also listens on 127.0.0.1 only (br-SUMP-000009-sJpO9KMY).
 
 Written fresh rather than ported: correlator's `app.py` also carried
@@ -44,6 +46,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from correlate_sump import __version__
+from correlate_sump.access import AccessKeyStore, JoinThrottle
 from correlate_sump.buckets import query_buckets
 from correlate_sump.federation import (
     CURRENT_USER,
@@ -120,6 +123,8 @@ OPEN_ROUTES = frozenset(
         ("HEAD", "/health"),
         ("POST", "/session/challenge"),
         ("POST", "/session/login"),
+        # Joining a private Sump with its access key (FR-000377-sJpO9KMY).
+        ("POST", "/join"),
     }
 )
 
@@ -145,6 +150,14 @@ class KeyRequest(BaseModel):
     """A public key, as an `authorized_keys` line."""
 
     public_key: str
+
+
+class JoinRequest(BaseModel):
+    """Who joins a private Sump, with which key, and its access key."""
+
+    user: str
+    public_key: str
+    access_key: str
 
 
 def bearer_token(scope: Scope) -> str | None:
@@ -264,6 +277,8 @@ def create_app(
     adapter = IngestAdapter(redis_client, maxlen=maxlen, metrics=SumpMetrics(), hold=JOIN_HOLD_S)
     plugin_manager.ingest_adapter = adapter
     users = UserStore(data_dir_from_env(env))
+    access = AccessKeyStore(data_dir_from_env(env))
+    throttle = JoinThrottle()
 
     def _parent_user() -> str | None:
         # On a sub-Sump, its parent's narrow user (br-FED-000011, FR-000335).
@@ -312,6 +327,9 @@ def create_app(
     app.state.adapter = adapter
     app.state.sessions = sessions
     app.state.users = users
+    #: The access key and how wrong ones are slowed (FR-000376, FR-000377-sJpO9KMY).
+    app.state.access = access
+    app.state.join_throttle = throttle
     app.state.streams = streams
     app.add_middleware(SessionGuard, sessions=sessions, parent_user=_parent_user)
     add_stream_routes(app, streams)
@@ -450,7 +468,58 @@ def create_app(
             owner = users.owner()
         except CorruptKeyStore as exc:
             raise HTTPException(status_code=503, detail="the key store is corrupt") from exc
-        return {"owner": owner, "users": len(order), "alone": order == [session.user]}
+        return {
+            "owner": owner,
+            "users": len(order),
+            "alone": order == [session.user],
+            # Who asks: the app shows the owner's own entries by it.
+            "you": session.user,
+            # A private Sump, behind an access key (br-SUMP-000014-sJpO9KMY).
+            "private": access.is_private(),
+        }
+
+    @app.post("/join", status_code=201)
+    async def join(body: JoinRequest) -> dict[str, Any]:
+        """Join a private Sump with its access key (FR-000377-sJpO9KMY): the
+        caller's public key is added for a new user. A Sump without a key is
+        not joined this way (404); a wrong key is refused (403) and the next
+        try waits longer; a user name already there is refused (409), so a
+        key never lets anyone into another user's name."""
+        if not access.is_private():
+            raise HTTPException(
+                status_code=404, detail="this Sump is not joined with an access key"
+            )
+        try:
+            check_user_name(body.user)
+        except UserError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not await throttle.attempt(lambda: access.check(body.access_key)):
+            logger.info("join refused for %s: wrong access key", body.user)
+            raise HTTPException(status_code=403, detail="wrong access key")
+        try:
+            if users.keys(body.user):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"the user name {body.user} is taken on this Sump; choose another",
+                )
+            key = users.add_key(body.user, body.public_key)
+        except UserError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except CorruptKeyStore as exc:
+            raise HTTPException(status_code=503, detail="the key store is corrupt") from exc
+        logger.info("%s joined with the access key (%s)", body.user, key.fingerprint)
+        return {"user": body.user, "owner": _owner()}
+
+    @app.post("/access-key")
+    async def replace_access_key(owner: Session = Depends(owner_only)) -> dict[str, str]:
+        """A new access key for this private Sump (FR-000376-sJpO9KMY), its
+        owner only, answered this once: the old one joins no one from now on,
+        and users already in stay. 404 on a shared Sump."""
+        if not access.is_private():
+            raise HTTPException(status_code=404, detail="this Sump has no access key")
+        key = access.new()
+        logger.info("%s replaced the access key", owner.user)
+        return {"access_key": key}
 
     @app.delete("/users/me")
     async def leave(request: Request) -> dict[str, Any]:

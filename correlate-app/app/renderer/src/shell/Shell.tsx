@@ -96,7 +96,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   /** Remove Data Stream… open, and the stream it was asked for, if any. */
   const [removing, setRemoving] = useState<false | { stream?: string }>(false);
   const [promoting, setPromoting] = useState(false);
-  const [newSump, setNewSump] = useState(false);
+  /** The New Sump dialog: closed, New Log Sump…, or Join Log Sump… (FR-000377-sJpO9KMY). */
+  const [newSump, setNewSump] = useState<false | "new" | "join">(false);
   /** Sump Templates… (REQ-000115-sJpO9KMY). */
   const [templatesOpen, setTemplatesOpen] = useState(false);
   // Events (REQ-000046-sJpO9KMY): the form (creating, or the event edited),
@@ -629,7 +630,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "new-data-stream") setStreams("new");
       if (name === "edit-data-streams") setStreams("edit");
       if (name === "remove-data-stream") setRemoving({});
-      if (name === "new-sump") setNewSump(true);
+      if (name === "new-sump") setNewSump("new");
+      if (name === "join-sump") setNewSump("join");
       if (name === "create-event" || name === "edit-events") {
         void bridge.stream?.active().then(setActiveStream);
         if (name === "create-event") setEventForm({ editing: null });
@@ -880,7 +882,11 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
           onPreferences={() =>
             detached ? void bridge.sidebar.action("preferences") : openPreferences()
           }
-          onNewSump={() => (detached ? void bridge.sidebar.action("new-sump") : setNewSump(true))}
+          onNewSump={(mode) =>
+            detached
+              ? void bridge.sidebar.action(mode === "join" ? "join-sump" : "new-sump")
+              : setNewSump(mode === "join" ? "join" : "new")
+          }
           onNode={(name: NodeAction, target: SidebarTarget) =>
             detached ? void bridge.sidebar.action(name, target) : void runNode(name, target)
           }
@@ -1034,7 +1040,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       />
       <NewSumpDialog
         bridge={bridge}
-        open={newSump}
+        open={newSump !== false}
+        joining={newSump === "join"}
         onClose={() => setNewSump(false)}
         onAdded={streamsChanged}
       />
@@ -1069,7 +1076,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       <StatusBar
         bridge={bridge}
         onSumpAction={(name, sump) => {
-          if (name === "new-sump") setNewSump(true);
+          if (name === "new-sump") setNewSump("new");
           else if (sump && name === "update-sump") void runNode("update-sump", { sump: sump.id });
           else if (sump) setUninstalling(sump);
         }}

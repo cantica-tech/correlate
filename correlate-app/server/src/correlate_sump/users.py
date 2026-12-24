@@ -24,7 +24,9 @@ NAME` gives a user a key the same way (a parent Sump on its sub-Sump), and
 detaching its sub-Sump, FR-000334-sJpO9KMY); the owner cannot be removed.
 `add-key` is also how a user joins a host's shared Sump, run inside its host
 by the app (FR-000368-sJpO9KMY); a user leaves through `DELETE /users/me`
-(`leave`, FR-000369-sJpO9KMY).
+(`leave`, FR-000369-sJpO9KMY). A private Sump is joined with its access key
+instead (`access.py`, br-SUMP-000014-sJpO9KMY): there `add-key` refuses a new
+user.
 """
 
 from __future__ import annotations
@@ -224,27 +226,33 @@ class UserStore:
             raise CorruptKeyStore(f"{path} cannot be read: {exc}") from exc
 
     def _write(self, path: Path, text: str) -> None:
-        """Write atomically, readable by the Sump's user only (br-VAULT-000006)."""
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with contextlib.suppress(OSError):
-            os.chmod(path.parent, 0o700)
-        temporary = path.with_name(f"{path.name}.{secrets.token_hex(6)}.tmp")
-        try:
-            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(text)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        write_private(path, text)
+
+
+def write_private(path: Path, text: str) -> None:
+    """Write `text` to `path` atomically, readable by the Sump's user only
+    (br-VAULT-000006)."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with contextlib.suppress(OSError):
+        os.chmod(path.parent, 0o700)
+    temporary = path.with_name(f"{path.name}.{secrets.token_hex(6)}.tmp")
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     """`set-owner --user NAME [--replace]` or `add-key --user NAME` (public
     key on standard input), `remove-user --user NAME` (FR-000334-sJpO9KMY),
     `only-user --user NAME` (exit 3 while others use the Sump,
-    FR-000370-sJpO9KMY), or `list`."""
+    FR-000370-sJpO9KMY), or `list`. On a private Sump, `add-key` refuses a
+    new user (exit 4): they join with its access key (br-SUMP-000014)."""
     parser = argparse.ArgumentParser(prog="python -m correlate_sump.users")
     sub = parser.add_subparsers(dest="command", required=True)
     owner = sub.add_parser("set-owner", help="make NAME the owner, with the key on stdin")
@@ -269,6 +277,15 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             print(f"{args.user} owns this Sump ({key.type} {key.fingerprint})")
         elif args.command == "add-key":
             line = sys.stdin.read().strip()
+            # A private Sump is joined with its access key only
+            # (br-SUMP-000014-sJpO9KMY); a user already in may add a key.
+            if (store.data_dir / "access_key").exists() and not store.keys(args.user):
+                print(
+                    "error: this is a private Log Sump: join it with its access key "
+                    "(Join Log Sump…)",
+                    file=sys.stderr,
+                )
+                return 4
             had = store.has_key(args.user, line)
             key = store.add_key(args.user, line)
             # The app reads "already" to tell a user they were in (FR-000368-sJpO9KMY).

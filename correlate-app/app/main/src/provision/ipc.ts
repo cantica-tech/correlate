@@ -8,7 +8,9 @@
  * file, by the system's dialog) for the New Sump dialog (REQ-000058-sJpO9KMY).
  * Either provisioning call may name a template (`template`), set up on the
  * new Sump once it is added (REQ-000114-sJpO9KMY). `sump:join` joins the
- * host's running shared Sump that New Log Sump… found (FR-000368-sJpO9KMY).
+ * host's running shared Sump that New Log Sump… found (FR-000368-sJpO9KMY),
+ * or, with `accessKey`, a private Sump (FR-000377-sJpO9KMY); `sump:freePorts`
+ * answers the next free ports on a host for a private Sump (FR-000375).
  * Each answers with a result object and never throws; the calling window is
  * the one a new Sump may become active in, and only when the call asks for
  * it (`switchTo`), once the Sump is connected (cttc BUG-000006-uKKrzikI).
@@ -21,7 +23,7 @@ import { joinLocal, provisionLocal } from "./local.js";
 import { renameSump, replaceSshKey, switchSump, uninstallSump } from "./manage.js";
 import { checkRemoteDetails, DetailsError, startupPlan } from "./plan.js";
 import { reconnectRemote } from "./reconnect.js";
-import { checkImageChoice, provisionRemote, type RemoteContext } from "./remote.js";
+import { checkImageChoice, hostFreePorts, provisionRemote, type RemoteContext } from "./remote.js";
 import { ProvisionError } from "./runner.js";
 
 export const PLAN_CHANNEL = "sump:plan";
@@ -36,6 +38,10 @@ export const AUDIT_CHANNEL = "sump:audit";
 export const IDENTITY_KEY_CHANNEL = "sump:identityKey";
 export const CHOOSE_FILE_CHANNEL = "sump:chooseFile";
 export const JOIN_CHANNEL = "sump:join";
+export const FREE_PORTS_CHANNEL = "sump:freePorts";
+
+/** The most an access key may hold: far above the Sump's 32 characters. */
+const ACCESS_KEY_MAX = 256;
 
 /** The most an SSH key file may hold. */
 const KEY_FILE_MAX = 64 * 1024;
@@ -179,6 +185,28 @@ export function registerProvisionIpc(
     if (kind !== "key" && kind !== "image") return null;
     return (await extras.chooseFile?.(event, kind)) ?? null;
   });
+  // The next free ports on a host, for a private Sump (FR-000375-sJpO9KMY).
+  ipcMain.handle(FREE_PORTS_CHANNEL, async (_event, message) => {
+    const m = (message ?? {}) as { keyPem?: unknown; keyFile?: unknown };
+    try {
+      const details = checkRemoteDetails(message);
+      const keyPem =
+        typeof m.keyFile === "string" && m.keyFile
+          ? readKeyFile(m.keyFile)
+          : typeof m.keyPem === "string" && m.keyPem.trim()
+            ? m.keyPem
+            : undefined;
+      return await hostFreePorts(ctx, details, keyPem);
+    } catch (error) {
+      if (error instanceof DetailsError || error instanceof ProvisionError)
+        return {
+          ok: false,
+          step: "check",
+          message: error instanceof ProvisionError ? error.reason : error.message,
+        };
+      return { ok: false, step: "find free ports", message: (error as Error).message };
+    }
+  });
   ipcMain.handle(PROVISION_REMOTE_CHANNEL, async (event, message) => {
     const m = (message ?? {}) as {
       keyPem?: unknown;
@@ -223,6 +251,7 @@ export function registerProvisionIpc(
       switchTo?: unknown;
       local?: unknown;
       sumpPort?: unknown;
+      accessKey?: unknown;
     };
     // This machine's running Sump (FR-000368-sJpO9KMY): no SSH, its port only.
     if (m.local === true) {
@@ -245,7 +274,14 @@ export function registerProvisionIpc(
           : typeof m.keyPem === "string" && m.keyPem.trim()
             ? m.keyPem
             : undefined;
-      const result = await reconnectRemote(ctx, details, { keyPem, joining: true });
+      const accessKey = typeof m.accessKey === "string" ? m.accessKey.trim() : "";
+      if (accessKey.length > ACCESS_KEY_MAX)
+        return { ok: false, step: "check", message: "That is not an access key." };
+      const result = await reconnectRemote(ctx, details, {
+        keyPem,
+        joining: true,
+        ...(accessKey ? { accessKey } : {}),
+      });
       const windowId = windowOf(event);
       if (result.ok && m.switchTo === true && windowId !== undefined && ctx.active) {
         ctx.active.set(windowId, result.id);

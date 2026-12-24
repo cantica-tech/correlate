@@ -50,6 +50,7 @@ const PROVISION_REMOTE_CHANNEL = "sump:provisionRemote";
 const IDENTITY_KEY_CHANNEL = "sump:identityKey";
 const CHOOSE_FILE_CHANNEL = "sump:chooseFile";
 const JOIN_CHANNEL = "sump:join";
+const FREE_PORTS_CHANNEL = "sump:freePorts";
 const LIST_CHANNEL = "sump:list";
 const RENAME_CHANNEL = "sump:rename";
 const REPLACE_KEY_CHANNEL = "sump:replaceKey";
@@ -222,6 +223,11 @@ contextBridge.exposeInMainWorld("correlate", {
      * `{ ok, id, already }` or `{ ok: false, step, message }` (FR-000368-sJpO9KMY).
      */
     join: (details) => ipcRenderer.invoke(JOIN_CHANNEL, details),
+    /**
+     * The next free Sump and log input ports on a host, for a private Sump
+     * (FR-000375-sJpO9KMY): `{ sshTarget, sshPort, keyPem | keyFile }`.
+     */
+    freePorts: (details) => ipcRenderer.invoke(FREE_PORTS_CHANNEL, details),
     /** The app's own public key, for a host's authorized_keys: `{ ok, publicKey }`. */
     identityKey: () => ipcRenderer.invoke(IDENTITY_KEY_CHANNEL),
     /** A file chosen with the system's dialog: "key" or "image"; its path, or null. */

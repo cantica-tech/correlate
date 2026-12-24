@@ -78,6 +78,13 @@ export interface RemoteDetails {
   sshTarget: string;
   sshPort: number;
   sumpPort: number;
+  /**
+   * A private Sump (FR-000375-sJpO9KMY): its own folder and Compose project,
+   * behind an access key; the host's shared Sump when left out.
+   */
+  private?: boolean;
+  /** A private Sump's log input port; the shared Sump's is 5140. */
+  fluentPort?: number;
 }
 
 /** Details the Add Sump flow refuses, with the reason. */
@@ -121,5 +128,12 @@ export function checkRemoteDetails(input: unknown): RemoteDetails {
     sumpPort: portOf(raw.sumpPort, 8765, "The Sump port"),
   };
   if (typeof raw.name === "string" && raw.name.trim()) details.name = raw.name.trim().slice(0, 100);
+  if (raw.private === true) {
+    details.private = true;
+    details.fluentPort = portOf(raw.fluentPort, 5141, "The log input port");
+    if (details.fluentPort === details.sumpPort) {
+      throw new DetailsError("The Sump port and the log input port must differ.");
+    }
+  }
   return details;
 }

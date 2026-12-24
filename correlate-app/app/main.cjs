@@ -810,6 +810,9 @@ app.whenReady().then(() => {
           users: Number(v.users ?? 1),
           alone: v.alone !== false,
           owner: typeof v.owner === "string" ? v.owner : null,
+          // A private Sump, and whether this user owns it (FR-000376-sJpO9KMY).
+          private: v.private === true,
+          mine: typeof v.owner === "string" && v.owner === v.you,
         };
       },
       changed: storeChanged,

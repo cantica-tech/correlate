@@ -374,13 +374,25 @@ async def test_the_summary_says_whether_the_caller_is_alone(sump) -> None:
     async with app.router.lifespan_context(app):
         alice = (await log_in(app, "alice", key)).json()["token"]
         alone = (await send(app, "GET", "/users/summary", alice)).json()
-        assert alone == {"owner": "alice", "users": 1, "alone": True}
+        assert alone == {
+            "owner": "alice",
+            "users": 1,
+            "alone": True,
+            "you": "alice",
+            "private": False,
+        }
         bob_key = new_key()
         app.state.users.add_key("bob", line(bob_key))
         bob = (await log_in(app, "bob", bob_key)).json()["token"]
-        for token in (alice, bob):
+        for name, token in (("alice", alice), ("bob", bob)):
             shared = (await send(app, "GET", "/users/summary", token)).json()
-            assert shared == {"owner": "alice", "users": 2, "alone": False}
+            assert shared == {
+                "owner": "alice",
+                "users": 2,
+                "alone": False,
+                "you": name,
+                "private": False,
+            }
 
 
 async def test_a_user_leaves_with_their_streams_and_sessions(sump) -> None:

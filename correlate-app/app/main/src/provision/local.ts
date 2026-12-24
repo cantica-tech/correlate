@@ -166,7 +166,16 @@ export interface ProvisionContext {
 
 /** What the screens get back: never an exception. */
 export type ProvisionResult =
-  | { ok: true; id: string; switched: boolean }
+  | {
+      ok: true;
+      id: string;
+      switched: boolean;
+      /**
+       * A private Sump's access key (FR-000376-sJpO9KMY), made at its install
+       * and answered this once, for its owner to copy; kept nowhere here.
+       */
+      accessKey?: string;
+    }
   | {
       ok: false;
       step: string;
