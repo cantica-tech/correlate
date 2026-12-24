@@ -141,6 +141,8 @@ export class RecordingSession {
   private startedAt = 0;
   private flushing: Promise<unknown> = Promise.resolve();
   private interrupted: RecordingState["interrupted"] = null;
+  /** The open segment kept while the recording's Sump is upgraded (FEAT-000102-sJpO9KMY). */
+  private upgradeHold: { segmentStart: number | null; pieceStart: number | null } | null = null;
   private sumpGone = false;
 
   constructor(private readonly deps: RecordingDeps) {}
@@ -184,6 +186,7 @@ export class RecordingSession {
         // Best effort: the next Start empties it again.
       }
       this.status = "idle";
+      this.upgradeHold = null;
       this.target = null;
       this.segments = [];
       this.segmentStart = this.pieceStart = null;
@@ -317,6 +320,8 @@ export class RecordingSession {
       this.status = "recording";
       this.tell(`Recording started on ${target.stream}`);
     } else if (this.status === "paused") {
+      // Resumed by hand while its Sump is upgraded: the kept segment goes on.
+      if (this.upgradeHold && this.target) return this.upgradeResumed(this.target.sump);
       if (this.sumpGone) {
         this.deps.notify("The recording's Sump is no longer known: it cannot be resumed");
         return this.state();
@@ -383,6 +388,34 @@ export class RecordingSession {
     });
   }
 
+  /**
+   * The recording's Sump is being upgraded (FEAT-000102-sJpO9KMY): paused
+   * without asking the Sump for anything, its open segment kept as it is.
+   * `upgradeResumed` then continues that same segment, so the records the
+   * Sump catches up on after its restart, timed within the pause, are
+   * recorded too. Nothing when it records on another Sump or is not
+   * recording.
+   */
+  upgradePaused(sump: string, why: string): RecordingState {
+    if (this.status !== "recording" || this.target?.sump !== sump) return this.state();
+    this.upgradeHold = { segmentStart: this.segmentStart, pieceStart: this.pieceStart };
+    this.status = "paused";
+    this.tell(`Recording paused: its Sump is ${why}`);
+    return this.state();
+  }
+
+  /** The upgrade of the recording's Sump is over: the paused segment goes on, with no gap. */
+  upgradeResumed(sump: string): RecordingState {
+    const hold = this.upgradeHold;
+    if (!hold || this.status !== "paused" || this.target?.sump !== sump) return this.state();
+    this.upgradeHold = null;
+    this.segmentStart = hold.segmentStart;
+    this.pieceStart = hold.pieceStart;
+    this.status = "recording";
+    this.tell("Recording resumed after its Sump's upgrade, with no gap");
+    return this.state();
+  }
+
   /** Pause: the segment flushed and kept; a failed flush stays recording. */
   async pause(): Promise<RecordingState> {
     return this.serial(async () => {
@@ -397,6 +430,7 @@ export class RecordingSession {
       this.segments = [...this.segments, { from: this.segmentStart, to }];
       this.segmentStart = this.pieceStart = null;
       this.status = "paused";
+      this.upgradeHold = null;
       this.tell("Recording paused");
       return this.state();
     });
@@ -408,6 +442,14 @@ export class RecordingSession {
    */
   async stop(): Promise<RecordingState> {
     return this.serial(async () => {
+      // Stopped while its Sump is upgraded: the kept segment is flushed as any.
+      const hold = this.upgradeHold;
+      if (hold && this.status === "paused") {
+        this.upgradeHold = null;
+        this.segmentStart = hold.segmentStart;
+        this.pieceStart = hold.pieceStart;
+        this.status = "recording";
+      }
       if (this.status === "idle") return this.state();
       if (this.status === "recording") {
         try {
@@ -439,6 +481,7 @@ export class RecordingSession {
       }
       this.deps.addToProject(path);
       this.status = "idle";
+      this.upgradeHold = null;
       this.target = null;
       this.interrupted = null;
       this.sumpGone = false;

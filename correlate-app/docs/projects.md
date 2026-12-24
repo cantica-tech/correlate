@@ -53,6 +53,38 @@ exactly one project.
 - **Delete Log Sump…** uninstalls the Sump from its host, then takes it out of
   the project.
 
+## Updates and Sump upgrades
+
+The app checks for a newer published release when it starts, then once a
+day. **Help > Check for Updates…** checks whenever you like. A draft
+release is never offered.
+
+- When a newer release exists, the status bar shows **Update to** and its
+  version. Click it to open Check for Updates…, which shows the release's
+  notes.
+- **Download and Open** downloads the installer for this computer and checks
+  it against the release's size and SHA-256 digest. The app then opens it:
+  the DMG on macOS, the installer on Windows. On Linux it shows the new
+  AppImage in its folder. Finish the install yourself and start the new
+  version. Nothing is downloaded until you click.
+- After the update, each Sump you installed shows "needs upgrading". Its
+  **Upgrade…** takes it to the app's version over SSH and keeps its records.
+- A Sump newer than the app is never taken back: its Upgrade… says to
+  update the app first.
+
+While a Sump is being upgraded, few or no records are lost, and everyone
+using it sees it paused:
+
+- Its logs are collected again from the last line stored before it stopped,
+  up to an hour back. Container metrics have a gap of a few seconds while it
+  restarts.
+- Every user's views on it show **Paused**, with who upgrades it and to which
+  version. They go on by themselves when it answers again.
+- A recording on it pauses and then goes on as one segment, so the lines
+  caught up after the restart are in it.
+- A Sump older than 0.1.10 cannot announce its upgrade, so the other users'
+  apps only see it stop answering for a moment.
+
 ## Metrics
 
 A project's **Metrics** node shows its metric files (`.recording`, `.track`,

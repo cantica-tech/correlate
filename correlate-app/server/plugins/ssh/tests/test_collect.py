@@ -9,8 +9,11 @@ from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from datetime import UTC, datetime
 
 from sump_plugin_ssh.collect import (
+    CATCH_UP_LIMIT,
     Collection,
     HostReader,
+    StoredTail,
+    redis_stored_tail,
     size_bytes,
     split_timestamp,
     stats_record,
@@ -346,3 +349,168 @@ async def test_the_readers_come_back_with_the_host_and_the_wait_starts_over() ->
     lost = [t for t in host.connections if t >= 400]
     assert lost[1] - lost[0] == 1  # the first probe: 1 s after the failure
     assert len(lost) <= 5
+
+
+# FEAT-000102-sJpO9KMY: a follower catching up after the Sump starts again.
+
+
+class History(FakeDocker):
+    """`docker logs -f --since S` over a container's whole log: every line at
+    S or after, as Docker does; the first `ending` sessions end after their
+    lines, the later ones stay open, and read `later` when given (the log as
+    it grew meanwhile)."""
+
+    def __init__(self, history: list[str], ending: int = 0, later: list[str] | None = None):
+        super().__init__()
+        self.history = history
+        self.ending = ending
+        self.later = later
+
+    @contextlib.asynccontextmanager
+    async def stream_lines(self, args):
+        self.streamed.append(list(args))
+        since = datetime.fromisoformat(args[args.index("--since") + 1])
+        session = len(self.streamed)
+
+        async def lines():
+            log = self.later if self.later and session > self.ending else self.history
+            for line in log:
+                parsed = split_timestamp(line.lstrip("!"))
+                assert parsed is not None
+                if datetime.fromisoformat(parsed[0]) >= since:
+                    yield StreamLine(
+                        "stderr" if line.startswith("!") else "stdout", line.lstrip("!")
+                    )
+            if session > self.ending:
+                await asyncio.sleep(3600)
+
+        yield lines()
+
+
+async def _caught_up(docker: History, stored_tail, now: datetime = NOW) -> list[str]:
+    """The texts a follower of `self/web` stores, given what is stored already."""
+    stored: list[str] = []
+
+    async def sink(raw: bytes) -> bool:
+        stored.append(json.loads(raw)["text"])
+        return True
+
+    collection = Collection(
+        sink, lambda _id: docker, retry_after=0.01, now=lambda: now, stored_tail=stored_tail
+    )
+    collection.apply("self", Followed(["web"], []))
+    await asyncio.sleep(0.05)
+    await collection.stop()
+    return stored
+
+
+def _since(docker: History, session: int = 0) -> str:
+    args = docker.streamed[session]
+    return args[args.index("--since") + 1]
+
+
+def _tail(ts: str, *lines: tuple[str, str]):
+    async def read(source: str) -> StoredTail | None:
+        assert source == "self/web"
+        return StoredTail(ts, list(lines))
+
+    return read
+
+
+async def test_a_restart_resumes_from_the_last_stored_record() -> None:
+    """Only the lines written after the last stored one are stored, also when
+    the first connection drops right after the replayed lines."""
+    docker = History(
+        [
+            "2026-11-21T18:00:04Z old",
+            "2026-11-21T18:00:05Z A",
+            "2026-11-21T18:00:06Z B",
+            "2026-11-21T18:00:07Z C",
+        ]
+    )
+    later = NOW.replace(minute=10)
+    stored_tail = _tail("2026-11-21T18:00:05.000000+00:00", ("stdout", "A"))
+    assert await _caught_up(docker, stored_tail, later) == ["B", "C"]
+    assert _since(docker) == "2026-11-21T18:00:05.000000+00:00"
+    # A drop right after the skipped line: the reconnection does not store it.
+    docker = History(
+        ["2026-11-21T18:00:05Z A"],
+        ending=1,
+        later=["2026-11-21T18:00:05Z A", "2026-11-21T18:00:06Z B"],
+    )
+    assert await _caught_up(docker, stored_tail, later) == ["B"]
+    assert len(docker.streamed) == 2
+    assert _since(docker, 1) == "2026-11-21T18:00:05.000000+00:00"
+
+
+async def test_a_joined_record_stored_last_has_its_lines_skipped() -> None:
+    """br-RECORD-000005: the last stored record joined a traceback's lines, its
+    time the first line's; Docker replays each line, all skipped, read from
+    the Sump's own record store by the default reader."""
+    import fakeredis.aioredis
+
+    from correlate_sump.ingest import IngestAdapter
+
+    redis = fakeredis.aioredis.FakeRedis()
+    adapter = IngestAdapter(redis)
+
+    def log(ts: str, text: str, stream: str = "stdout") -> bytes:
+        record = {"kind": "log", "source": "self/web", "ts": ts, "stream": stream, "text": text}
+        return json.dumps(record).encode()
+
+    await adapter.ingest(log("2026-11-21T18:00:04.000000+00:00", "before"))
+    await adapter.ingest(
+        log(
+            "2026-11-21T18:00:05.100000+00:00",
+            "Traceback (most recent call last):\n  File x\nValueError: boom",
+            "stderr",
+        )
+    )
+    docker = History(
+        [
+            "2026-11-21T18:00:04Z before",
+            "!2026-11-21T18:00:05.1Z Traceback (most recent call last):",
+            "!2026-11-21T18:00:05.2Z   File x",
+            "!2026-11-21T18:00:05.3Z ValueError: boom",
+            "2026-11-21T18:00:06Z next",
+        ]
+    )
+    assert await _caught_up(docker, redis_stored_tail(redis), NOW.replace(minute=10)) == ["next"]
+    assert _since(docker) == "2026-11-21T18:00:05.100000+00:00"
+
+
+async def test_a_record_older_than_an_hour_starts_an_hour_back() -> None:
+    docker = History(["2026-11-21T16:00:00Z A", "2026-11-21T17:30:00Z B"])
+    stored_tail = _tail("2026-11-21T16:00:00.000000+00:00", ("stdout", "A"))
+    assert await _caught_up(docker, stored_tail) == ["B"]
+    assert _since(docker) == (NOW - CATCH_UP_LIMIT).isoformat(timespec="microseconds")
+    assert _since(docker) == "2026-11-21T17:00:00.000000+00:00"
+
+
+async def test_nothing_stored_starts_from_now() -> None:
+    docker = History(["2026-11-21T17:59:00Z before", "2026-11-21T18:00:01Z after"])
+
+    async def nothing(source: str) -> StoredTail | None:
+        return None
+
+    assert await _caught_up(docker, nothing) == ["after"]
+    assert _since(docker) == NOW.isoformat()
+    # The default reader over an empty store says nothing is stored.
+    import fakeredis.aioredis
+
+    assert await redis_stored_tail(fakeredis.aioredis.FakeRedis())("self/web") is None
+
+
+async def test_a_replayed_line_that_differs_ends_the_skipping() -> None:
+    """The first replayed line not stored (here X, of the same time) is stored,
+    and so is every later one, even one that matched a stored line."""
+    docker = History(
+        [
+            "2026-11-21T18:00:05Z A",
+            "2026-11-21T18:00:05Z X",
+            "2026-11-21T18:00:05Z B",
+            "2026-11-21T18:00:06Z C",
+        ]
+    )
+    stored_tail = _tail("2026-11-21T18:00:05.000000+00:00", ("stdout", "A"), ("stdout", "B"))
+    assert await _caught_up(docker, stored_tail, NOW.replace(minute=10)) == ["X", "B", "C"]

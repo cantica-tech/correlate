@@ -15,10 +15,13 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import type { SumpEntry } from "../catalog/catalog.js";
+import { userName } from "../identity/identity.js";
+import { isNewer } from "../update/release.js";
 import { checkComposeLoopback, sumpImage } from "./local.js";
 import { hostReaders, type ManageResult, sshTargetOf } from "./manage.js";
 import { composeOf, findInstall, type RemoteContext, streamImageOverSsh } from "./remote.js";
 import { connectSsh, type RemoteShell, shellQuote } from "./ssh.js";
+import type { UpgradeNotice } from "./upgrading.js";
 
 /** The version a Sump last answered `/health` with, by Sump ID (this run only). */
 export class SumpVersions {
@@ -51,7 +54,9 @@ export interface UpgradeState {
 
 /**
  * A top-level Sump's version against the app's: it needs upgrading when it
- * answered with another version. Only a remote Sump is upgraded here, over
+ * answered with another version, unless that version is newer than the
+ * app's: a Sump is never taken back to an older version (FEAT-000102-sJpO9KMY),
+ * the app is updated instead. Only a remote Sump is upgraded here, over
  * SSH; this computer's Sump is not (its own settings install it).
  */
 export function upgradeState(
@@ -60,15 +65,21 @@ export function upgradeState(
   appVersion: string,
 ): UpgradeState | undefined {
   if (!entry || entry.kind === "child") return undefined;
+  const newer = version !== undefined && isNewer(version, appVersion);
   const state: UpgradeState = {
     version: version ?? null,
-    needsUpgrade: version !== undefined && version !== appVersion,
+    needsUpgrade: version !== undefined && version !== appVersion && !newer,
   };
-  if (entry.kind !== "remote")
+  if (newer)
+    state.cannotUpgrade = `It runs ${version}, newer than this app (${appVersion}): update the app (Help > Check for Updates…)`;
+  else if (entry.kind !== "remote")
     state.cannotUpgrade =
       "This computer's Sump is not upgraded from here: Upgrade… recreates a Sump on its host over SSH";
   return state;
 }
+
+/** How long the upgrade waits after its notice is taken: the apps on the Sump ask `/health` every 5 s. */
+export const NOTICE_WAIT_MS = 6_000;
 
 /** How long an upgrade may take: an image pulled or copied to the host, then the health wait. */
 export const TOP_UPGRADE_TIMEOUT_MS = 20 * 60_000;
@@ -145,8 +156,20 @@ async function must(
  * recreated and waited for. Answers the version it then runs, or the step
  * that failed; a failure after the compose file changed puts it back and
  * says whether the Sump runs as it was.
+ *
+ * Once the image is on the host, just before the Sump stops, the upgrade is
+ * announced to it (`POST /upgrade/notice`, FEAT-000102-sJpO9KMY): every
+ * user's app then pauses its views on the Sump until it answers again, and
+ * `hooks.paused` pauses this app's. The new Sump drops the notice itself; a
+ * failed upgrade withdraws it. Once the Sump took the notice, the upgrade
+ * waits `NOTICE_WAIT_MS` so the apps on it hear it first. A Sump too old
+ * for the notice is upgraded all the same, at once.
  */
-export async function upgradeRemote(ctx: RemoteContext, id: string): Promise<ManageResult> {
+export async function upgradeRemote(
+  ctx: RemoteContext,
+  id: string,
+  hooks: { paused?: (notice: UpgradeNotice | null) => void; noticeWaitMs?: number } = {},
+): Promise<ManageResult> {
   const log = ctx.logger ?? console;
   const entry = ctx.catalog?.get(id);
   if (!entry || entry.retiredAt !== undefined || entry.kind !== "remote")
@@ -164,6 +187,8 @@ export async function upgradeRemote(ctx: RemoteContext, id: string): Promise<Man
   /** The Sump's containers before, and those the upgrade made: their readers go afterwards. */
   let before: string[] = [];
   let made: string[] = [];
+  /** The upgrade as announced, once it is. */
+  let notice: UpgradeNotice | null = null;
   try {
     const install = await findInstall(shell, entry.sumpPort);
     if (!install)
@@ -191,6 +216,14 @@ export async function upgradeRemote(ctx: RemoteContext, id: string): Promise<Man
       }
     }
     log.info(`upgrading Sump ${id} on ${entry.sshTarget} to ${image}`);
+    notice = {
+      to: ctx.appVersion,
+      by: entry.user ?? userName(ctx.env),
+      since: new Date().toISOString(),
+    };
+    hooks.paused?.(notice);
+    // Taken: the apps on the Sump (asking /health every 5 s) hear it before it stops.
+    if (await announce(ctx, id, notice)) await sleep(hooks.noticeWaitMs ?? NOTICE_WAIT_MS);
     before = await containerIds(shell, compose);
     await must(shell, "keep its compose file", `cp ${file} ${file}.previous`);
     changed = true;
@@ -223,10 +256,38 @@ export async function upgradeRemote(ctx: RemoteContext, id: string): Promise<Man
           : `; putting it back failed too: ${back.stderr.trim() || `exit ${back.code}`}`;
       await removeStaleReaders(shell, [...before, ...made], await containerIds(shell, compose));
     }
+    if (notice) await announce(ctx, id, null);
     return { ok: false, step, message };
   } finally {
+    if (notice) hooks.paused?.(null);
     shell.close();
   }
+}
+
+/**
+ * Tell the Sump its upgrade starts (`notice`) or is withdrawn (null), for
+ * every user's app (FEAT-000102-sJpO9KMY). Never fails the upgrade: a Sump
+ * without the route (older than 0.1.10), or not answering, is upgraded all
+ * the same.
+ */
+async function announce(
+  ctx: RemoteContext,
+  id: string,
+  notice: UpgradeNotice | null,
+): Promise<boolean> {
+  if (!ctx.sumpCall) return false;
+  const r = await ctx
+    .sumpCall({
+      sump: id,
+      method: notice ? "POST" : "DELETE",
+      path: "/upgrade/notice",
+      ...(notice ? { body: { to: notice.to, by: notice.by } } : {}),
+      timeoutMs: 10_000,
+    })
+    .catch((error: Error) => ({ ok: false as const, error: { message: error.message } }));
+  if (!r.ok)
+    (ctx.logger ?? console).info(`the upgrade notice was not taken by ${id}: ${r.error.message}`);
+  return r.ok;
 }
 
 /** Wait for the recreated Sump to answer healthy on its host; the version it answers. */

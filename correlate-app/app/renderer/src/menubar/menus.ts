@@ -53,6 +53,8 @@ export const PROJECT_ACTIONS: readonly string[] = [
   "stop-recording",
   "export-metrics",
   "ship-logs",
+  // Help > Check for Updates… (FEAT-000102-sJpO9KMY), run by the window.
+  "check-updates",
 ];
 
 export const MENUS: readonly Menu[] = [
@@ -187,6 +189,7 @@ export const MENUS: readonly Menu[] = [
     label: "Help",
     items: [
       { action: "about", label: "About correlate-app" },
+      { action: "check-updates", label: "Check for Updates…" },
       "separator",
       { subLabel: "Developers" },
       { action: "toggle-devtools", label: "Toggle Developer Tools", acc: "F12", indent: true },

@@ -389,3 +389,42 @@ describe("br-REC-000001-sJpO9KMY: discarding the recording", () => {
     expect(s.session.live()).toBe("paused");
   });
 });
+
+describe("FEAT-000102-sJpO9KMY: a recording while its Sump is upgraded", () => {
+  it("pauses without asking the Sump and goes on with no gap, the caught-up records included", async () => {
+    const s = setup();
+    await s.session.start(target);
+    s.at(3000);
+    s.sump(false);
+    s.session.upgradePaused("local", "being upgraded to 0.1.10 by alice");
+    expect(s.session.state().status).toBe("paused");
+    expect(s.asked).toEqual([]);
+    expect(s.told.at(-1)).toMatch(/paused: its Sump is being upgraded to 0\.1\.10 by alice/);
+    // Another Sump's upgrade changes nothing.
+    s.session.upgradeResumed("other");
+    expect(s.session.state().status).toBe("paused");
+    s.at(9000);
+    s.sump(true);
+    s.session.upgradeResumed("local");
+    expect(s.session.state()).toMatchObject({ status: "recording", segmentStart: T0 });
+    s.at(12_000);
+    expect((await s.session.stop()).status).toBe("idle");
+    // One segment from the start to the stop: what the Sump caught up on is in it.
+    expect(s.asked).toEqual([
+      { from: new Date(T0).toISOString(), to: new Date(T0 + 12_000).toISOString() },
+    ]);
+  });
+
+  it("does nothing to a recording on another Sump, and a Stop meanwhile keeps the segment", async () => {
+    const s = setup();
+    await s.session.start(target);
+    s.session.upgradePaused("other", "being upgraded");
+    expect(s.session.state().status).toBe("recording");
+    s.session.upgradePaused("local", "being upgraded");
+    s.at(5000);
+    expect((await s.session.stop()).status).toBe("idle");
+    expect(s.asked).toEqual([
+      { from: new Date(T0).toISOString(), to: new Date(T0 + 5000).toISOString() },
+    ]);
+  });
+});

@@ -382,3 +382,66 @@ describe("BUG-000114-sJpO9KMY: Remove Data Stream… on a stream's node", () => 
     expect(del()?.disabled).toBe(true);
   });
 });
+
+describe("FEAT-000102-sJpO9KMY: updates and a Sump being upgraded", () => {
+  it("pauses the window's views while its Sump is upgraded, with who and to what, and goes on after", async () => {
+    const fake = fakeBridge();
+    let tell: (u: Record<string, unknown>) => void = () => {};
+    const b = fake.bridge as unknown as Record<string, unknown>;
+    Object.assign(fake.bridge.sump, {
+      active: async () => ({ id: "sump-A", name: "Payments Sump", kind: "remote" }),
+    });
+    b.upgrades = {
+      get: async () => ({ "sump-A": { to: "0.1.10", by: "alice", since: "2026-12-16T10:00:00Z" } }),
+      onChanged: (listener: typeof tell) => {
+        tell = listener;
+        return () => {};
+      },
+    };
+    await act(async () => root.render(<Shell bridge={fake.bridge} />));
+    await settle();
+    expect(host.querySelector("#sump-paused")?.textContent).toBe(
+      "Paused: Payments Sump is being upgraded to 0.1.10 by alice. The views go on when it answers again, nothing missed.",
+    );
+    await act(async () => tell({}));
+    expect(host.querySelector("#sump-paused")).toBeNull();
+  });
+
+  it("offers a newer release in the status bar; Download and Open asks the main process only when clicked", async () => {
+    const fake = fakeBridge();
+    const release = {
+      version: "0.1.10",
+      notes: "Fixes.",
+      page: "p",
+      installer: { name: "x", url: "u", size: 2_000_000, sha256: "s" },
+    };
+    const download = vi.fn(async () => ({
+      status: "downloading",
+      appVersion: "0.1.9",
+      release,
+      received: 0,
+      total: 1,
+    }));
+    (fake.bridge as unknown as Record<string, unknown>).update = {
+      state: async () => ({ status: "available", appVersion: "0.1.9", release }),
+      check: vi.fn(async () => ({ status: "available", appVersion: "0.1.9", release })),
+      download,
+      open: vi.fn(),
+      onChanged: () => () => {},
+    };
+    await act(async () => root.render(<Shell bridge={fake.bridge} />));
+    await settle();
+    const link = host.querySelector<HTMLButtonElement>("#status-bar-update");
+    expect(link?.textContent).toBe("Update to 0.1.10");
+    expect(document.querySelector("#dlg-update")?.hasAttribute("open")).toBe(false);
+    await act(async () => link?.click());
+    expect(document.querySelector("#dlg-update")?.hasAttribute("open")).toBe(true);
+    expect(document.querySelector("#update-available")?.textContent).toBe(
+      "correlate-app 0.1.10 is available; this is 0.1.9.",
+    );
+    expect(document.querySelector("#update-notes")?.textContent).toBe("Fixes.");
+    expect(download).not.toHaveBeenCalled();
+    await act(async () => document.querySelector<HTMLButtonElement>("#update-download")?.click());
+    expect(download).toHaveBeenCalledTimes(1);
+  });
+});

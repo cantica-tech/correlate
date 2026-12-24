@@ -130,7 +130,9 @@ export type Relogin = (sump: string) => Promise<void>;
  * Answer one renderer request; never throws. A Sump refusing the token (401)
  * makes the main process forget it, log in once (`relogin`) and retry the
  * call once (br-CONN-000004-sJpO9KMY); a second refusal, or a failed login,
- * reaches the renderer as `login-needed`.
+ * reaches the renderer as `login-needed`. A call to a Sump being upgraded
+ * waits until its upgrade is over (`hold`, FEAT-000102-sJpO9KMY): the view
+ * pauses rather than fails.
  */
 export async function handleSumpRequest(
   message: unknown,
@@ -139,6 +141,7 @@ export async function handleSumpRequest(
   relogin?: Relogin,
   defaultSump?: string,
   lifecycle?: Lifecycle,
+  hold?: (sump: string) => Promise<void>,
 ): Promise<SumpReply> {
   let m: SumpRequestMessage;
   try {
@@ -146,6 +149,7 @@ export async function handleSumpRequest(
   } catch (error) {
     return { ok: false, error: describeError(error) };
   }
+  if (hold) await hold(m.sump);
   const send = async () => {
     const sump = resolve(m.sump);
     if (!sump) throw new SumpCallError(`no Sump named "${m.sump}"`);
@@ -192,7 +196,8 @@ export async function handleSumpRequest(
  * Answer `sump:request` in the main process, `sump:active` when windows'
  * active Sumps are tracked (`active`: a request without `sump` goes to the
  * calling window's Sump), and `sump:states` when the lifecycle is
- * (`lifecycle`, which every call's outcome also updates).
+ * (`lifecycle`, which every call's outcome also updates). `hold` pauses
+ * the calls to a Sump being upgraded (FEAT-000102-sJpO9KMY).
  */
 export function registerSumpIpc(
   ipcMain: IpcMainLike,
@@ -201,10 +206,19 @@ export function registerSumpIpc(
   relogin?: Relogin,
   active?: ActiveSumps,
   lifecycle?: Lifecycle,
+  hold?: (sump: string) => Promise<void>,
 ): void {
   const windowOf = (event: IpcEventLike) => event?.sender?.id ?? -1;
   ipcMain.handle(SUMP_REQUEST_CHANNEL, (event, message) =>
-    handleSumpRequest(message, resolve, tokens, relogin, active?.get(windowOf(event)), lifecycle),
+    handleSumpRequest(
+      message,
+      resolve,
+      tokens,
+      relogin,
+      active?.get(windowOf(event)),
+      lifecycle,
+      hold,
+    ),
   );
   if (active) {
     ipcMain.handle(SUMP_ACTIVE_CHANNEL, (event) => active.describe(windowOf(event)));

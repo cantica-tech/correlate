@@ -59,6 +59,7 @@ describe("REQ-000023-sJpO9KMY: the menus", () => {
       "Minimize",
       "Close",
       "About correlate-app",
+      "Check for Updates…",
       "Toggle Developer Tools",
     ]);
   });

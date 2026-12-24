@@ -43,6 +43,15 @@ const SUMP_ACTIVE_CHANNEL = "sump:active";
 const SUMP_STATES_CHANNEL = "sump:states";
 const SUMP_STATE_EVENT = "sump:state";
 const SUMP_ACTIVE_EVENT = "sump:activeChanged";
+/** Must match the channels in `main/src/provision/upgrading.ts`. */
+const SUMP_UPGRADES_CHANNEL = "sump:upgrades";
+const SUMP_UPGRADES_EVENT = "sump:upgradesChanged";
+/** Must match the channels in `main/src/update/ipc.ts`. */
+const UPDATE_STATE_CHANNEL = "update:state";
+const UPDATE_CHECK_CHANNEL = "update:check";
+const UPDATE_DOWNLOAD_CHANNEL = "update:download";
+const UPDATE_OPEN_CHANNEL = "update:open";
+const UPDATE_CHANGED_EVENT = "update:changed";
 /** Must match the channels in `main/src/provision/ipc.ts`. */
 const PLAN_CHANNEL = "sump:plan";
 const PROVISION_LOCAL_CHANNEL = "sump:provisionLocal";
@@ -192,6 +201,20 @@ function listen(channel, listener) {
 }
 
 contextBridge.exposeInMainWorld("correlate", {
+  /** Updates from published releases (FEAT-000102-sJpO9KMY); each answers the update state. */
+  update: {
+    state: () => ipcRenderer.invoke(UPDATE_STATE_CHANNEL),
+    check: () => ipcRenderer.invoke(UPDATE_CHECK_CHANNEL),
+    /** Download the newer release's installer, check it and open it: only after the user confirmed. */
+    download: () => ipcRenderer.invoke(UPDATE_DOWNLOAD_CHANNEL),
+    open: () => ipcRenderer.invoke(UPDATE_OPEN_CHANNEL),
+    onChanged: (listener) => listen(UPDATE_CHANGED_EVENT, listener),
+  },
+  /** Sumps being upgraded, `{ [sumpId]: { to, by, since } }` (FEAT-000102-sJpO9KMY). */
+  upgrades: {
+    get: () => ipcRenderer.invoke(SUMP_UPGRADES_CHANNEL),
+    onChanged: (listener) => listen(SUMP_UPGRADES_EVENT, listener),
+  },
   theme: {
     /** The theme choice: "system", "light" or "dark". */
     get: () => ipcRenderer.invoke(THEME_GET_CHANNEL),

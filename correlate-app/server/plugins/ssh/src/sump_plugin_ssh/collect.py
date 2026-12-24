@@ -4,8 +4,10 @@ and services' logs, and the containers' stats, written as records.
 As cttc's gateway did, but in the Sump (decided in FEAT-000026-sJpO9KMY):
 
 - One log follower per followed container (`docker logs -f --timestamps`)
-  or service (`docker service logs -f --timestamps --raw`), from now, or from
-  its last line after a drop; each line a `log` record. A follower that
+  or service (`docker service logs -f --timestamps --raw`), from its last
+  stored record when the Sump starts again (at most an hour back,
+  FEAT-000102-sJpO9KMY) or else from now, and from its last line after a
+  drop; each line a `log` record. A follower that
   ends (a container stopped, a host away) is tried again after 5 s for as
   long as it is followed.
 - One stats poll per stream that follows containers: `docker stats
@@ -36,11 +38,12 @@ import json
 import logging
 import re
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
-from typing import NamedTuple
+from datetime import UTC, datetime, timedelta
+from typing import Any, NamedTuple
 
+from correlate_sump.ingest import stream_key
 from correlate_sump.transport import Transport
 from sump_plugin_ssh.host import BEGIN, END, host_record, parse_sample
 from sump_plugin_ssh.replication import Backoff
@@ -77,6 +80,30 @@ class HostReader(NamedTuple):
 
 
 HostReaderFor = Callable[[str], Awaitable[HostReader | None]]
+
+
+class StoredTail(NamedTuple):
+    """The end of a source's stored log (FEAT-000102-sJpO9KMY): the newest
+    stored record's time, and the lines of every stored record of that time,
+    oldest first, each a `(stream, text)` pair; a joined record (br-RECORD-000005)
+    gives each of its lines."""
+
+    ts: str
+    lines: list[tuple[str, str]]
+
+
+#: Reads the end of a source's (`<stream>/<name>`) stored log; None when
+#: nothing is stored (FEAT-000102-sJpO9KMY).
+StoredTailReader = Callable[[str], Awaitable[StoredTail | None]]
+
+#: How far back a follower may catch up after the Sump starts again: the lines
+#: written while it was down for at most an hour (FEAT-000102-sJpO9KMY, a
+#: user decision); older ones are left out.
+CATCH_UP_LIMIT = timedelta(hours=1)
+
+#: How many of a source's newest stored records the default reader looks at.
+TAIL_COUNT = 50
+
 #: Waits a number of seconds; `asyncio.sleep`, replaced in tests.
 Sleep = Callable[[float], Awaitable[None]]
 
@@ -215,6 +242,46 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _text(value: Any) -> str:
+    """A Redis value as text, whether the client decodes responses or not."""
+    return value.decode() if isinstance(value, bytes) else str(value)
+
+
+def redis_stored_tail(redis: Any, count: int = TAIL_COUNT) -> StoredTailReader:
+    """The default `StoredTailReader` (FEAT-000102-sJpO9KMY): over the Sump's
+    Redis client, the source's `log` stream read newest first (`XREVRANGE`,
+    `count` entries); the newest time among them, and the lines of the records
+    of that time in the order they were stored."""
+
+    async def read(source: str) -> StoredTail | None:
+        entries = await redis.xrevrange(stream_key(source, "log"), count=count)
+        records: list[tuple[datetime, str, dict[str, Any]]] = []
+        for _id, fields in reversed(entries or []):
+            raw = fields.get(b"json", fields.get("json"))
+            if raw is None:
+                continue
+            try:
+                record = json.loads(_text(raw))
+                ts = datetime.fromisoformat(record["ts"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            if ts.tzinfo is None:
+                continue
+            records.append((ts, record["ts"], record))
+        if not records:
+            return None
+        newest = max(ts for ts, _, _ in records)
+        lines = [
+            (str(record.get("stream", "stdout")), line)
+            for ts, _, record in records
+            if ts == newest
+            for line in str(record.get("text", "")).split("\n")
+        ]
+        return StoredTail(next(text for ts, text, _ in records if ts == newest), lines)
+
+    return read
+
+
 class Collection:
     """The Sump's running followers and stats polls, per stream."""
 
@@ -229,8 +296,14 @@ class Collection:
         host_reader: HostReaderFor | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Sleep = asyncio.sleep,
+        stored_tail: StoredTailReader | None = None,
     ) -> None:
+        """`stored_tail`, when given, has each follower start from its source's
+        last stored record, at most `CATCH_UP_LIMIT` back, so the lines written
+        while the Sump was down are collected (FEAT-000102-sJpO9KMY); without
+        it a follower starts from now."""
         self._sink = sink
+        self._stored_tail = stored_tail
         self._transport_for = transport_for
         self._stats_every = stats_every
         self._retry_after = retry_after
@@ -295,8 +368,14 @@ class Collection:
         microsecond the follower keeps), so a reconnection is given again the
         lines already stored at it: those are skipped, each line stored once
         (br-STREAM-000014-sJpO9KMY, BUG-000112-sJpO9KMY), while a line of that
-        same time not read before is still stored."""
-        since = self._now().isoformat()
+        same time not read before is still stored.
+
+        With a `stored_tail` reader the first connection starts from the
+        source's last stored record instead, at most `CATCH_UP_LIMIT` back
+        (FEAT-000102-sJpO9KMY): the replayed lines matching that record's lines
+        are skipped until the first that does not, which and every later line
+        is stored."""
+        since, expected = await self._start(stream_id, name)
         # The lines stored at `since`, by (stream, text): what a reconnection repeats.
         at_since: Counter[tuple[str, str]] = Counter()
         while True:
@@ -336,6 +415,12 @@ class Collection:
                             if ts != since:
                                 since, at_since = ts, Counter()
                             at_since[key] += 1
+                            if expected:
+                                if expected[0] == key:
+                                    # Stored before the Sump stopped.
+                                    expected.popleft()
+                                    continue
+                                expected.clear()
                             await self._store(
                                 {
                                     "kind": "log",
@@ -351,6 +436,26 @@ class Collection:
                 except Exception as exc:  # noqa: BLE001 -- one follower never stops the others
                     logger.warning("collection: %s %s on %s failed: %s", kind, name, stream_id, exc)
             await self._sleep(self._retry_after)
+
+    async def _start(self, stream_id: str, name: str) -> tuple[str, deque[tuple[str, str]]]:
+        """Where a follower starts, and the replayed lines it skips
+        (FEAT-000102-sJpO9KMY): the source's last stored record's time and
+        lines; now − `CATCH_UP_LIMIT` with nothing to skip when that record is
+        older; now when nothing is stored, no reader is given or it fails."""
+        now = self._now()
+        if self._stored_tail is None:
+            return now.isoformat(), deque()
+        try:
+            tail = await self._stored_tail(f"{stream_id}/{name}")
+        except Exception as exc:  # noqa: BLE001 -- a follower starts anyway
+            logger.warning("collection: last record of %s/%s unread: %s", stream_id, name, exc)
+            return now.isoformat(), deque()
+        if tail is None:
+            return now.isoformat(), deque()
+        stored = datetime.fromisoformat(tail.ts)
+        if stored < now - CATCH_UP_LIMIT:
+            return (now - CATCH_UP_LIMIT).isoformat(timespec="microseconds"), deque()
+        return stored.isoformat(timespec="microseconds"), deque(tail.lines)
 
     async def _stats(self, stream_id: str) -> None:
         while True:

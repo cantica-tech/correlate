@@ -145,6 +145,13 @@ const {
   SumpVersions,
   upgradeRemote,
   upgradeState,
+  SumpUpgrades,
+  noticeText,
+  SUMP_UPGRADES_CHANNEL,
+  SUMP_UPGRADES_EVENT,
+  Updates,
+  registerUpdateIpc,
+  UPDATE_CHANGED_EVENT,
 } = require("./main/dist/main.cjs");
 
 /** Each window's active Sump (br-SUMP-000010); set once the app is ready. */
@@ -463,7 +470,20 @@ app.whenReady().then(() => {
     : undefined;
   const afterConnect = () => auditor?.soon();
   const relogin = reloginWith(vault, sumps, tokens, process.env, catalog, lifecycle, afterConnect);
-  registerSumpIpc(ipcMain, sumps, tokens, relogin, activeSumps, lifecycle);
+  // Sumps being upgraded (FEAT-000102): their views' calls wait, their row
+  // says so, a recording on one pauses and goes on after, every window told.
+  const sumpUpgrades = new SumpUpgrades({
+    changed: (id, notice) => {
+      broadcast(SUMP_UPGRADES_EVENT, sumpUpgrades.all());
+      storeChanged?.();
+      if (notice) recording.upgradePaused(id, noticeText(notice));
+      else recording.upgradeResumed(id);
+    },
+  });
+  ipcMain.handle(SUMP_UPGRADES_CHANNEL, () => sumpUpgrades.all());
+  registerSumpIpc(ipcMain, sumps, tokens, relogin, activeSumps, lifecycle, (id) =>
+    sumpUpgrades.wait(id),
+  );
   // Sub-Sumps' states, from their parents' GET /children, read by the health
   // probe; a listed one the catalog does not know joins it, and its parent's
   // project if in none (FR-000324, br-SUMP-000011 as narrowed).
@@ -573,7 +593,17 @@ app.whenReady().then(() => {
   const sumpVersions = new SumpVersions();
   const withUpgrade = (id, record) => {
     const upgrade = upgradeState(catalog?.get(id), sumpVersions.get(id), app.getVersion());
-    return record && upgrade ? { ...record, ...upgrade } : record;
+    const withState = record && upgrade ? { ...record, ...upgrade } : record;
+    // Being upgraded (FEAT-000102): a spinner, and no "not answering" meanwhile.
+    const notice = sumpUpgrades.get(id);
+    return withState && notice
+      ? {
+          ...withState,
+          state: withState.state === "unreachable" ? "active" : withState.state,
+          busy: noticeText(notice),
+          needsUpgrade: false,
+        }
+      : withState;
   };
   workspace = new Workspace(projectStore.store, {
     // A project is not deleted while a recording runs on one of its Sumps.
@@ -843,7 +873,13 @@ app.whenReady().then(() => {
       // A Sump of a project upgraded on its host over SSH (FR-000391): its
       // version asked again at once.
       upgradeTop: async (sump) => {
-        const r = await upgradeRemote(remoteCtx, sump);
+        // Never back to an older version (FEAT-000102): a newer Sump waits for the app's update.
+        const state = upgradeState(catalog?.get(sump), sumpVersions.get(sump), app.getVersion());
+        if (state?.cannotUpgrade) return { ok: false, message: state.cannotUpgrade };
+        const r = await upgradeRemote(remoteCtx, sump, {
+          // This app's views on it pause too, until the new Sump answers (FEAT-000102).
+          paused: (notice) => (notice ? sumpUpgrades.set(sump, notice) : sumpUpgrades.clear(sump)),
+        });
         if (!r.ok) return { ok: false, message: `${r.step}: ${r.message}` };
         sumpVersions.forget(sump);
         void probe.recheck(sump);
@@ -1086,6 +1122,8 @@ app.whenReady().then(() => {
       // Its version, the tree told when it changes (FR-000391).
       const was = sumpVersions.get(id);
       sumpVersions.seen(id, health);
+      // An upgrade announced, or over once it answers without (FEAT-000102).
+      sumpUpgrades.seen(id, health);
       if (sumpVersions.get(id) !== was) storeChanged?.();
     },
     children: childReports && {
@@ -1209,6 +1247,34 @@ app.whenReady().then(() => {
   // saved here (the window never reads files); a run's steps through the
   // store's and provisioning's own handlers, its streams and events through
   // the Sump's session.
+  // Updates from published releases (FEAT-000102, br-BUILD-000011): checked
+  // at start and daily in a packaged app (or with CORRELATE_RELEASES_URL),
+  // on demand from Help > Check for Updates…; nothing downloaded unconfirmed.
+  const updates = new Updates({
+    appVersion: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    downloads: () => {
+      try {
+        return app.getPath("downloads");
+      } catch {
+        return app.getPath("home");
+      }
+    },
+    opener: {
+      openPath: (file) => shell.openPath(file),
+      showItemInFolder: (file) => shell.showItemInFolder(file),
+    },
+    changed: (state) => broadcast(UPDATE_CHANGED_EVENT, state),
+    // Another release address only outside a packaged app (tests, development).
+    ...(process.env.CORRELATE_RELEASES_URL && !app.isPackaged
+      ? { url: process.env.CORRELATE_RELEASES_URL }
+      : {}),
+    log: (text) => console.warn(text),
+  });
+  registerUpdateIpc(ipcMain, updates);
+  if (app.isPackaged || process.env.CORRELATE_RELEASES_URL) updates.start();
+
   registerSetupIpc(ipcMain, {
     invoke: async (channel, event, message) => {
       const handler = appHandlers.get(channel);

@@ -236,3 +236,60 @@ describe("TEST-000392-sJpO9KMY: Upgrade… over SSH", () => {
     expect(h.commands).toEqual([]);
   });
 });
+
+describe("FEAT-000102-sJpO9KMY: an upgrade announced, never a downgrade", () => {
+  it("announces the upgrade to the Sump once the image is there, before it stops", async () => {
+    const h = scriptedHost();
+    const s = remoteSump();
+    const calls: { method: string; path: string; body?: unknown; at: number }[] = [];
+    const paused: unknown[] = [];
+    const ctx = {
+      ...context(h.shell),
+      env: { CORRELATE_USER: "alice" },
+      sumpCall: async (m: { method: string; path: string; body?: unknown }) => {
+        calls.push({ ...m, at: h.commands.length });
+        return { ok: true as const, value: { ok: true } };
+      },
+    };
+    const r = await upgradeRemote(ctx, s.id, { paused: (n) => paused.push(n), noticeWaitMs: 0 });
+    expect(r.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ method: "POST", path: "/upgrade/notice" });
+    expect(calls[0]?.body).toEqual({ to: "0.1.0", by: "alice" });
+    // After the image is on the host, before the compose file changes.
+    const image = h.commands.findIndex((c) => c.startsWith("docker image inspect"));
+    const write = h.commands.findIndex((c) => c.startsWith("cat > "));
+    expect(calls[0]?.at).toBeGreaterThan(image);
+    expect(calls[0]?.at).toBeLessThanOrEqual(write);
+    // This app's views paused, then going on.
+    expect(paused).toHaveLength(2);
+    expect(paused[0]).toMatchObject({ to: "0.1.0" });
+    expect(paused[1]).toBeNull();
+  });
+
+  it("withdraws the notice when the upgrade fails, and upgrades a Sump without the route all the same", async () => {
+    const failing = scriptedHost({ healthy: false });
+    const s = remoteSump();
+    const methods: string[] = [];
+    const ctx = {
+      ...context(failing.shell),
+      sumpCall: async (m: { method: string }) => {
+        methods.push(m.method);
+        return { ok: false as const, error: { kind: "http" as const, message: "404 Not Found" } };
+      },
+    };
+    expect((await upgradeRemote(ctx as never, s.id)).ok).toBe(false);
+    expect(methods).toEqual(["POST", "DELETE"]);
+    const old = scriptedHost();
+    expect(
+      (await upgradeRemote({ ...ctx, connect: async () => old.shell } as never, s.id)).ok,
+    ).toBe(true);
+  });
+
+  it("does not offer Upgrade… to a Sump newer than the app", () => {
+    const state = upgradeState({ kind: "remote" }, "0.2.0", "0.1.0");
+    expect(state?.needsUpgrade).toBe(false);
+    expect(state?.cannotUpgrade).toMatch(/newer than this app \(0\.1\.0\): update the app/);
+    expect(upgradeState({ kind: "remote" }, "0.0.9", "0.1.0")?.cannotUpgrade).toBeUndefined();
+  });
+});

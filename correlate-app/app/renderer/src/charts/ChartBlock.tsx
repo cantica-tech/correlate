@@ -308,7 +308,15 @@ export function ChartBlock({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` asks for a read.
   useEffect(() => {
     void read();
-    const timer = setInterval(() => void read(), CHARTS_EVERY_MS);
+    // One read at a time: calls to a Sump being upgraded wait (FEAT-000102-sJpO9KMY).
+    let reading = false;
+    const timer = setInterval(() => {
+      if (reading) return;
+      reading = true;
+      void read().finally(() => {
+        reading = false;
+      });
+    }, CHARTS_EVERY_MS);
     return () => clearInterval(timer);
   }, [read, version]);
 

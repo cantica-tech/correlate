@@ -52,7 +52,7 @@ from sump_plugin_ssh.children import (
     child_view,
     stored_record,
 )
-from sump_plugin_ssh.collect import Collection, HostReader
+from sump_plugin_ssh.collect import Collection, HostReader, redis_stored_tail
 from sump_plugin_ssh.datasource import DockerHostDataSource
 from sump_plugin_ssh.host import SCRIPT, helper_name, helper_removal, self_reader_args
 from sump_plugin_ssh.identity import SumpIdentity, ensure_identity
@@ -887,8 +887,14 @@ class SumpPluginSSH:
             if adapter is None:
                 logger.warning("collection: no record store; nothing will be collected")
                 await asyncio.Event().wait()
+            # Catch up on what was written while the Sump was down, read from
+            # the record store when the adapter has one (FEAT-000102-sJpO9KMY).
+            redis = getattr(adapter, "redis", None)
             collection = Collection(
-                adapter.ingest, self.transport_for, host_reader=self.host_reader
+                adapter.ingest,
+                self.transport_for,
+                host_reader=self.host_reader,
+                stored_tail=redis_stored_tail(redis) if redis is not None else None,
             )
             self.collection = collection
             try:

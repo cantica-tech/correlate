@@ -871,3 +871,17 @@
   cursor: pointer;
   text-decoration: underline dotted;
 }
+
+/* A Sump being upgraded: its views paused until it answers again (FEAT-000102-sJpO9KMY). */
+.sump-paused {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+}
+
+/* A release's notes in Check for Updates… (FEAT-000102-sJpO9KMY). */
+.update-notes {
+  max-height: 14em;
+  overflow: auto;
+  white-space: pre-wrap;
+}

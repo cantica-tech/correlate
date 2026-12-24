@@ -44,6 +44,8 @@ import type {
   SidebarLayout,
   SidebarTarget,
   ThemeMode,
+  UpdateState,
+  UpgradeNotice,
   WorkspaceView,
 } from "./bridge.js";
 import { DelayDialog } from "./DelayDialog.js";
@@ -60,6 +62,7 @@ import { EmptyView, TabStrip } from "./TabStrip.js";
 import { TemplatesDialog } from "./TemplatesDialog.js";
 import { forgetTab, TabMemoryProvider } from "./tabMemory.js";
 import { recordingBlock, stepTab } from "./tabs.js";
+import { UpdateDialog } from "./UpdateDialog.js";
 
 /** The splitter's bounds, as the main process checks them. */
 const MIN_WIDTH = 120;
@@ -111,6 +114,35 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   }, [bridge, detached]);
   /** Sump Templates… (REQ-000115-sJpO9KMY). */
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  /** The update state and Check for Updates… (FEAT-000102-sJpO9KMY). */
+  const [update, setUpdate] = useState<UpdateState | null>(null);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  useEffect(() => {
+    if (detached || !bridge.update) return;
+    let on = true;
+    void bridge.update.state().then((s) => on && setUpdate(s));
+    const stop = bridge.update.onChanged(setUpdate);
+    return () => {
+      on = false;
+      stop();
+    };
+  }, [bridge, detached]);
+  /** The window's Sump, and the Sumps being upgraded: its views paused (FEAT-000102-sJpO9KMY). */
+  const [windowSump, setWindowSump] = useState<{ id: string; name: string } | null>(null);
+  const [upgrades, setUpgrades] = useState<Record<string, UpgradeNotice>>({});
+  useEffect(() => {
+    let on = true;
+    void bridge.sump.active().then((s) => on && setWindowSump(s));
+    const stopActive = bridge.sump.onActive?.((s) => setWindowSump(s)) ?? (() => {});
+    void bridge.upgrades?.get().then((u) => on && setUpgrades(u));
+    const stopUpgrades = bridge.upgrades?.onChanged(setUpgrades) ?? (() => {});
+    return () => {
+      on = false;
+      stopActive();
+      stopUpgrades();
+    };
+  }, [bridge]);
+  const paused = windowSump ? upgrades[windowSump.id] : undefined;
   /** The Setup Wizard: closed, empty, or filled from a script (REQ-000128-sJpO9KMY). */
   const [setup, setSetup] = useState<
     false | { script: SetupScript; ask: string[]; notes: string[] } | null
@@ -783,6 +815,10 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "sump-templates") return setTemplatesOpen(true);
       if (name === "setup-wizard") return setSetup(null);
       if (name === "run-setup-script") return void runSetupScript();
+      if (name === "check-updates") {
+        setUpdateOpen(true);
+        return void bridge.update?.check();
+      }
       // Ctrl+W closes the active tab, and the window only with no tab left (design section 6).
       if (name === "close" && activeKeyRef.current) return void closeTab(activeKeyRef.current);
       void bridge.menu.action(name);
@@ -953,6 +989,11 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
               onClose={(key) => void closeTab(key)}
             />
           ) : null}
+          {paused && windowSump && !analysis ? (
+            <div id="sump-paused" className="sump-paused" role="status">
+              {`Paused: ${windowSump.name} is being upgraded to ${paused.to} by ${paused.by}. The views go on when it answers again, nothing missed.`}
+            </div>
+          ) : null}
           {!tabbed ? (
             chart
           ) : !activeTab ? (
@@ -1102,6 +1143,14 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         onClose={() => setNewSump(false)}
         onAdded={streamsChanged}
       />
+      {bridge.update && update ? (
+        <UpdateDialog
+          update={bridge.update}
+          state={update}
+          open={updateOpen}
+          onClose={() => setUpdateOpen(false)}
+        />
+      ) : null}
       <SetupWizard
         bridge={bridge}
         open={setup !== false}
@@ -1152,6 +1201,11 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
           name === "promote-data-stream" ? setPromoting(true) : action(name)
         }
         streamsVersion={streamsVersion}
+        update={
+          update && (update.status === "available" || update.status === "downloaded")
+            ? { label: `Update to ${update.release.version}`, run: () => setUpdateOpen(true) }
+            : undefined
+        }
         persistent={captureArmed ? "capture mode ✂️" : liveStatus}
         blink={captureArmed}
         mode={analysis ? "analysis" : "live"}

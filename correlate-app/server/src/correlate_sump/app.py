@@ -18,7 +18,11 @@ same guard for every route. The owner manages users' keys under `/users`;
 any user reads how many use the Sump (`GET /users/summary`) and leaves it
 (`DELETE /users/me`, br-SUMP-000013-sJpO9KMY). A private Sump is joined
 with its access key without a session (`POST /join`), and its owner replaces
-that key (`POST /access-key`, br-SUMP-000014-sJpO9KMY). The Sump
+that key (`POST /access-key`, br-SUMP-000014-sJpO9KMY). A user upgrading
+the Sump says so first (`POST /upgrade/notice`, `{"to", "by"}`) and may take
+it back (`DELETE /upgrade/notice`); while the notice stands and this Sump is
+not yet at `to`, `GET /health` carries it as `upgrading`, so other users'
+apps show the Sump paused (FEAT-000102-sJpO9KMY). The Sump
 also listens on 127.0.0.1 only (br-SUMP-000009-sJpO9KMY).
 
 Written fresh rather than ported: correlator's `app.py` also carried
@@ -30,18 +34,19 @@ discovery comes first.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import redis.asyncio as redis
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -158,6 +163,47 @@ class JoinRequest(BaseModel):
     user: str
     public_key: str
     access_key: str
+
+
+#: The Redis key of a standing upgrade notice (FEAT-000102-sJpO9KMY).
+UPGRADE_KEY = "sump:upgrading"
+
+#: How long an upgrade notice stands, in seconds, should the upgrade never
+#: finish nor be taken back (FEAT-000102-sJpO9KMY).
+UPGRADE_NOTICE_SECONDS = 1200
+
+
+class UpgradeNotice(BaseModel):
+    """An upgrade about to start (FEAT-000102-sJpO9KMY): the version the Sump
+    goes to (`1.2.3`, a pre-release suffix allowed) and who upgrades it."""
+
+    to: str = Field(min_length=1, pattern=r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+    by: str = Field(min_length=1)
+
+
+async def read_upgrade_notice(redis_client: Any) -> dict[str, Any] | None:
+    """The standing upgrade notice (`to`, `by`, `since`), or None when there is
+    none or it cannot be read (FEAT-000102-sJpO9KMY)."""
+    raw = await redis_client.get(UPGRADE_KEY)
+    if raw is None:
+        return None
+    try:
+        notice = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    return notice if isinstance(notice, dict) else None
+
+
+async def clear_finished_upgrade(redis_client: Any) -> dict[str, Any] | None:
+    """The standing upgrade notice while this Sump is not yet at its `to`;
+    one whose `to` is this Sump's version is done, so deleted, and None
+    answered (FEAT-000102-sJpO9KMY)."""
+    notice = await read_upgrade_notice(redis_client)
+    if notice is not None and notice.get("to") == __version__:
+        await redis_client.delete(UPGRADE_KEY)
+        logger.info("upgrade to %s done", __version__)
+        return None
+    return notice
 
 
 def bearer_token(scope: Scope) -> str | None:
@@ -294,6 +340,11 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         # Discover plugins first, then let each add its routes; a clash with a
         # core route or another plugin's stops startup (br-PLUGIN-000004).
+        try:
+            # An upgrade to this version is done (FEAT-000102-sJpO9KMY).
+            await clear_finished_upgrade(redis_client)
+        except Exception as exc:  # noqa: BLE001 -- never stops the Sump starting
+            logger.warning("upgrade notice unread at startup: %s", exc)
         loaded = await plugin_manager.discover()
         plugin_manager.contribute_routes(app)
         logger.info("plugins loaded: %s", ", ".join(loaded) or "none")
@@ -338,18 +389,46 @@ def create_app(
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
-        """The Sump's version, whether Redis answers, and its identity
-        (`id`, br-PROJ-000008-sJpO9KMY) when it has one."""
+        """The Sump's version, whether Redis answers, its identity (`id`,
+        br-PROJ-000008-sJpO9KMY) when it has one, and the standing upgrade
+        notice (`upgrading`: `to`, `by`, `since`) while this Sump is not yet
+        at its `to` (FEAT-000102-sJpO9KMY)."""
         try:
             redis_up = bool(await redis_client.ping())
         except Exception:  # any failure to reach Redis means "down", not an error page
             redis_up = False
         answer: dict[str, Any] = {"status": "ok", "version": __version__, "redis": redis_up}
+        if redis_up:
+            try:
+                notice = await clear_finished_upgrade(redis_client)
+            except Exception as exc:  # noqa: BLE001 -- the notice never breaks /health
+                logger.warning("upgrade notice unread: %s", exc)
+                notice = None
+            if notice is not None:
+                answer["upgrading"] = {k: notice.get(k) for k in ("to", "by", "since")}
         if not identity and (made := sump_identity(data_dir_from_env(env))):
             identity.append(made)
         if identity:
             answer["id"] = identity[0]
         return answer
+
+    @app.post("/upgrade/notice")
+    async def upgrade_notice(body: UpgradeNotice) -> dict[str, bool]:
+        """Say the Sump is about to be upgraded to `to` by `by`
+        (FEAT-000102-sJpO9KMY): `GET /health` carries it for
+        `UPGRADE_NOTICE_SECONDS` at most, so other users' apps pause."""
+        notice = {"to": body.to, "by": body.by, "since": datetime.now(UTC).isoformat()}
+        await redis_client.set(UPGRADE_KEY, json.dumps(notice), ex=UPGRADE_NOTICE_SECONDS)
+        logger.info("upgrade to %s announced by %s", body.to, body.by)
+        return {"ok": True}
+
+    @app.delete("/upgrade/notice")
+    async def withdraw_upgrade_notice() -> dict[str, bool]:
+        """Take the upgrade notice back (FEAT-000102-sJpO9KMY): the upgrade
+        failed or was given up."""
+        await redis_client.delete(UPGRADE_KEY)
+        logger.info("upgrade notice withdrawn")
+        return {"ok": True}
 
     @app.post("/session/challenge")
     async def challenge(body: ChallengeRequest) -> dict[str, Any]:

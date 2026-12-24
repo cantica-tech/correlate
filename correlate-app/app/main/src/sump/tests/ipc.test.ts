@@ -95,3 +95,37 @@ describe("configured Sumps", () => {
     expect(() => configuredSumps({ CORRELATE_SUMP_URL: "not a url" })).toThrow();
   });
 });
+
+describe("FEAT-000102-sJpO9KMY: a call to a Sump being upgraded", () => {
+  it("waits until the upgrade is over, then goes through", async () => {
+    let asked = 0;
+    server = await serve((_req, res) => {
+      asked++;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("{}");
+    });
+    let resume: () => void = () => {};
+    const over = new Promise<void>((done) => {
+      resume = done;
+    });
+    const held: string[] = [];
+    const reply = handleSumpRequest(
+      { sump: "test", method: "GET", path: "/records" },
+      only(server.sump),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (sump) => {
+        held.push(sump);
+        return over;
+      },
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(held).toEqual(["test"]);
+    expect(asked).toBe(0);
+    resume();
+    expect(await reply).toEqual({ ok: true, value: {} });
+    expect(asked).toBe(1);
+  });
+});

@@ -90,6 +90,8 @@ export interface StatusBarProps {
    * cannot be done (or null), and the action.
    */
   adopt?: { label: string; disabled: string | null; run: () => void };
+  /** A newer published release (FEAT-000102-sJpO9KMY): "Update to 0.1.10", opening Check for Updates…. */
+  update?: { label: string; run: () => void };
 }
 
 /** The status bar. */
@@ -107,6 +109,7 @@ export function StatusBar({
   onRecording,
   sumpLocked = null,
   adopt,
+  update,
 }: StatusBarProps) {
   const [visible, setVisible] = useState(true);
   const [history, setHistory] = useState<Notice[]>([]);
@@ -308,6 +311,17 @@ export function StatusBar({
           {recordingText(recording)}
         </span>
       )}
+      {update ? (
+        <button
+          type="button"
+          id="status-bar-update"
+          className="status-bar-link"
+          title="A newer release is published: see it in Check for Updates…"
+          onClick={update.run}
+        >
+          {update.label}
+        </button>
+      ) : null}
       <span
         id="app-status-bar-text"
         className={blink && persistent ? "status-bar-blink" : undefined}

@@ -78,6 +78,12 @@ export { runCommand } from "./provision/runner.js";
 export { connectSsh } from "./provision/ssh.js";
 export { SumpVersions, upgradeRemote, upgradeState } from "./provision/upgrade.js";
 export {
+  noticeText,
+  SUMP_UPGRADES_CHANNEL,
+  SUMP_UPGRADES_EVENT,
+  SumpUpgrades,
+} from "./provision/upgrading.js";
+export {
   diskDeps,
   markerDeps,
   RECORDING_CHANGED_EVENT,
@@ -117,6 +123,8 @@ export { login } from "./sump/login.js";
 export { registerTemplatesIpc, templateApplier } from "./templates/ipc.js";
 export { TEMPLATES_FILE, TemplateStore } from "./templates/store.js";
 export { defaultSettingsPath, registerThemeIpc, Settings } from "./theme.js";
+export { registerUpdateIpc, UPDATE_CHANGED_EVENT } from "./update/ipc.js";
+export { Updates } from "./update/updates.js";
 export { registerVaultIpc, VAULT_CHANNELS } from "./vault/ipc.js";
 export { ActiveSumps, Forwards, HealthProbe, Lifecycle, SessionTokens };
 

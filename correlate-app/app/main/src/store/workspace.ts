@@ -772,7 +772,8 @@ export class Workspace {
       ...(live?.version !== undefined ? { version: live.version } : {}),
       ...(live?.needsUpgrade ? { needsUpgrade: true } : {}),
       ...(live?.cannotUpgrade ? { cannotUpgrade: live.cannotUpgrade } : {}),
-      ...(this.busy.get(s.id) ? { busy: this.busy.get(s.id) } : {}),
+      // Busy on this run, or being upgraded by any user (FEAT-000102-sJpO9KMY).
+      ...((this.busy.get(s.id) ?? live?.busy) ? { busy: this.busy.get(s.id) ?? live?.busy } : {}),
     };
   }
 

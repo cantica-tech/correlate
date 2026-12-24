@@ -71,7 +71,15 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` asks for a refresh.
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => void refresh(), STREAMS_EVERY_MS);
+    // One refresh at a time: calls to a Sump being upgraded wait (FEAT-000102-sJpO9KMY).
+    let refreshing = false;
+    const timer = setInterval(() => {
+      if (refreshing) return;
+      refreshing = true;
+      void Promise.resolve(refresh()).finally(() => {
+        refreshing = false;
+      });
+    }, STREAMS_EVERY_MS);
     return () => clearInterval(timer);
   }, [refresh, version]);
 

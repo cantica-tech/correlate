@@ -2,7 +2,10 @@
  * br-CONN-000008-sJpO9KMY (REQ-000007-sJpO9KMY Requirement 3): only the Sump
  * client talks to a Sump. This suite fails if any other app source opens a
  * connection, if the renderer's Content Security Policy lets it connect, or
- * if the preload bridge exposes more than the one Sump call.
+ * if the preload bridge exposes more than the one Sump call. The one other
+ * module allowed to connect is the update check (as narrowed for
+ * FEAT-000102-sJpO9KMY), and only to GitHub over HTTPS
+ * (`main/src/update/tests/updates.test.ts` checks that).
  */
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -15,9 +18,13 @@ const APP = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 /** The one folder allowed to open connections: the Sump client. */
 const CLIENT = path.join("main", "src", "sump");
 
+/** The update check: the one other module that connects, to GitHub's releases only. */
+const UPDATES = path.join("main", "src", "update", "updates.ts");
+
 /** Ways to open a connection, each with the name the check reports. */
 const NETWORK: [RegExp, string][] = [
   [/\bfetch\s*\(/, "fetch"],
+  [/\bglobalThis\.fetch\b/, "fetch"],
   [/\bXMLHttpRequest\b/, "XMLHttpRequest"],
   [/\bEventSource\b/, "EventSource"],
   [/\bWebSocket\b/, "WebSocket"],
@@ -70,7 +77,7 @@ describe("br-CONN-000008-sJpO9KMY: only the Sump client talks to a Sump", () => 
 
   it("finds no connection outside the Sump client", () => {
     const offenders = sources()
-      .filter((file) => !file.startsWith(CLIENT + path.sep))
+      .filter((file) => !file.startsWith(CLIENT + path.sep) && file !== UPDATES)
       .flatMap((file) =>
         networkUses(readFileSync(path.join(APP, file), "utf8")).map((use) => `${file}: ${use}`),
       );
@@ -146,6 +153,8 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       };
     };
     expect(Object.keys(api)).toEqual([
+      "update",
+      "upgrades",
       "theme",
       "sump",
       "setup",

@@ -255,6 +255,51 @@ export type SetupOpenAnswer =
   | { ok: true; file: string; script: SetupScript; ask: string[]; notes: string[] }
   | { ok: false; cancelled?: true; problems: string[] };
 
+/** A release newer than the app (FEAT-000102-sJpO9KMY), as `main/src/update/release.ts` reads it. */
+export interface NewerRelease {
+  version: string;
+  notes: string;
+  page: string;
+  installer: { name: string; url: string; size: number; sha256: string } | null;
+}
+
+/** What the app knows of updates, as `main/src/update/updates.ts` keeps it. */
+export type UpdateState =
+  | { status: "idle" | "checking" | "current"; appVersion: string }
+  | { status: "available"; appVersion: string; release: NewerRelease }
+  | {
+      status: "downloading";
+      appVersion: string;
+      release: NewerRelease;
+      received: number;
+      total: number;
+    }
+  | { status: "downloaded"; appVersion: string; release: NewerRelease; file: string }
+  | { status: "failed"; appVersion: string; message: string; release?: NewerRelease };
+
+/** Updates from published releases (FEAT-000102-sJpO9KMY, br-BUILD-000011-sJpO9KMY). */
+export interface UpdateBridge {
+  state(): Promise<UpdateState>;
+  check(): Promise<UpdateState>;
+  /** Download, check and open the installer: only after the user confirmed. */
+  download(): Promise<UpdateState>;
+  open(): Promise<UpdateState>;
+  onChanged(listener: (state: UpdateState) => void): () => void;
+}
+
+/** A Sump's upgrade under way (FEAT-000102-sJpO9KMY). */
+export interface UpgradeNotice {
+  to: string;
+  by: string;
+  since: string;
+}
+
+/** The Sumps being upgraded, by Sump ID. */
+export interface UpgradesBridge {
+  get(): Promise<Record<string, UpgradeNotice>>;
+  onChanged(listener: (upgrades: Record<string, UpgradeNotice>) => void): () => void;
+}
+
 /** The setup wizard's calls (REQ-000128-sJpO9KMY). */
 export interface SetupBridge {
   open(): Promise<SetupOpenAnswer>;
@@ -677,6 +722,10 @@ export interface ShellBridge {
   templates?: TemplatesBridge;
   /** The setup wizard and its scripts (REQ-000128-sJpO9KMY). */
   setup?: SetupBridge;
+  /** Updates from published releases (FEAT-000102-sJpO9KMY). */
+  update?: UpdateBridge;
+  /** Sumps being upgraded, their views paused (FEAT-000102-sJpO9KMY). */
+  upgrades?: UpgradesBridge;
   /** The key vault's passphrase (BUG-000104-sJpO9KMY). */
   vault?: VaultBridge;
   menu: {
