@@ -82,6 +82,7 @@ const {
   probeSump,
   registerSeriesIpc,
   registerProvisionIpc,
+  registerSetupIpc,
   registerTemplatesIpc,
   registerVaultIpc,
   TEMPLATES_FILE,
@@ -684,7 +685,17 @@ app.whenReady().then(() => {
       return app.getPath("home");
     }
   };
-  registerStoreIpc(ipcMain, workspace, openFiles, {
+  // The store's and provisioning's handlers, kept as well as registered, so
+  // the setup wizard runs its steps through them, as the dialogs do
+  // (REQ-000128, FR-000399).
+  const appHandlers = new Map();
+  const keptIpc = {
+    handle: (channel, listener) => {
+      appHandlers.set(channel, listener);
+      ipcMain.handle(channel, listener);
+    },
+  };
+  registerStoreIpc(keptIpc, workspace, openFiles, {
     fileOps,
     // Show in Finder / Explorer / Files (FR-000396).
     reveal: (file) => shell.showItemInFolder(file),
@@ -1146,7 +1157,7 @@ app.whenReady().then(() => {
   };
   registerTemplatesIpc(ipcMain, templatesCtx);
   // The New Sump dialog's file choosers (REQ-058): an SSH key, or a Sump image file.
-  registerProvisionIpc(ipcMain, remoteCtx, {
+  registerProvisionIpc(keptIpc, remoteCtx, {
     applyTemplate: templateApplier(templatesCtx),
     learnIdentity: async (id) => {
       const r = await remoteCtx.sumpCall({
@@ -1193,6 +1204,53 @@ app.whenReady().then(() => {
         storeChanged();
       },
     },
+  });
+  // The setup wizard and its scripts (REQ-000128): a script chosen, read and
+  // saved here (the window never reads files); a run's steps through the
+  // store's and provisioning's own handlers, its streams and events through
+  // the Sump's session.
+  registerSetupIpc(ipcMain, {
+    invoke: async (channel, event, message) => {
+      const handler = appHandlers.get(channel);
+      if (!handler) return { ok: false, message: `No ${channel} here.` };
+      return handler(event, message);
+    },
+    call: remoteCtx.sumpCall,
+    projectNames: () => projectStore.store.names(),
+    templates: () => {
+      const listed = templatesCtx.store.list();
+      return listed.ok ? listed.value : [];
+    },
+    chooseOpen: async (event) => {
+      const options = {
+        title: "Run Setup Script",
+        properties: ["openFile"],
+        filters: [{ name: "Setup script", extensions: ["yaml", "yml"] }],
+      };
+      const window = windowOfEvent(event);
+      const r = window
+        ? await dialog.showOpenDialog(window, options)
+        : await dialog.showOpenDialog(options);
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+    chooseSave: async (event, suggested) => {
+      const options = {
+        title: "Save as Setup Script",
+        defaultPath: path.join(app.getPath("documents"), suggested),
+        filters: [{ name: "Setup script", extensions: ["yaml", "yml"] }],
+      };
+      const window = windowOfEvent(event);
+      const r = window
+        ? await dialog.showSaveDialog(window, options)
+        : await dialog.showSaveDialog(options);
+      return r.canceled || !r.filePath ? null : r.filePath;
+    },
+    readFile: (file) => require("node:fs").readFileSync(file, "utf8"),
+    writeFile: (file, text) => writeAtomic(file, text),
+    fileExists: (file) => require("node:fs").existsSync(file),
+    expandPath: (file) =>
+      file === "~" || file.startsWith("~/") ? path.join(app.getPath("home"), file.slice(1)) : file,
+    log: (line) => console.log(line),
   });
   // Create Sub-Sump on This Host… (FR-000324): the window's Sump creates a
   // sub-Sump for a stream, after the user's consent; it joins the catalog and

@@ -30,6 +30,8 @@ describe("REQ-000023-sJpO9KMY: the menus", () => {
     expect(MENUS.map((m) => m.label)).toEqual(["File", "Edit", "View", "Window", "Help"]);
     expect(items.map((i) => i.label)).toEqual([
       "New Project",
+      "Setup Wizard…",
+      "Run Setup Script…",
       "Load Project…",
       "Save Project",
       "Import Project…",

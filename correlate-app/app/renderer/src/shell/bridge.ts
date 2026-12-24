@@ -197,6 +197,76 @@ export type TemplateChange = Partial<
 /** A templates call's answer: done, or why not. */
 export type TemplateAnswer<T> = { ok: true; value: T } | { ok: false; message: string };
 
+/** Where a setup script's Sump comes from (REQ-000128-sJpO9KMY). */
+export type SetupWhere = "local" | "remote" | "join";
+
+/** A setup script's Sump, as `main/src/setup/script.ts` has it. */
+export interface SetupSump {
+  where: SetupWhere;
+  name?: string;
+  /** `host` or `user@host`. */
+  target?: string;
+  sshPort: number;
+  sumpPort: number;
+  /** The key's file; none: the app's own key. */
+  keyFile?: string;
+  image: ImageChoice;
+  private: boolean;
+  fluentPort?: number;
+  template?: string;
+}
+
+/** A setup script (FEAT-000101-sJpO9KMY): no secret in it. */
+export interface SetupScript {
+  project: string;
+  sump: SetupSump;
+  selfFollowed: TemplateFollowed | null;
+  streams: TemplateStream[];
+  events: TemplateEvent[];
+}
+
+/** The secrets a run is given, never written anywhere. */
+export interface SetupSecrets {
+  accessKey?: string;
+  apiKeys?: Record<number, string>;
+}
+
+/** A setup step, as the run reports it. */
+export interface SetupStep {
+  key: string;
+  label: string;
+  state: "waiting" | "running" | "done" | "failed";
+  reason?: string;
+}
+
+/** What a run answers. */
+export type SetupRunAnswer =
+  | {
+      ok: true;
+      end: "done" | "failed" | "stopped";
+      steps: SetupStep[];
+      /** A new private Sump's access key, shown this once. */
+      accessKey?: string;
+    }
+  | { ok: false; problems: string[] };
+
+/** What Run Setup Script… answers. */
+export type SetupOpenAnswer =
+  | { ok: true; file: string; script: SetupScript; ask: string[]; notes: string[] }
+  | { ok: false; cancelled?: true; problems: string[] };
+
+/** The setup wizard's calls (REQ-000128-sJpO9KMY). */
+export interface SetupBridge {
+  open(): Promise<SetupOpenAnswer>;
+  save(request: {
+    script: SetupScript;
+  }): Promise<{ ok: true; file: string } | { ok: false; cancelled?: true; message: string }>;
+  run(request: { script: SetupScript; secrets: SetupSecrets }): Promise<SetupRunAnswer>;
+  resume(request: { script: SetupScript; secrets: SetupSecrets }): Promise<SetupRunAnswer>;
+  stop(): Promise<{ ok: boolean }>;
+  onProgress(listener: (steps: SetupStep[]) => void): () => void;
+}
+
 /** The key vault as the window sees it (BUG-000104-sJpO9KMY). */
 export interface VaultState {
   /** `none`: no vault yet (or none could be opened on this run). */
@@ -605,6 +675,8 @@ export interface LiveSettings {
 export interface ShellBridge {
   /** Sump templates (FEAT-000096-sJpO9KMY). */
   templates?: TemplatesBridge;
+  /** The setup wizard and its scripts (REQ-000128-sJpO9KMY). */
+  setup?: SetupBridge;
   /** The key vault's passphrase (BUG-000104-sJpO9KMY). */
   vault?: VaultBridge;
   menu: {

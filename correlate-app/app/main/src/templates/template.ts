@@ -76,15 +76,18 @@ export const EVENT_STATE_FIELDS = [
   "warnings",
 ] as const;
 
-function isPort(value: unknown): value is number {
+/** Whether `value` is a TCP port, 1-65535. */
+export function isPort(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65535;
 }
 
-function isText(value: unknown, max = 512): value is string {
+/** Whether `value` is non-blank text of at most `max` characters. */
+export function isText(value: unknown, max = 512): value is string {
   return typeof value === "string" && value.trim() !== "" && value.length <= max;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** Whether `value` is a plain object (not null, not a list). */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -93,7 +96,7 @@ function namesProblem(value: unknown): boolean {
 }
 
 /** Why `value` is not a followed set, or undefined. */
-function followedProblem(value: unknown): string | undefined {
+export function followedProblem(value: unknown): string | undefined {
   if (!isRecord(value)) return "followed must be an object";
   if (namesProblem(value.containers)) return "followed containers must be names";
   if (namesProblem(value.services)) return "followed services must be names";
@@ -113,7 +116,7 @@ export function imageProblem(value: unknown): string | undefined {
 }
 
 /** Why `value` is not a template's data stream, or undefined. */
-function streamProblem(value: unknown): string | undefined {
+export function templateStreamProblem(value: unknown): string | undefined {
   if (!isRecord(value)) return "a data stream must be an object";
   const followed = followedProblem(value.followed);
   if (followed) return followed;
@@ -132,7 +135,7 @@ function streamProblem(value: unknown): string | undefined {
 }
 
 /** Why `value` is not a template's event, or undefined. */
-function eventProblem(value: unknown): string | undefined {
+export function templateEventProblem(value: unknown): string | undefined {
   if (!isRecord(value)) return "an event must be an object";
   if (!isText(value.name, 256)) return "an event needs its name";
   if (!isText(value.stream, 512)) return "an event needs its data stream";
@@ -155,12 +158,12 @@ export function templateProblem(value: unknown): string | undefined {
   }
   if (!Array.isArray(value.streams)) return "a template's data streams must be a list";
   for (const s of value.streams) {
-    const problem = streamProblem(s);
+    const problem = templateStreamProblem(s);
     if (problem) return problem;
   }
   if (!Array.isArray(value.events)) return "a template's events must be a list";
   for (const e of value.events) {
-    const problem = eventProblem(e);
+    const problem = templateEventProblem(e);
     if (problem) return problem;
   }
   return undefined;

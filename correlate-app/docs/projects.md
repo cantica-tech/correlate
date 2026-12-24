@@ -110,6 +110,65 @@ Pause and Stop Recording, and the chart's ⏺ ⏸ ⏹) act on the active tab:
   tab doesn't either. Removing or editing the recording's own data stream
   asks first.
 
+## Setup wizard and setup scripts
+
+**File > Setup Wizard…** sets a new project up in one dialog, page by page:
+
+1. **Project**: its name, checked as New Project checks it.
+1. **Log Sump**: install one on a host over SSH, install one on this
+   computer (not offered when Docker is not used here), or join one running
+   on a host. A Sump template can fill the ports, the image, the data
+   streams and the events.
+1. **Data streams**: what the Sump's own stream follows, and the streams to
+   add, over SSH or from a log-sump, with the containers each follows.
+1. **Events**: those a template or a script brings. Add more with New
+   Event… once the project is set up.
+1. **Summary**: every step that will run, in order.
+
+**Set Up** runs the steps one at a time and shows each as waiting, running,
+done or failed. If a step fails, the setup stops there. The steps already
+done stay done, and nothing is undone. The wizard opens the failed step's
+page: correct it, go to the summary and press **Resume**. The setup goes on
+from that step and does not run the earlier steps again. Closing the wizard
+while a step runs asks first, then stops after that step.
+
+**Save as Setup Script…** (on the summary) writes the answers to a YAML file
+you can read, edit and keep. **File > Run Setup Script…** opens the wizard
+filled from a script. It opens on the first page that needs a value, or on
+the summary when none does. Nothing runs until you press Set Up.
+
+```yaml
+correlate-setup: 1
+project: Payments
+sump:
+  where: remote # remote, local or join
+  target: ops@payments-host
+  sshPort: 22
+  keyFile: ~/.ssh/payments_ed25519 # leave out to use the app's own key
+  sumpPort: 8765
+  image:
+    kind: default
+selfFollowed:
+  containers: [api]
+  services: []
+streams:
+  - kind: ssh
+    target: ops@db-host
+    port: 22
+    followed:
+      containers: [postgres]
+      services: []
+events: []
+```
+
+A setup script never holds a secret. A script with a key, passphrase,
+password, token, API key or access key in it is refused. When the setup
+runs, the wizard asks for what it needs: a log-sump's API key, or a private
+Sump's access key to join it. A script is checked whole before the wizard
+opens, and every problem is named. A script you leave the project's name or
+the host out of asks for them. If its key file is not on this computer, the
+wizard asks for it again.
+
 ## Import and export
 
 - **Export Project…** (Ctrl+Shift+S) writes the active project as a `.zip`:

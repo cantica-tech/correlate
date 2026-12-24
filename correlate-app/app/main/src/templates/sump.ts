@@ -42,7 +42,7 @@ export function refusal(reply: Extract<SumpReply, { ok: false }>): string {
 }
 
 /** A Sump's answer, or why there is none. */
-async function ask<T>(
+export async function ask<T>(
   call: SumpCall,
   sump: string,
   method: SumpRequestMessage["method"],
@@ -129,11 +129,13 @@ export interface Applied {
   failed: string[];
 }
 
-function anyFollowed(followed: TemplateFollowed): boolean {
+/** Whether `followed` names anything. */
+export function anyFollowed(followed: TemplateFollowed): boolean {
   return followed.containers.length + followed.services.length > 0;
 }
 
-const streamPath = (id: string) => `/streams/${encodeURIComponent(id)}`;
+/** A stream's path in the Sump's API. */
+export const streamPath = (id: string) => `/streams/${encodeURIComponent(id)}`;
 
 /**
  * Set template `template` up on Sump `sump` (decisions 4 and 5): each data

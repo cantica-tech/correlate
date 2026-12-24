@@ -38,6 +38,7 @@ import type {
   LiveSettings,
   OpenList,
   RecordingState,
+  SetupScript,
   ShellBridge,
   ShowAnswer,
   SidebarLayout,
@@ -52,6 +53,7 @@ import { PreferencesDialog } from "./PreferencesDialog.js";
 import { type EditedSump, EditSumpDialog } from "./projects/EditSumpDialog.js";
 import { UninstallSumpDialog } from "./projects/ProjectDialogs.js";
 import { type NodeAction, ProjectsArea } from "./projects/ProjectsArea.js";
+import { SetupWizard } from "./SetupWizard.js";
 import { Sidebar } from "./Sidebar.js";
 import { SumpLogTab } from "./SumpLogTab.js";
 import { EmptyView, TabStrip } from "./TabStrip.js";
@@ -109,6 +111,10 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   }, [bridge, detached]);
   /** Sump Templates… (REQ-000115-sJpO9KMY). */
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  /** The Setup Wizard: closed, empty, or filled from a script (REQ-000128-sJpO9KMY). */
+  const [setup, setSetup] = useState<
+    false | { script: SetupScript; ask: string[]; notes: string[] } | null
+  >(false);
   // Events (REQ-000046-sJpO9KMY): the form (creating, or the event edited),
   // the list, and a version bumped by each firing or save.
   const [eventForm, setEventForm] = useState<{ editing: SumpEvent | null } | null>(null);
@@ -288,6 +294,17 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       }),
     [bridge, takeShown],
   );
+  /**
+   * Run Setup Script… (FR-000400-sJpO9KMY): a script chosen and checked by the
+   * main process opens the wizard filled from it; a refused one says why.
+   */
+  const runSetupScript = useCallback(async () => {
+    const r = await bridge.setup?.open();
+    if (!r) return void bridge.status.add("Setup scripts are not available here");
+    if (r.ok) return setSetup({ script: r.script, ask: r.ask, notes: r.notes });
+    if (!r.cancelled)
+      void bridge.status.add(`The setup script is refused: ${r.problems.join("; ")}`);
+  }, [bridge]);
   /** Save the selected project (File > Save Project, Ctrl+S). */
   const saveSelected = useCallback(async () => {
     const view = await bridge.store?.get();
@@ -764,6 +781,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "export-metrics") return openExport();
       if (name === "ship-logs") return void shipLogs();
       if (name === "sump-templates") return setTemplatesOpen(true);
+      if (name === "setup-wizard") return setSetup(null);
+      if (name === "run-setup-script") return void runSetupScript();
       // Ctrl+W closes the active tab, and the window only with no tab left (design section 6).
       if (name === "close" && activeKeyRef.current) return void closeTab(activeKeyRef.current);
       void bridge.menu.action(name);
@@ -775,6 +794,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       bridge,
       saveSelected,
       importCttc,
+      runSetupScript,
       startRecording,
       pauseRecording,
       stopRecording,
@@ -1081,6 +1101,16 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         joining={newSump === "join"}
         onClose={() => setNewSump(false)}
         onAdded={streamsChanged}
+      />
+      <SetupWizard
+        bridge={bridge}
+        open={setup !== false}
+        from={setup || null}
+        onClose={() => {
+          setSetup(false);
+          streamsChanged();
+        }}
+        say={say}
       />
       <TemplatesDialog
         bridge={bridge}

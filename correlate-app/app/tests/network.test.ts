@@ -148,6 +148,7 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
     expect(Object.keys(api)).toEqual([
       "theme",
       "sump",
+      "setup",
       "templates",
       "vault",
       "sidebar",
@@ -194,6 +195,22 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["templates:save", { sump: "s1", name: "web" }],
       ["templates:update", { id: "tpl-1", change: { name: "api" } }],
       ["templates:delete", { id: "tpl-1" }],
+    ]);
+    // The setup wizard (REQ-000128-sJpO9KMY): only its own channels; a script is
+    // read and written by the main process, never by the window.
+    const setup = (exposed.correlate as { setup: Record<string, (m?: unknown) => unknown> }).setup;
+    expect(Object.keys(setup)).toEqual(["open", "save", "run", "resume", "stop", "onProgress"]);
+    await setup.open?.();
+    await setup.save?.({ script: {} });
+    await setup.run?.({ script: {}, secrets: {} });
+    await setup.resume?.({ script: {}, secrets: {} });
+    await setup.stop?.();
+    expect(invoked.splice(0)).toEqual([
+      ["setup:open"],
+      ["setup:save", { script: {} }],
+      ["setup:run", { script: {}, secrets: {} }],
+      ["setup:resume", { script: {}, secrets: {} }],
+      ["setup:stop"],
     ]);
     // The key vault's passphrase (BUG-000104-sJpO9KMY): its state, create and unlock;
     // the passphrase goes to the main process and nothing else is read back.

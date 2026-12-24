@@ -86,6 +86,7 @@ export {
 } from "./recording/ipc.js";
 export { RecordingSession } from "./recording/session.js";
 export { registerSeriesIpc } from "./series.js";
+export { registerSetupIpc } from "./setup/ipc.js";
 export {
   registerSidebarIpc,
   SIDEBAR_LAYOUT_EVENT,

@@ -62,6 +62,13 @@ const TEMPLATES_LIST_CHANNEL = "templates:list";
 const TEMPLATES_SAVE_CHANNEL = "templates:save";
 const TEMPLATES_UPDATE_CHANNEL = "templates:update";
 const TEMPLATES_DELETE_CHANNEL = "templates:delete";
+/** Must match the channels in `main/src/setup/ipc.ts`. */
+const SETUP_OPEN_CHANNEL = "setup:open";
+const SETUP_SAVE_CHANNEL = "setup:save";
+const SETUP_RUN_CHANNEL = "setup:run";
+const SETUP_RESUME_CHANNEL = "setup:resume";
+const SETUP_STOP_CHANNEL = "setup:stop";
+const SETUP_PROGRESS_CHANNEL = "setup:progress";
 /** Must match the channels in `main/src/vault/ipc.ts`. */
 const VAULT_STATE_CHANNEL = "vault:state";
 const VAULT_CREATE_CHANNEL = "vault:create";
@@ -249,6 +256,21 @@ contextBridge.exposeInMainWorld("correlate", {
     audit: () => ipcRenderer.invoke(AUDIT_CHANNEL),
     /** Send one request to a Sump; resolves to its reply, never rejects. */
     request: (message) => ipcRenderer.invoke(SUMP_REQUEST_CHANNEL, message),
+  },
+  /** The setup wizard and its scripts (REQ-000128-sJpO9KMY). */
+  setup: {
+    /** Run Setup Script…: a script chosen and checked, `{ ok, file, script, ask, notes }` or `{ ok: false, problems }`. */
+    open: () => ipcRenderer.invoke(SETUP_OPEN_CHANNEL),
+    /** Save as Setup Script…: `{ script }`, with no secret. */
+    save: (request) => ipcRenderer.invoke(SETUP_SAVE_CHANNEL, request),
+    /** Run a setup: `{ script, secrets }`; answers when it ends. */
+    run: (request) => ipcRenderer.invoke(SETUP_RUN_CHANNEL, request),
+    /** Resume it from the failed step: `{ script, secrets }`. */
+    resume: (request) => ipcRenderer.invoke(SETUP_RESUME_CHANNEL, request),
+    /** Stop it after the step running. */
+    stop: () => ipcRenderer.invoke(SETUP_STOP_CHANNEL),
+    /** Each step's change, as the list of steps. */
+    onProgress: (listener) => listen(SETUP_PROGRESS_CHANNEL, listener),
   },
   /** Sump templates (FEAT-000096-sJpO9KMY); each answers `{ ok, value }` or `{ ok: false, message }`. */
   templates: {

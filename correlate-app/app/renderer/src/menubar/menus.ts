@@ -40,6 +40,8 @@ export interface Menu {
  */
 export const PROJECT_ACTIONS: readonly string[] = [
   "new-project",
+  "setup-wizard",
+  "run-setup-script",
   "load-project",
   "save-project",
   "import-project",
@@ -63,6 +65,17 @@ export const MENUS: readonly Menu[] = [
         label: "New Project",
         icon: "new",
         title: "Start a correlation project",
+      },
+      {
+        action: "setup-wizard",
+        label: "Setup Wizard…",
+        title: "Set a new project up step by step: its log Sump, data streams and events",
+      },
+      {
+        action: "run-setup-script",
+        label: "Run Setup Script…",
+        title:
+          "Fill the Setup Wizard from a setup script (.yaml); nothing runs until you press Set Up",
       },
       {
         action: "load-project",
