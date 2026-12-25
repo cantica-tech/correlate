@@ -87,7 +87,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        # macos-15-intel: GitHub's arm64 macOS runners (macos-latest) often
+        # can't take a job for lack of capacity, and it is cancelled unrun
+        # (v0.1.11's first three runs). Both DMGs, arm64 and x64, are still
+        # built there; the packaged app started is the x64 one.
+        os: [macos-15-intel, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
