@@ -872,13 +872,15 @@ app.whenReady().then(() => {
       },
       // A Sump of a project upgraded on its host over SSH (FR-000391): its
       // version asked again at once.
-      upgradeTop: async (sump) => {
+      upgradeTop: async (sump, options) => {
         // Never back to an older version (FEAT-000102): a newer Sump waits for the app's update.
         const state = upgradeState(catalog?.get(sump), sumpVersions.get(sump), app.getVersion());
         if (state?.cannotUpgrade) return { ok: false, message: state.cannotUpgrade };
         const r = await upgradeRemote(remoteCtx, sump, {
           // This app's views on it pause too, until the new Sump answers (FEAT-000102).
           paused: (notice) => (notice ? sumpUpgrades.set(sump, notice) : sumpUpgrades.clear(sump)),
+          // The image from a file chosen in the confirmation (REQ-000130).
+          imageFile: options?.imageFile,
         });
         if (!r.ok) return { ok: false, message: `${r.step}: ${r.message}` };
         sumpVersions.forget(sump);

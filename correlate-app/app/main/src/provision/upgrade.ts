@@ -7,19 +7,29 @@
  * nothing else changed: its compose file keeps its ports, the Docker
  * socket's group and its data volume, only its `image:` line rewritten.
  * The image is on the host before anything changes there (pulled, or
- * streamed from this computer as at the install). If the new Sump does not
+ * streamed from this computer as at the install, or loaded from an image
+ * file the user chose, which must hold exactly the app's image,
+ * REQ-000130-sJpO9KMY). If the new Sump does not
  * come up healthy, the old compose file is put back and the Sump recreated
  * as it was; its data volume is never removed. The host reader containers
  * of the Sump containers replaced (named after each container's ID, and
  * outliving it) are removed once the Sump runs again.
  */
+import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { SumpEntry } from "../catalog/catalog.js";
 import { userName } from "../identity/identity.js";
 import { isNewer } from "../update/release.js";
 import { checkComposeLoopback, sumpImage } from "./local.js";
 import { hostReaders, type ManageResult, sshTargetOf } from "./manage.js";
-import { composeOf, findInstall, type RemoteContext, streamImageOverSsh } from "./remote.js";
+import {
+  checkImageChoice,
+  composeOf,
+  findInstall,
+  loadImageFile,
+  type RemoteContext,
+  streamImageOverSsh,
+} from "./remote.js";
 import { connectSsh, type RemoteShell, shellQuote } from "./ssh.js";
 import type { UpgradeNotice } from "./upgrading.js";
 
@@ -164,17 +174,37 @@ async function must(
  * failed upgrade withdraws it. Once the Sump took the notice, the upgrade
  * waits `NOTICE_WAIT_MS` so the apps on it hear it first. A Sump too old
  * for the notice is upgraded all the same, at once.
+ *
+ * With `hooks.imageFile` (REQ-000130-sJpO9KMY) the image comes from that
+ * file (`docker save` output, plain or gzipped), streamed over SSH into
+ * `docker load` on the host instead of pulled; the upgrade goes on only if
+ * the file held exactly the app's image, so nothing on the Sump changes
+ * otherwise.
  */
 export async function upgradeRemote(
   ctx: RemoteContext,
   id: string,
-  hooks: { paused?: (notice: UpgradeNotice | null) => void; noticeWaitMs?: number } = {},
+  hooks: {
+    /** Called with the notice once announced, and with null when the upgrade ends. */
+    paused?: (notice: UpgradeNotice | null) => void;
+    /** How long to wait once the Sump took the notice; `NOTICE_WAIT_MS` by default. */
+    noticeWaitMs?: number;
+    /** A local `.tar`/`.tar.gz` image file to load on the host instead of pulling. */
+    imageFile?: string;
+  } = {},
 ): Promise<ManageResult> {
   const log = ctx.logger ?? console;
   const entry = ctx.catalog?.get(id);
   if (!entry || entry.retiredAt !== undefined || entry.kind !== "remote")
     return { ok: false, step: "check", message: `no remote Sump ${id} installed here` };
   const image = sumpImage(ctx.env, ctx.appVersion);
+  if (hooks.imageFile !== undefined) {
+    try {
+      checkImageChoice({ kind: "file", path: hooks.imageFile }, existsSync);
+    } catch (error) {
+      return { ok: false, step: "check", message: (error as Error).message };
+    }
+  }
   let shell: RemoteShell;
   try {
     shell = await (ctx.connect ?? connectSsh)(sshTargetOf(ctx, entry));
@@ -202,6 +232,20 @@ export async function upgradeRemote(
     const after = withImage(original, image);
     checkComposeLoopback(after);
     // The image first: nothing changes on the host until it is there.
+    if (hooks.imageFile !== undefined) {
+      // From the chosen file, which must hold this app's image (REQ-000130-sJpO9KMY).
+      let loaded: string;
+      try {
+        loaded = await (ctx.loadImage ?? loadImageFile)(shell, hooks.imageFile);
+      } catch (error) {
+        throw new StepError("load the image file on the host", (error as Error).message);
+      }
+      if (loaded !== image)
+        throw new StepError(
+          "load the image file on the host",
+          `the file holds ${loaded}, not this app's image ${image}; choose the file of version ${ctx.appVersion}`,
+        );
+    }
     const quoted = shellQuote(image);
     const have = await shell.exec(
       `docker image inspect ${quoted} >/dev/null 2>&1 || docker pull ${quoted}`,

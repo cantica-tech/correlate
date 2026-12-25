@@ -163,8 +163,12 @@ interface Confirming {
   title: string;
   steps: string[];
   button: string;
-  /** Run once confirmed, with what was chosen for each sub-Sump listed (FR-000340-sJpO9KMY). */
-  run: (choices: Record<string, ChildChoice>) => Promise<void>;
+  /**
+   * Run once confirmed, with what was chosen for each sub-Sump listed
+   * (FR-000340-sJpO9KMY) and Upgrade…'s image file, if one was chosen
+   * (REQ-000130-sJpO9KMY).
+   */
+  run: (choices: Record<string, ChildChoice>, imageFile?: string) => Promise<void>;
   /** The row the focus goes back to on Cancel. */
   back: string;
   /**
@@ -174,6 +178,8 @@ interface Confirming {
   children?: { id: string; label: string; parent: string }[];
   /** The confirming button's look: red for what removes, blue otherwise (Upgrade…). */
   kind?: "danger" | "primary";
+  /** Upgrade…'s image choice: the registry's, or a local image file (REQ-000130-sJpO9KMY). */
+  image?: boolean;
 }
 
 /**
@@ -559,6 +565,8 @@ export function ProjectsArea({
    */
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const [confirming, setConfirming] = useState<Confirming | null>(null);
+  /** Upgrade…'s image file: null for the registry's, "" until one is chosen (REQ-000130-sJpO9KMY). */
+  const [imageFile, setImageFile] = useState<string | null>(null);
   /** A private Sump's new access key, shown once (FR-000376-sJpO9KMY). */
   const [newKey, setNewKey] = useState<{ label: string; key: string; back: string } | null>(null);
   const [failedSteps, setFailedSteps] = useState<FailedSteps | null>(null);
@@ -893,6 +901,7 @@ export function ProjectsArea({
   /** Open a confirmation; its sub-Sumps start with "Uninstall it too" chosen (FR-000340-sJpO9KMY). */
   const confirm = (c: Confirming) => {
     setChoices(Object.fromEntries((c.children ?? []).map((x) => [x.id, "uninstall" as const])));
+    setImageFile(null);
     setConfirming(c);
   };
   /** A parent's sub-Sumps, as a confirmation lists them (FR-000340-sJpO9KMY). */
@@ -1170,10 +1179,17 @@ export function ProjectsArea({
       ],
       button: `Upgrade ${sump.label}`,
       kind: "primary",
-      run: async () => {
+      image: true,
+      run: async (_choices, file) => {
         if (!store?.upgradeSump) return say("Upgrading a Sump is not available here.");
-        say(`Upgrading ${sump.label} on its host…`);
-        const answer = await store.upgradeSump(sump.id);
+        say(
+          file
+            ? `Upgrading ${sump.label} on its host from ${file}…`
+            : `Upgrading ${sump.label} on its host…`,
+        );
+        const answer = file
+          ? await store.upgradeSump(sump.id, file)
+          : await store.upgradeSump(sump.id);
         setView(answer.view);
         if (answer.message) say(answer.message);
         focusRow(`s:${panel.id}:${sump.id}`);
@@ -2421,6 +2437,13 @@ export function ProjectsArea({
         asked={confirming}
         choices={choices}
         onChoose={(child, choice) => setChoices((x) => ({ ...x, [child]: choice }))}
+        imageFile={imageFile}
+        onImageFile={setImageFile}
+        onBrowseImage={() =>
+          void bridge.sump.chooseFile?.("image").then((file) => {
+            if (file) setImageFile(file);
+          })
+        }
         onCancel={() => {
           const was = confirming;
           setConfirming(null);
@@ -2429,7 +2452,7 @@ export function ProjectsArea({
         onConfirm={() => {
           const was = confirming;
           setConfirming(null);
-          if (was) void was.run(choices);
+          if (was) void was.run(choices, was.image && imageFile ? imageFile : undefined);
         }}
       />
       <UseSumpDialog

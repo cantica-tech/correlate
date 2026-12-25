@@ -71,6 +71,13 @@ release is never offered.
   **Upgrade…** takes it to the app's version over SSH and keeps its records.
 - A Sump newer than the app is never taken back: its Upgrade… says to
   update the app first.
+- When the host cannot reach the registry, choose **From a local .tar or
+  .tar.gz image file** in Upgrade…'s confirmation, then **Browse…**. Each
+  release has the Sump's image file for each architecture
+  (`correlate-sump-<version>-linux-amd64.tar` or `-arm64.tar`), and
+  `docker save` output works too. The file is copied to the host over SSH
+  and loaded there. The upgrade goes on only if it holds exactly the app's
+  image; otherwise nothing on the Sump changes.
 
 While a Sump is being upgraded, few or no records are lost, and everyone
 using it sees it paused:

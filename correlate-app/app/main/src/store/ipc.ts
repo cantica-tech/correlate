@@ -480,7 +480,14 @@ export function registerStoreIpc(
     STORE_CHANNELS.upgradeSump,
     changeLater(async (m) => {
       if (!deps.uninstall) throw new Error("Upgrading a Sump is not available here.");
-      const r = await upgradeSump(workspace, text(field(m, "sump"), "A Sump"), deps.uninstall);
+      // An image file chosen in the confirmation (REQ-000130-sJpO9KMY), or the registry's.
+      const file = field(m, "imageFile");
+      const r = await upgradeSump(
+        workspace,
+        text(field(m, "sump"), "A Sump"),
+        deps.uninstall,
+        typeof file === "string" && file !== "" ? { imageFile: file } : {},
+      );
       return { ok: r.ok, message: r.message };
     }),
   );

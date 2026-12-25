@@ -448,7 +448,9 @@ contextBridge.exposeInMainWorld("correlate", {
     /** Upgrade… a sub-Sump through its parent (FR-000338). */
     upgradeChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.upgradeChild, { sump }),
     /** Upgrade… a Sump on its host over SSH, to the app's version (FR-000391). */
-    upgradeSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.upgradeSump, { sump }),
+    // `imageFile`: a local image file the upgrade loads instead of pulling (REQ-000130).
+    upgradeSump: (sump, imageFile) =>
+      ipcRenderer.invoke(STORE_CHANNELS.upgradeSump, { sump, imageFile }),
     /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339). */
     detachChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.detachChild, { sump }),
     /** The metric file explorer (REQ-000073): a folder made in the folder `row`. */

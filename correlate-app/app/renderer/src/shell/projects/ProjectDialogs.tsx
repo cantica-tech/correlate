@@ -19,22 +19,40 @@ export interface DeleteAsked {
   children?: { id: string; label: string; parent: string }[];
   /** The confirming button's look: red for what removes, blue otherwise (Update…). */
   kind?: "danger" | "primary";
+  /**
+   * Upgrade…'s image choice (REQ-000130-sJpO9KMY): this app's image pulled
+   * from its registry, or a local `.tar`/`.tar.gz` image file.
+   */
+  image?: boolean;
 }
 
-/** Delete Project… and Delete Log Sump…'s confirmation: its steps, then each sub-Sump's choice. */
+/**
+ * Delete Project… and Delete Log Sump…'s confirmation: its steps, then each
+ * sub-Sump's choice; Upgrade…'s, then where the image comes from.
+ */
 export function ConfirmDeleteDialog({
   asked,
   choices,
   onChoose,
   onCancel,
   onConfirm,
+  imageFile = null,
+  onImageFile,
+  onBrowseImage,
 }: {
   asked: DeleteAsked | null;
   choices: Record<string, ChildChoice>;
   onChoose: (child: string, choice: ChildChoice) => void;
   onCancel: () => void;
   onConfirm: () => void;
+  /** Upgrade…'s image file: null for the registry's, "" while none is chosen yet. */
+  imageFile?: string | null;
+  /** The image choice changed: null for the registry's, a path (or "") for a file. */
+  onImageFile?: (file: string | null) => void;
+  /** Browse… for an image file. */
+  onBrowseImage?: () => void;
 }) {
+  const fileMissing = asked?.image === true && imageFile === "";
   return (
     <Dialog
       id="dlg-confirm-delete"
@@ -46,7 +64,7 @@ export function ConfirmDeleteDialog({
           <Button autoFocus onClick={onCancel}>
             Cancel
           </Button>
-          <Button kind={asked?.kind ?? "danger"} onClick={onConfirm}>
+          <Button kind={asked?.kind ?? "danger"} disabled={fileMissing} onClick={onConfirm}>
             {asked?.button}
           </Button>
         </>
@@ -84,6 +102,45 @@ export function ConfirmDeleteDialog({
           </label>
         </fieldset>
       ))}
+      {asked?.image ? (
+        <fieldset className="pn-image-choice">
+          <legend>Image</legend>
+          <label className="ctl">
+            <input
+              type="radio"
+              name="upgrade-image"
+              value="registry"
+              checked={imageFile === null}
+              onChange={() => onImageFile?.(null)}
+            />
+            Pull this app's image from its registry
+          </label>
+          <label className="ctl">
+            <input
+              type="radio"
+              name="upgrade-image"
+              value="file"
+              checked={imageFile !== null}
+              onChange={() => onImageFile?.(imageFile ?? "")}
+            />
+            From a local .tar or .tar.gz image file (docker save, or the release's)
+          </label>
+          {imageFile !== null ? (
+            <div className="ctl">
+              <input
+                id="upgrade-image-path"
+                type="text"
+                readOnly
+                aria-label="Image file"
+                value={imageFile}
+              />
+              <Button id="upgrade-image-browse" onClick={() => onBrowseImage?.()}>
+                Browse…
+              </Button>
+            </div>
+          ) : null}
+        </fieldset>
+      ) : null}
     </Dialog>
   );
 }

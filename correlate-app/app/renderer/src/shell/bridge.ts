@@ -798,8 +798,12 @@ export interface ShellBridge {
     sumpUsers?(sump: string): Promise<SumpUsers>;
     /** Upgrade… a sub-Sump through its parent (FR-000338-sJpO9KMY). */
     upgradeChild?(sump: string): Promise<StoreAnswer>;
-    /** Upgrade… a Sump on its host over SSH, to the app's version (FR-000391-sJpO9KMY). */
-    upgradeSump?(sump: string): Promise<StoreAnswer>;
+    /**
+     * Upgrade… a Sump on its host over SSH, to the app's version
+     * (FR-000391-sJpO9KMY); its image from `imageFile`, a local `.tar` or
+     * `.tar.gz` file, when given (REQ-000130-sJpO9KMY).
+     */
+    upgradeSump?(sump: string, imageFile?: string): Promise<StoreAnswer>;
     /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339-sJpO9KMY). */
     detachChild?(sump: string): Promise<StoreAnswer>;
     /** The metric file explorer (REQ-000073-sJpO9KMY). */

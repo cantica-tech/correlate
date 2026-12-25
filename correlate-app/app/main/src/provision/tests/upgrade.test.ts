@@ -5,7 +5,7 @@
  * and a Sump that does not come up put back as it was.
  */
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -291,5 +291,105 @@ describe("FEAT-000102-sJpO9KMY: an upgrade announced, never a downgrade", () => 
     expect(state?.needsUpgrade).toBe(false);
     expect(state?.cannotUpgrade).toMatch(/newer than this app \(0\.1\.0\): update the app/);
     expect(upgradeState({ kind: "remote" }, "0.0.9", "0.1.0")?.cannotUpgrade).toBeUndefined();
+  });
+});
+
+describe("TEST-000407-sJpO9KMY: Upgrade… from a local image file", () => {
+  /** A context whose host loads `holds` from any image file, each file loaded kept. */
+  const loading = (shell: RemoteShell, holds: string) => {
+    const loaded: string[] = [];
+    const ctx: RemoteContext = {
+      ...context(shell),
+      loadImage: async (_shell, file) => {
+        loaded.push(file);
+        return holds;
+      },
+    };
+    return { ctx, loaded };
+  };
+  const imageFile = () => {
+    const file = path.join(dir, "correlate-sump-0.1.0-linux-amd64.tar.gz");
+    writeFileSync(file, "not really an image");
+    return file;
+  };
+
+  it("loads the file on the host first, then upgrades with the app's image it held, no pull", async () => {
+    const h = scriptedHost({ pulls: false });
+    const s = remoteSump();
+    const file = imageFile();
+    const { ctx, loaded } = loading(h.shell, NEW);
+    // The host can't pull, and nothing is streamed from here.
+    ctx.streamImage = async () => {
+      throw new Error("streamed although the file held the image");
+    };
+    // Once loaded, the host has it.
+    const exec = h.shell.exec;
+    h.shell.exec = async (command, options) =>
+      command.startsWith("docker image inspect") && loaded.length > 0
+        ? { code: 0, stdout: "", stderr: "", timedOut: false }
+        : exec(command, options);
+    const r = await upgradeRemote(ctx, s.id, { imageFile: file, noticeWaitMs: 0 });
+    expect(r).toEqual({ ok: true, id: s.id, version: "0.1.0" });
+    expect(loaded).toEqual([file]);
+    expect(composeImage(h.files.get(FILE) ?? "")).toBe(NEW);
+    expect(h.commands.some((c) => c.includes("docker pull"))).toBe(false);
+  });
+
+  it("changes nothing when the file holds another image than the app's", async () => {
+    const h = scriptedHost();
+    const s = remoteSump();
+    const paused: unknown[] = [];
+    const { ctx } = loading(h.shell, "ghcr.io/cantica-tech/correlate-sump:0.0.8");
+    const r = await upgradeRemote(ctx, s.id, {
+      imageFile: imageFile(),
+      paused: (n) => paused.push(n),
+    });
+    expect(r).toMatchObject({ ok: false, step: "load the image file on the host" });
+    expect(!r.ok && r.message).toMatch(
+      /holds ghcr\.io\/cantica-tech\/correlate-sump:0\.0\.8, not this app's image ghcr\.io\/cantica-tech\/correlate-sump:0\.1\.0; choose the file of version 0\.1\.0/,
+    );
+    expect(composeImage(h.files.get(FILE) ?? "")).toBe(OLD);
+    expect(h.commands.some((c) => c.startsWith("cat > ") || c.includes("up -d"))).toBe(false);
+    // Never announced: nobody's views paused.
+    expect(paused.filter(Boolean)).toEqual([]);
+    expect(h.commands.some((c) => c.includes("/upgrade/notice"))).toBe(false);
+  });
+
+  it("says why a file cannot be loaded, and refuses a missing or wrongly named file before connecting", async () => {
+    const h = scriptedHost();
+    const s = remoteSump();
+    const failing: RemoteContext = {
+      ...context(h.shell),
+      loadImage: async () => {
+        throw new Error("the file holds no named image");
+      },
+    };
+    expect(await upgradeRemote(failing, s.id, { imageFile: imageFile() })).toMatchObject({
+      ok: false,
+      step: "load the image file on the host",
+      message: "the file holds no named image",
+    });
+    expect(composeImage(h.files.get(FILE) ?? "")).toBe(OLD);
+
+    const untouched = scriptedHost();
+    let connected = false;
+    const ctx: RemoteContext = {
+      ...context(untouched.shell),
+      connect: async () => {
+        connected = true;
+        return untouched.shell;
+      },
+    };
+    expect(
+      await upgradeRemote(ctx, s.id, { imageFile: path.join(dir, "missing.tar") }),
+    ).toMatchObject({ ok: false, step: "check", message: expect.stringMatching(/no file/) });
+    const zip = path.join(dir, "image.zip");
+    writeFileSync(zip, "");
+    expect(await upgradeRemote(ctx, s.id, { imageFile: zip })).toMatchObject({
+      ok: false,
+      step: "check",
+      message: expect.stringMatching(/\.tar or \.tar\.gz/),
+    });
+    expect(connected).toBe(false);
   });
 });

@@ -349,6 +349,18 @@ describe("TEST-000392-sJpO9KMY: Upgrade… a Sump of a project", () => {
     expect(ws.view().panels[0]?.sumps[0]?.busy).toBeUndefined();
   });
 
+  it("TEST-000408-sJpO9KMY: passes the chosen image file on, and none for the registry's", async () => {
+    const { ws, deps } = family();
+    const asked: unknown[] = [];
+    deps.upgradeTop = async (_id, options) => {
+      asked.push(options);
+      return { ok: true, version: "0.1.0" };
+    };
+    await upgradeSump(ws, "gw", deps, { imageFile: "/images/sump.tar" });
+    await upgradeSump(ws, "gw", deps);
+    expect(asked).toEqual([{ imageFile: "/images/sump.tar" }, undefined]);
+  });
+
   it("says why it failed; refuses a sub-Sump, a busy Sump, and one not offered", async () => {
     const { ws, deps } = family();
     deps.upgradeTop = async () => ({

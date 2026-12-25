@@ -71,9 +71,14 @@ export interface UninstallDeps {
   upgrade?(sump: string): Promise<Outcome & { version?: string | null }>;
   /**
    * Upgrade a Sump of a project to the app's version on its host over SSH
-   * (FR-000391-sJpO9KMY); `version`, the version it runs now.
+   * (FR-000391-sJpO9KMY); `version`, the version it runs now. With
+   * `options.imageFile`, its image comes from that local file
+   * (REQ-000130-sJpO9KMY).
    */
-  upgradeTop?(sump: string): Promise<Outcome & { version?: string | null }>;
+  upgradeTop?(
+    sump: string,
+    options?: { imageFile?: string },
+  ): Promise<Outcome & { version?: string | null }>;
   /** Whether a Sump answers now: an unreachable parent can only be taken out (FR-000341-sJpO9KMY). */
   reachable?(sump: string): boolean;
   /** Where a sub-Sump is reached directly, kept with it when it is orphaned, for Reconnect…. */
@@ -417,12 +422,14 @@ async function deleteLoose(sump: string, deps: UninstallDeps): Promise<SumpDelet
 /**
  * Upgrade… a Sump of a project (FR-000391-sJpO9KMY): marked busy, recreated
  * on its host with the app's image, then the outcome said; a failure says
- * why and that it runs as it was.
+ * why and that it runs as it was. `options.imageFile`, a local image file
+ * the image comes from instead of the registry (REQ-000130-sJpO9KMY).
  */
 export async function upgradeSump(
   workspace: Workspace,
   id: string,
   deps: UninstallDeps,
+  options: { imageFile?: string } = {},
 ): Promise<{ ok: boolean; message: string }> {
   const owner = workspace.store.ownerOfSump(id);
   const sump = owner?.sumps.find((s) => s.id === id);
@@ -438,7 +445,7 @@ export async function upgradeSump(
   deps.changed();
   let done: Outcome & { version?: string | null };
   try {
-    done = await upgrade(id);
+    done = await upgrade(id, options.imageFile === undefined ? undefined : options);
   } catch (error) {
     done = { ok: false, message: why(error) };
   }

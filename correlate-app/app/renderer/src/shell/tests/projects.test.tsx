@@ -912,6 +912,66 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(said.slice(-1)[0]).toBe("Upgraded deploy@host to 0.1.0; its records were kept.");
   });
 
+  it("TEST-000408-sJpO9KMY: Upgrade…'s confirmation sends the chosen image file, and none for the registry's", async () => {
+    const id = store.seed("Payments", true);
+    const chooseFile = vi.fn(async () => "/images/correlate-sump-0.1.0-linux-amd64.tar");
+    await mount(false, { sump: { request: sumpRequest, chooseFile } });
+    store.opts.version = "0.0.9";
+    store.opts.needsUpgrade = true;
+    store.opts.mine = true;
+    const open = async () => {
+      await act(async () => void (await store.revalidate("s1")));
+      await menuOf(`s:${id}:s1`);
+      await flush();
+      const item = [
+        ...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]'),
+      ].find((e) => e.textContent === "Upgrade…");
+      await act(async () => item?.click());
+      return document.querySelector("#dlg-confirm-delete") as HTMLElement;
+    };
+    const radio = (dialog: HTMLElement, value: string) =>
+      dialog.querySelector<HTMLInputElement>(`input[name="upgrade-image"][value="${value}"]`);
+    const confirmButton = (dialog: HTMLElement) =>
+      [...dialog.querySelectorAll("button")].slice(-1)[0] as HTMLButtonElement;
+
+    // The registry's image by default: no file sent.
+    let dialog = await open();
+    expect(dialog.textContent).toMatch(/Pull this app's image from its registry/);
+    expect(radio(dialog, "registry")?.checked).toBe(true);
+    expect(dialog.querySelector("#upgrade-image-path")).toBeNull();
+    await act(async () => confirmButton(dialog).click());
+    await flush();
+    expect(store.upgradeSump).toHaveBeenLastCalledWith("s1");
+
+    // A file: Upgrade waits for one to be chosen, then sends it.
+    dialog = await open();
+    expect(radio(dialog, "registry")?.checked).toBe(true);
+    await act(async () => radio(dialog, "file")?.click());
+    expect(confirmButton(dialog).disabled).toBe(true);
+    await act(async () =>
+      dialog.querySelector<HTMLButtonElement>("#upgrade-image-browse")?.click(),
+    );
+    await flush();
+    expect(chooseFile).toHaveBeenCalledWith("image");
+    expect(dialog.querySelector<HTMLInputElement>("#upgrade-image-path")?.value).toBe(
+      "/images/correlate-sump-0.1.0-linux-amd64.tar",
+    );
+    expect(confirmButton(dialog).disabled).toBe(false);
+    await act(async () => confirmButton(dialog).click());
+    await flush();
+    expect(store.upgradeSump).toHaveBeenLastCalledWith(
+      "s1",
+      "/images/correlate-sump-0.1.0-linux-amd64.tar",
+    );
+    expect(said.slice(-2)[0]).toBe(
+      "Upgrading deploy@host on its host from /images/correlate-sump-0.1.0-linux-amd64.tar…",
+    );
+
+    // Opened again, it starts from the registry's once more.
+    dialog = await open();
+    expect(radio(dialog, "registry")?.checked).toBe(true);
+  });
+
   it("TEST-000392-sJpO9KMY: Upgrade… is disabled for an imported Sump and one that does not answer", () => {
     const base = {
       id: "s1",

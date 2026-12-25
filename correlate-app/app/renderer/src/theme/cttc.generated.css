@@ -1154,6 +1154,23 @@
 .pn-child-choice legend {
   padding: 0 4px;
 }
+/* Upgrade…'s image (REQ-000130-sJpO9KMY): the registry's or a local file,
+   one under the other, the file's path and Browse… below. */
+.pn-image-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+  padding: 4px 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.pn-image-choice legend {
+  padding: 0 4px;
+}
+.pn-image-choice input[type="text"] {
+  flex: 1;
+}
 #ctxmenu button[data-danger="true"] {
   color: var(--critical);
 }
