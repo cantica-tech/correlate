@@ -1,11 +1,16 @@
-# catalyst project file: names this project's criterion ($HOME/.catalyst/projects/<project_name>/criterion). Never a path.
-project_name = "correlate-app"
+# catalyst project file: names this project's criterion ($HOME/.catalyst/projects/<name>/criterion). Never a path.
 format = "1.0-rc"
-kernel_version = "0.138.1"
-agent = "claude-code"
-repoed = false
-created_by = "Olivier Steck"
+
+[project]
+name = "correlate-app"
 created = "2026-11-20"
-updated = "2026-12-18"
-journal_since = ""
+created_by = "Olivier Steck"
+updated = "2026-12-27"
+
+[catalyst]
+kernel = "0.140.0"
 module = "software-engineering"
+agent = "claude-code"
+
+[journal]
+since = ""
