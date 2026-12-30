@@ -48,6 +48,19 @@ describe("TEST-000424-sJpO9KMY: a floating dialog's relay", () => {
     expect(shown().onClose).toBe(p.onClose);
   });
 
+  it("BUG-000125-sJpO9KMY: a button's click event does not stop its callback", async () => {
+    const onClose = vi.fn((..._args: unknown[]) => "closed");
+    const { shown } = pair(() => ({ onClose }));
+    const click = shown().onClose as (event: unknown) => Promise<string>;
+    // React's event, and the DOM's: `onClick={onClose}` passes the first.
+    class SyntheticEvent {
+      nativeEvent = new Event("click");
+    }
+    expect(await click(new SyntheticEvent())).toBe("closed");
+    expect(await click(new Event("click"))).toBe("closed");
+    expect(onClose.mock.calls).toEqual([[undefined], [undefined]]);
+  });
+
   it("hands functions over both ways: a listener is called back, an unsubscribe called", async () => {
     const stop = vi.fn();
     let heard: ((v: string) => void) | undefined;

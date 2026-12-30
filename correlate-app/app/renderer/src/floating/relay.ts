@@ -53,13 +53,19 @@ function at(root: unknown, path: string[]): { value: unknown; holder: unknown } 
 /** A value the relay cannot carry: the dialog stays in its page. */
 export class NotCarried extends Error {}
 
+/** Why a call still waiting ends when its dialog closes: nothing went wrong. */
+class DialogClosed extends Error {}
+
 /**
  * A promise that can also be called: what a relayed function returns, as the
  * caller may await it, or use it as the function it stands for (an
- * unsubscribe, say).
+ * unsubscribe, say). A call that fails is said in the app's log, as an error
+ * of the page is, whether or not its caller looks at the answer.
  */
 function callableAnswer(answer: Promise<unknown>): (...args: unknown[]) => void {
-  answer.catch(() => {});
+  answer.catch((error) => {
+    if (!(error instanceof DialogClosed)) globalThis.reportError?.(error);
+  });
   const call = (...args: unknown[]) => {
     void answer.then((f) => (typeof f === "function" ? f(...args) : undefined));
   };
@@ -68,6 +74,15 @@ function callableAnswer(answer: Promise<unknown>): (...args: unknown[]) => void 
     then: answer.then.bind(answer),
     catch: answer.catch.bind(answer),
   });
+}
+
+/**
+ * Whether `value` is a DOM event or React's: what `onClick={onClose}` passes.
+ * It means nothing in the other page, whose callback takes no notice of it.
+ */
+function isEvent(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  return "nativeEvent" in value || (typeof Event !== "undefined" && value instanceof Event);
 }
 
 /** One end of a dialog's relay. */
@@ -164,13 +179,18 @@ export class Relay {
     return this.made.get(key);
   }
 
-  /** Call `target` at the other end; its answer, once there. */
+  /** Call `target` at the other end; its answer, once there. An event among `args` crosses as undefined. */
   call(target: Target, args: unknown[]): Promise<unknown> {
     const call = this.nextCall++;
     return new Promise((resolve, reject) => {
       this.waiting.set(call, { resolve, reject });
       try {
-        this.send({ k: "call", call, target, args: args.map((a) => this.encode(a)) });
+        this.send({
+          k: "call",
+          call,
+          target,
+          args: args.map((a) => this.encode(isEvent(a) ? undefined : a)),
+        });
       } catch (error) {
         this.waiting.delete(call);
         reject(error);
@@ -214,7 +234,7 @@ export class Relay {
   reset(): void {
     this.handles.clear();
     this.handleOf.clear();
-    for (const { reject } of this.waiting.values()) reject(new Error("the dialog closed"));
+    for (const { reject } of this.waiting.values()) reject(new DialogClosed("the dialog closed"));
     this.waiting.clear();
     this.made.clear();
   }
