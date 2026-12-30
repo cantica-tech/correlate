@@ -37,6 +37,8 @@ const node = {
 async function main() {
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(path.join(OUT, "page"), { recursive: true });
+  // Where vsce puts the VSIX: it does not make the folder on a fresh checkout.
+  mkdirSync(path.join(ROOT, "dist"), { recursive: true });
   run("build-main.js");
   run("build-renderer.js");
   await Promise.all([
