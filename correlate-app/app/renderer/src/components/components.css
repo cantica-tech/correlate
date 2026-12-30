@@ -309,6 +309,9 @@ dialog h2 {
     max-width: calc(100vw - 16px);
     overflow-wrap: anywhere;
   }
+  dialog .ctl {
+    max-width: 100%;
+  }
   dialog input,
   dialog .ctl input[type="text"],
   dialog select,
