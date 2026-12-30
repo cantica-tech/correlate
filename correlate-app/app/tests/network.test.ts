@@ -37,7 +37,7 @@ const NETWORK: [RegExp, string][] = [
 ];
 
 /** Source folders and files to scan, relative to `app/`. */
-const ROOTS = ["main.cjs", "preload.cjs", "main/src", "renderer/src", "build"];
+const ROOTS = ["main.cjs", "preload.cjs", "main/src", "renderer/src", "build", "vscode/src"];
 const SOURCE = /\.(c?js|mjs|tsx?)$/;
 
 /** Every app source file, tests and build output left out. */

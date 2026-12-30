@@ -50,6 +50,7 @@ import type {
 } from "./bridge.js";
 import { DelayDialog } from "./DelayDialog.js";
 import { DockerQuestionDialog, offersNewSump } from "./DockerQuestionDialog.js";
+import { inVsCode } from "./host.js";
 import { NewSumpDialog } from "./NewSumpDialog.js";
 import { PreferencesDialog } from "./PreferencesDialog.js";
 import { type EditedSump, EditSumpDialog } from "./projects/EditSumpDialog.js";
@@ -454,7 +455,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   useEffect(() => {
     if (detached) return;
     const keys = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || event.key !== "Tab" || tabs.length === 0) return;
+      // In VS Code, Ctrl+Tab moves between its editors (REQ-000133-sJpO9KMY).
+      if (inVsCode() || !event.ctrlKey || event.key !== "Tab" || tabs.length === 0) return;
       event.preventDefault();
       const next = stepTab(tabs, activeKey, event.shiftKey ? -1 : 1);
       if (next) activateTab(next.key);
@@ -977,7 +979,9 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     <>
       <MenuBar onAction={menuAction} disabled={recordingMenu} />
       <div id="app-body" data-dock={layout.dock}>
-        {sidebar}
+        {/* Detached, it is in its own window: a hidden copy here would answer
+            the File menu a second time (BUG-000122-sJpO9KMY). */}
+        {layout.dock === "detached" ? null : sidebar}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: cttc's splitter; the sidebar keeps its size without it. */}
         <div id="action-bar-splitter" title="Drag to resize the sidebar" onMouseDown={drag} />
         <div id="main-content">
@@ -1133,7 +1137,10 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         onAnswer={(refused) => {
           setDockerAsk(false);
           void bridge.preferences?.setDocker?.(refused).then((kept) => {
-            if (offersNewSump(refused, kept)) setFirstSump((n) => n + 1);
+            if (!offersNewSump(refused, kept)) return;
+            // Asked of whichever window shows the sidebar (BUG-000122-sJpO9KMY).
+            if (layout.dock === "detached") void bridge.sidebar.action("ask-first-sump");
+            else setFirstSump((n) => n + 1);
           });
         }}
         onDismiss={() => setDockerAsk(false)}

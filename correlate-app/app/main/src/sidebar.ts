@@ -55,6 +55,9 @@ export const SIDEBAR_ACTIONS = [
   // Phase 4, REQ-000074): the sidebar runs them on its selected project.
   "ask-import-project",
   "ask-export-project",
+  // The first start's New Log Sump…, asked from the main window when the
+  // sidebar is detached (BUG-000122-sJpO9KMY).
+  "ask-first-sump",
   // From the tree's node menus (correlate-sidebar Phase 3, REQ-000070), with
   // a target: the main window goes to that Sump (and stream) first.
   "edit-sump",

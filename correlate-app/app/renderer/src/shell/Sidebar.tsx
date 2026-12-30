@@ -10,6 +10,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "../icons/Icon.js";
 import type { LayoutChange, SidebarLayout } from "./bridge.js";
+import { inVsCode } from "./host.js";
 import { railArrow } from "./rail.js";
 
 export { railArrow };
@@ -42,7 +43,8 @@ export function Sidebar({ layout, detached = false, onChange, projects }: Sideba
       data-collapsed={detached ? undefined : String(layout.collapsed)}
       style={style}
     >
-      <div className="ab-dock-controls">
+      {/* VS Code places its own side bar: no dock controls there (REQ-000133-sJpO9KMY). */}
+      <div className="ab-dock-controls" hidden={inVsCode()}>
         {detached ? (
           <button
             type="button"

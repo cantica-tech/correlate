@@ -78,6 +78,10 @@ tasks:
       # Signing only when its certificate is given (FEAT-000056-sJpO9KMY).
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
+  vsix:
+    desc: Build the VS Code extension into dist/correlate-<version>.vsix, one for every system (REQ-000133)
+    cmd: npm run package:vscode
+
   clean:
     desc: Remove the bundles and node_modules (task install restores them)
-    cmd: rm -rf main/dist renderer/dist dist node_modules
+    cmd: rm -rf main/dist renderer/dist vscode/dist dist node_modules

@@ -10,6 +10,7 @@
       "!renderer/dist",
       "!main/dist",
       "!dist",
+      "!vscode/dist",
       "!tests/parity/dist",
       "!node_modules",
       "!**/*.md",

@@ -27,6 +27,7 @@ describe("REQ-000021-sJpO9KMY: the sidebar's actions", () => {
       "ask-load-project",
       "ask-import-project",
       "ask-export-project",
+      "ask-first-sump",
       "edit-sump",
       "capture-metrics",
       "take-snapshot",

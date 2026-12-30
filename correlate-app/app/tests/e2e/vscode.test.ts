@@ -1,0 +1,211 @@
+/**
+ * The extension in the real VS Code (REQ-000133-sJpO9KMY): built, then run
+ * from `vscode/dist/` with a throwaway home, data folder and VS Code profile,
+ * so the user's own are never read or written. VS Code is the one
+ * `CORRELATE_VSCODE` names, else the one installed where its installer puts
+ * it; skipped without one, and on Linux without a display.
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { _electron, type ElectronApplication, type Frame, type Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { APP, headless, row } from "./harness.js";
+
+/** VS Code's executable, if there is one. */
+const CODE = [
+  process.env.CORRELATE_VSCODE,
+  "/Applications/Visual Studio Code.app/Contents/MacOS/Code",
+  "/usr/share/code/code",
+  path.join(process.env.LOCALAPPDATA ?? "", "Programs", "Microsoft VS Code", "Code.exe"),
+].find((file) => file && existsSync(file));
+
+/** Start VS Code on `home`, with the built extension only. */
+function start(home: string, profile = "code"): Promise<ElectronApplication> {
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    CORRELATE_VSCODE_DATA: path.join(home, "data"),
+  } as Record<string, string>;
+  // The test may itself run inside VS Code, whose variables would mislead this one.
+  for (const name of Object.keys(env))
+    if (name.startsWith("VSCODE_") || name === "ELECTRON_RUN_AS_NODE") delete env[name];
+  return _electron.launch({
+    executablePath: CODE as string,
+    args: [
+      ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+      `--extensionDevelopmentPath=${path.join(APP, "vscode", "dist")}`,
+      `--user-data-dir=${path.join(home, profile)}`,
+      `--extensions-dir=${path.join(home, "extensions")}`,
+      // Secrets in memory: the user's keychain is never asked.
+      "--use-inmemory-secretstorage",
+      "--disable-workspace-trust",
+      "--disable-updates",
+      "--skip-welcome",
+      "--skip-release-notes",
+    ],
+    env,
+    timeout: 60_000,
+  });
+}
+
+/**
+ * Quit VS Code: it is asked to, as the user would, then ended, as its own
+ * process can outlive its windows while a test drives it. What matters is
+ * that correlate let go of its folder by then.
+ */
+async function quit(app: ElectronApplication, home: string): Promise<void> {
+  const code = app.process();
+  const ended = new Promise((resolve) => code.once("exit", resolve));
+  void app.evaluate((electron) => electron.app.quit()).catch(() => {});
+  await expect
+    .poll(() => existsSync(path.join(home, "data", "window.lock")), { timeout: 20_000 })
+    .toBe(false);
+  await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 2_000))]);
+  code.kill("SIGKILL");
+}
+
+/** The webview frame that has `selector`, once it does. */
+async function frameWith(page: Page, selector: string): Promise<Frame> {
+  const until = Date.now() + 40_000;
+  while (Date.now() < until) {
+    for (const frame of page.frames())
+      if (
+        await frame
+          .locator(selector)
+          .count()
+          .catch(() => 0)
+      )
+        return frame;
+    await page.waitForTimeout(200);
+  }
+  throw new Error(`no webview has ${selector}`);
+}
+
+/** Open the side bar's view. */
+async function open(app: ElectronApplication): Promise<Page> {
+  const page = await app.firstWindow();
+  // A busy machine takes its time to draw VS Code's window.
+  await page
+    .locator(".activitybar .action-label[aria-label='correlate']")
+    .click({ timeout: 90_000 });
+  page.setDefaultTimeout(15_000);
+  return page;
+}
+
+const settings = (home: string) =>
+  JSON.parse(readFileSync(path.join(home, "data", "settings.json"), "utf8"));
+
+describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", () => {
+  let home: string;
+  let app: ElectronApplication;
+  let page: Page;
+  let sidebar: Frame;
+  let main: Frame;
+  /** The first VS Code's process, ended whatever happens. */
+  let code: ReturnType<ElectronApplication["process"]>;
+
+  beforeAll(async () => {
+    execFileSync(process.execPath, ["build/build-vscode.js"], { cwd: APP, stdio: "ignore" });
+    home = mkdtempSync(path.join(tmpdir(), "cvs-"));
+    mkdirSync(path.join(home, "extensions"));
+    app = await start(home);
+    code = app.process();
+    page = await open(app);
+    sidebar = await frameWith(page, "#action-bar .pn-toolbar");
+    main = await frameWith(page, "#main-content");
+  }, 200_000);
+  afterAll(async () => {
+    if (process.env.CORRELATE_VSCODE_SHOT)
+      await page?.screenshot({ path: process.env.CORRELATE_VSCODE_SHOT }).catch(() => {});
+    code?.kill("SIGKILL");
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  }, 60_000);
+
+  it("TEST-000416, TEST-000417: the first start asks about Docker in the editor tab, then for the Log Sump in the side bar", async () => {
+    await main.locator("#dlg-docker-question[open]").waitFor();
+    await main.getByRole("button", { name: "Never Use Docker Here" }).click();
+    // BUG-000122-sJpO9KMY: asked where the sidebar is, once.
+    await sidebar.getByRole("textbox", { name: "New project name" }).waitFor();
+    expect(await main.getByRole("textbox", { name: "New project name" }).count()).toBe(0);
+    await sidebar.getByRole("textbox", { name: "New project name" }).press("Escape");
+    expect(settings(home).docker.refused).toBe(true);
+  }, 60_000);
+
+  it("TEST-000416: a project made in the side bar opens in the editor tab, opened again if closed", async () => {
+    await sidebar.getByRole("button", { name: "Create a new project" }).click();
+    const name = sidebar.getByRole("textbox", { name: "New project name" });
+    await name.fill("Shop");
+    await name.press("Enter");
+    const shop = row(sidebar as unknown as Page, "Shop");
+    await shop.click();
+    await shop.press("Enter");
+    await main.getByRole("tab", { name: /Shop/ }).waitFor();
+    await page
+      .locator(".tabs-container .tab", { hasText: "correlate" })
+      .locator(".tab-actions a")
+      .first()
+      .click();
+    await expect.poll(() => main.isDetached()).toBe(true);
+    // Preferences are the main page's: kept for it until it is there.
+    await sidebar.getByRole("button", { name: "Preferences" }).click();
+    main = await frameWith(page, "#main-content");
+    await main.locator("#dlg-preferences[open]").waitFor();
+    await main.getByRole("tab", { name: /Shop/, includeHidden: true }).waitFor();
+  }, 60_000);
+
+  it("TEST-000420: Preferences choose the theme of both pages; VS Code's own entries are left out", async () => {
+    const page1 = () => main.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    const dark = (frame: Frame) =>
+      frame.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
+    await main.locator('#dlg-preferences [data-pane="pane-preferences"]').click();
+    await main.locator("#theme-mode-switch").getByText("Dark", { exact: true }).click();
+    await expect.poll(() => dark(main)).toBe(true);
+    await expect.poll(() => dark(sidebar)).toBe(true);
+    const night = await page1();
+    await main.locator("#theme-mode-switch").getByText("Light", { exact: true }).click();
+    await expect.poll(() => dark(sidebar)).toBe(false);
+    await expect.poll(page1).not.toBe(night);
+    expect(settings(home).themeMode).toBe("light");
+    await main.locator("#dlg-theme-close").click();
+    expect(await main.locator("#menubar .menu-label").allTextContents()).toEqual(["File", "Help"]);
+    expect(await main.locator('[data-action="quit"], [data-action="restart"]').count()).toBe(0);
+    expect(await sidebar.locator("#ab-redock").isVisible()).toBe(false);
+  }, 60_000);
+
+  it("TEST-000418: everything is kept in the extension's folder, none in the desktop app's", async () => {
+    expect(existsSync(path.join(home, "data", "store.yaml"))).toBe(true);
+    expect(existsSync(path.join(home, "data", "catalog.db"))).toBe(true);
+    expect(settings(home).sidebar.dock).toBe("detached");
+    expect(existsSync(path.join(home, ".correlate"))).toBe(false);
+  });
+
+  it("TEST-000417: Restart stops the app and starts it again, its projects as they were", async () => {
+    const log = () => readdirSync(path.join(home, "data", "logs")).length;
+    const before = log();
+    await page.keyboard.press("F1");
+    await page.locator(".quick-input-widget input").first().fill(">correlate: Restart");
+    await page.keyboard.press("Enter");
+    // Each run has a log file of its own.
+    await expect.poll(log, { timeout: 30_000 }).toBe(before + 1);
+    sidebar = await frameWith(page, "#action-bar .pn-toolbar");
+    await row(sidebar as unknown as Page, "Shop").waitFor();
+  }, 60_000);
+
+  it("TEST-000419: a second VS Code is told correlate is open, and has it once the first closes", async () => {
+    const second = await start(home, "other");
+    try {
+      const other = await open(second);
+      const told = await frameWith(other, "#start");
+      expect(await told.locator("p").textContent()).toContain("open in another VS Code window");
+      await quit(app, home);
+      await told.locator("#start").click();
+      const again = await frameWith(other, "#action-bar .pn-toolbar");
+      await row(again as unknown as Page, "Shop").waitFor();
+    } finally {
+      await quit(second, home);
+    }
+  }, 200_000);
+});

@@ -4,6 +4,8 @@
  * Types only; the main process checks every value.
  */
 
+import type { CorrelateHost } from "./host.js";
+
 /** Where the sidebar sits. */
 export type Dock = "left" | "right" | "detached";
 /** The sidebar's sections. */
@@ -692,7 +694,13 @@ export interface StoreAnswer {
 }
 
 /** What the window showing the sidebar is asked to do (the File menu's project items). */
-export type SidebarAsk = "new-project" | "load-project" | "import-project" | "export-project";
+export type SidebarAsk =
+  | "new-project"
+  | "load-project"
+  | "import-project"
+  | "export-project"
+  /** The first start's New Log Sump…, when the sidebar is not in this window (BUG-000122-sJpO9KMY). */
+  | "first-sump";
 
 /** What showing files answers. */
 export interface ShowAnswer {
@@ -1041,5 +1049,7 @@ export interface ShellBridge {
 declare global {
   interface Window {
     correlate?: ShellBridge;
+    /** Set by the VS Code extension only (REQ-000133-sJpO9KMY). */
+    correlateHost?: CorrelateHost;
   }
 }

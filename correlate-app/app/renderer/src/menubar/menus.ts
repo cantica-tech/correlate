@@ -197,6 +197,44 @@ export const MENUS: readonly Menu[] = [
   },
 ];
 
+/** Entries VS Code provides itself, or that do not apply there (REQ-000133-sJpO9KMY). */
+const NOT_IN_VS_CODE: readonly string[] = ["restart", "quit", "check-updates"];
+
+/**
+ * The menus shown in VS Code: File and Help, without the entries it provides
+ * itself; Edit, View and Window are its own (REQ-000133-sJpO9KMY).
+ */
+export function vsCodeMenus(menus: readonly Menu[] = MENUS): Menu[] {
+  return menus
+    .filter((menu) => menu.id === "file" || menu.id === "help")
+    .map((menu) => ({
+      ...menu,
+      items: menu.items
+        .filter(
+          (line) =>
+            !(typeof line === "object" && "action" in line) ||
+            !NOT_IN_VS_CODE.includes(line.action),
+        )
+        // No separator left at the end, or beside another.
+        .filter(
+          (line, i, all) =>
+            line !== "separator" || (i < all.length - 1 && all[i + 1] !== "separator"),
+        ),
+    }));
+}
+
+/**
+ * The shortcuts kept in VS Code (REQ-000133-sJpO9KMY): a page there hears a
+ * key press and so does VS Code, so only one VS Code does nothing with is
+ * kept: Save.
+ */
+const VS_CODE_SHORTCUTS: ReadonlySet<string> = new Set(["save-project"]);
+
+/** Whether `action`'s shortcut works where the page runs. */
+export function hasShortcut(action: string, vsCode: boolean): boolean {
+  return !vsCode || VS_CODE_SHORTCUTS.has(action);
+}
+
 /** A shortcut as shown: cttc's text, "⌘" and "⇧⌘" on macOS (`app.js:4315-4320`). */
 export function accText(acc: string, mac: boolean): string {
   return mac ? acc.replace(/Ctrl\+Shift\+/, "⇧⌘").replace(/Ctrl\+/, "⌘") : acc;

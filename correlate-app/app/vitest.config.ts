@@ -11,6 +11,7 @@ export default defineConfig({
       "renderer/src/**/tests/*.test.{ts,tsx}",
       "main/src/**/tests/*.test.ts",
       "tests/**/*.test.ts",
+      "vscode/tests/*.test.ts",
     ],
   },
 });

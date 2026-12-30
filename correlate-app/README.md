@@ -11,6 +11,7 @@ clickable timeline. It is a from-scratch rewrite of cttc; the plan is in
 | Folder | What it holds |
 |---|---|
 | `app/` | The Electron and React client (TypeScript, Jotai, esbuild, Vitest, Biome, npm) |
+| `app/vscode/` | The VS Code extension: the same app, with VS Code in Electron's place |
 | `server/` | The Sump, the containerized collector (Python 3.13, uv, ruff, ty, pytest) |
 | `server/plugins/` | Sump plugin packages, discovered through the `sump.plugins` entry points |
 | `scripts/` | Repository checks, such as `check_layout.py` and `check_versions.py` |
@@ -37,6 +38,7 @@ Run these from the repository root. Each one runs in both `app/` and
 | `task test` | Vitest and pytest |
 | `task start` | Build the renderer and open the app |
 | `task app:package` | Build this system's installers into `app/dist/` (unsigned unless signing secrets are set) |
+| `task app:vsix` | Build the VS Code extension into `app/dist/correlate-<version>.vsix`, one for every system |
 
 `task app:<name>` or `task server:<name>` runs a task in one part only, and
 `task --list` shows every task. On a fresh clone, run `task install` and then
@@ -44,6 +46,18 @@ Run these from the repository root. Each one runs in both `app/` and
 `br-BUILD-000003`). CI runs the same checks on Linux, macOS and Windows on
 every push and pull request, and checks that every commit cites a catalyst ID
 or starts `chore:` (rules `br-BUILD-000004` and `br-BUILD-000005`).
+
+## In VS Code
+
+`app/vscode/` runs the app's own `main.cjs`, `preload.cjs` and renderer inside
+VS Code: the sidebar in the Primary Side Bar, the projects in an editor tab.
+`vscode/src/electron.ts` stands in for Electron in the app's process, and
+`vscode/src/page.ts` in its pages. So a change to the app is a change to the
+extension; a new use of an Electron API in `main.cjs` needs its counterpart in
+`electron.ts`. Install a build with **Extensions: Install from VSIX…**; its
+[README](app/vscode/README.md) says how it differs from the desktop app.
+`app/tests/e2e/vscode.test.ts` runs it in an installed VS Code
+(`CORRELATE_VSCODE` names another) and is skipped without one.
 
 ## Versions and releases
 

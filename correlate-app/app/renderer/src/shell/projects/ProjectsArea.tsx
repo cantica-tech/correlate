@@ -738,6 +738,7 @@ export function ProjectsArea({
         if (name === "load-project") asks.current.openLoad();
         if (name === "import-project") void asks.current.importProject();
         if (name === "export-project") void asks.current.exportProject();
+        if (name === "first-sump") setAskedSump((n) => n + 1);
       }),
     [bridge],
   );
@@ -751,11 +752,14 @@ export function ProjectsArea({
     },
     [store, take],
   );
+  /** The first start's requests: this window's (`firstSump`), and those asked from another. */
+  const [askedSump, setAskedSump] = useState(0);
+  const firstSumps = firstSump + askedSump;
   /** The first start's request last answered, once the view is read. */
   const firstSumpDone = useRef(0);
   useEffect(() => {
-    if (firstSump <= firstSumpDone.current || !view) return;
-    firstSumpDone.current = firstSump;
+    if (firstSumps <= firstSumpDone.current || !view) return;
+    firstSumpDone.current = firstSumps;
     if (view.selected) {
       const selected = view.selected;
       void openProjectTab(selected).then(() => onNewSump());
@@ -765,7 +769,7 @@ export function ProjectsArea({
     opener.current = null;
     setNaming({ kind: "new", andSump: true });
     say("Name a project for the new Log Sump.");
-  }, [firstSump, view, writable, why, say, onNewSump, openProjectTab]);
+  }, [firstSumps, view, writable, why, say, onNewSump, openProjectTab]);
 
   /** "Show Sump Log": the Sump's log tab, opened or brought forward (FR-000381-sJpO9KMY). */
   const openSumpLog = async (panel: PanelView, sump: PanelSumpView) => {

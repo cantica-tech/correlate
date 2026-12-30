@@ -193,6 +193,8 @@ export function SetupWizard({ bridge, open, onClose, from, say }: SetupWizardPro
   const [draft, setDraft] = useState<StreamDraft>(NEW_STREAM);
   const [steps, setSteps] = useState<SetupStep[] | null>(null);
   const [running, setRunning] = useState(false);
+  /** Asking whether to stop the running setup: a dialog of ours, as VS Code's pages have no `confirm` (REQ-000133-sJpO9KMY). */
+  const [stopping, setStopping] = useState(false);
   const [end, setEnd] = useState<"done" | "failed" | "stopped" | null>(null);
   const [shownKey, setShownKey] = useState("");
   const [error, setError] = useState("");
@@ -339,13 +341,8 @@ export function SetupWizard({ bridge, open, onClose, from, say }: SetupWizardPro
     else if (!answer.cancelled) setError(answer.message);
   };
 
-  const close = async () => {
-    if (running) {
-      if (!window.confirm("Stop the setup after the step running now? The steps done stay done."))
-        return;
-      await bridge.setup?.stop();
-      return;
-    }
+  const close = () => {
+    if (running) return setStopping(true);
     onClose();
   };
 
@@ -369,421 +366,448 @@ export function SetupWizard({ bridge, open, onClose, from, say }: SetupWizardPro
   const image: ImageChoice = sump.image;
 
   return (
-    <Dialog
-      id="dlg-setup-wizard"
-      open={open}
-      onClose={running ? () => {} : onClose}
-      title="Setup Wizard"
-      actions={
-        <>
-          {summary && !locked ? (
-            <Button onClick={() => void save()}>Save as Setup Script…</Button>
-          ) : null}
-          <Button
-            disabled={page === 0 || locked}
-            onClick={() => {
-              setError("");
-              setPage((p) => p - 1);
-            }}
-          >
-            Back
-          </Button>
-          {summary ? (
-            <Button kind="primary" id="setup-run" disabled={locked} onClick={() => void setUp()}>
-              {end === "failed" || end === "stopped" ? "Resume" : "Set Up"}
-            </Button>
-          ) : (
-            <Button kind="primary" id="setup-next" disabled={locked} onClick={() => next()}>
-              Next
-            </Button>
-          )}
-          <Button onClick={() => void close()}>
-            {done ? "Close" : running ? "Stop" : "Cancel"}
-          </Button>
-        </>
-      }
-    >
-      <ol id="setup-pages" aria-label="Steps">
-        {PAGES.map((name, i) => (
-          <li key={name} aria-current={i === page ? "step" : undefined}>
-            {i === page ? <strong>{name}</strong> : name}
-          </li>
-        ))}
-      </ol>
-      {notes.map((n) => (
-        <p key={n} className="note">
-          {n}
-        </p>
-      ))}
-
-      <form onSubmit={next} hidden={page !== 0}>
-        <label className="ctl block">
-          Project name
-          <input
-            id="setup-project"
-            type="text"
-            autoComplete="off"
-            disabled={locked || steps?.[0]?.state === "done"}
-            value={script.project}
-            onChange={(e) => setScript({ project: e.currentTarget.value })}
-          />
-        </label>
-      </form>
-
-      <form onSubmit={next} hidden={page !== 1}>
-        <fieldset className="keys-box" disabled={locked}>
-          <legend>Log Sump</legend>
-          {(["remote", "local", "join"] as SetupWhere[]).map((w) => (
-            <label key={w} className="radio-row">
-              <input
-                type="radio"
-                name="setup-where"
-                value={w}
-                disabled={w === "local" && dockerRefused}
-                checked={sump.where === w}
-                onChange={() => setSump({ where: w })}
-              />{" "}
-              {w === "remote"
-                ? "Install a Sump on a host over SSH"
-                : w === "local"
-                  ? dockerRefused
-                    ? "Install a Sump on this computer (Docker is not used here)"
-                    : "Install a Sump on this computer"
-                  : "Join a Sump running on a host"}
-            </label>
-          ))}
-        </fieldset>
-        {sump.where !== "join" && templates.length > 0 ? (
-          <label className="ctl block">
-            Start from a template
-            <select
-              id="setup-template"
-              disabled={locked}
-              value={sump.template ?? ""}
-              onChange={(e) => chooseTemplate(e.currentTarget.value)}
-            >
-              <option value="">None</option>
-              {templates.map((t) => (
-                <option key={t.id} value={t.name}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-        {sump.where !== "local" ? (
+    <>
+      <Dialog
+        id="dlg-setup-wizard"
+        open={open}
+        onClose={running ? () => {} : onClose}
+        title="Setup Wizard"
+        actions={
           <>
-            <label className="ctl block">
-              SSH target (user@host)
-              <input
-                id="setup-target"
-                type="text"
-                autoComplete="off"
-                disabled={locked}
-                value={sump.target ?? ""}
-                onChange={(e) => setSump({ target: e.currentTarget.value.trim() || undefined })}
-              />
-            </label>
-            <label className="ctl block">
-              SSH port
-              <input
-                id="setup-ssh-port"
-                type="number"
-                min={1}
-                max={65535}
-                disabled={locked}
-                value={sump.sshPort}
-                onChange={(e) => setSump({ sshPort: Number(e.currentTarget.value) })}
-              />
-            </label>
-            <label className="ctl block">
-              Sump port
-              <input
-                id="setup-sump-port"
-                type="number"
-                min={1}
-                max={65535}
-                disabled={locked}
-                value={sump.sumpPort}
-                onChange={(e) => setSump({ sumpPort: Number(e.currentTarget.value) })}
-              />
-            </label>
-            <fieldset className="keys-box" disabled={locked}>
-              <legend>SSH private key</legend>
-              <label className="radio-row">
+            {summary && !locked ? (
+              <Button onClick={() => void save()}>Save as Setup Script…</Button>
+            ) : null}
+            <Button
+              disabled={page === 0 || locked}
+              onClick={() => {
+                setError("");
+                setPage((p) => p - 1);
+              }}
+            >
+              Back
+            </Button>
+            {summary ? (
+              <Button kind="primary" id="setup-run" disabled={locked} onClick={() => void setUp()}>
+                {end === "failed" || end === "stopped" ? "Resume" : "Set Up"}
+              </Button>
+            ) : (
+              <Button kind="primary" id="setup-next" disabled={locked} onClick={() => next()}>
+                Next
+              </Button>
+            )}
+            <Button onClick={close}>{done ? "Close" : running ? "Stop" : "Cancel"}</Button>
+          </>
+        }
+      >
+        <ol id="setup-pages" aria-label="Steps">
+          {PAGES.map((name, i) => (
+            <li key={name} aria-current={i === page ? "step" : undefined}>
+              {i === page ? <strong>{name}</strong> : name}
+            </li>
+          ))}
+        </ol>
+        {notes.map((n) => (
+          <p key={n} className="note">
+            {n}
+          </p>
+        ))}
+
+        <form onSubmit={next} hidden={page !== 0}>
+          <label className="ctl block">
+            Project name
+            <input
+              id="setup-project"
+              type="text"
+              autoComplete="off"
+              disabled={locked || steps?.[0]?.state === "done"}
+              value={script.project}
+              onChange={(e) => setScript({ project: e.currentTarget.value })}
+            />
+          </label>
+        </form>
+
+        <form onSubmit={next} hidden={page !== 1}>
+          <fieldset className="keys-box" disabled={locked}>
+            <legend>Log Sump</legend>
+            {(["remote", "local", "join"] as SetupWhere[]).map((w) => (
+              <label key={w} className="radio-row">
                 <input
                   type="radio"
-                  name="setup-key"
-                  checked={!sump.keyFile}
-                  onChange={() => setSump({ keyFile: undefined })}
+                  name="setup-where"
+                  value={w}
+                  disabled={w === "local" && dockerRefused}
+                  checked={sump.where === w}
+                  onChange={() => setSump({ where: w })}
                 />{" "}
-                Use correlate-app's own key
+                {w === "remote"
+                  ? "Install a Sump on a host over SSH"
+                  : w === "local"
+                    ? dockerRefused
+                      ? "Install a Sump on this computer (Docker is not used here)"
+                      : "Install a Sump on this computer"
+                    : "Join a Sump running on a host"}
               </label>
-              <div className="ctl">
-                <input id="setup-key-file" type="text" readOnly value={sump.keyFile ?? ""} />
-                <Button onClick={() => void pickKey()}>Choose Key File…</Button>
-              </div>
-            </fieldset>
-            <label className="radio-row">
-              <input
-                id="setup-private"
-                type="checkbox"
+            ))}
+          </fieldset>
+          {sump.where !== "join" && templates.length > 0 ? (
+            <label className="ctl block">
+              Start from a template
+              <select
+                id="setup-template"
                 disabled={locked}
-                checked={sump.private}
-                onChange={(e) =>
-                  setSump({
-                    private: e.currentTarget.checked,
-                    fluentPort: e.currentTarget.checked ? (sump.fluentPort ?? 5141) : undefined,
-                  })
-                }
-              />{" "}
-              A private Sump, reached with its access key
+                value={sump.template ?? ""}
+                onChange={(e) => chooseTemplate(e.currentTarget.value)}
+              >
+                <option value="">None</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
             </label>
-            {sump.private && sump.where === "remote" ? (
+          ) : null}
+          {sump.where !== "local" ? (
+            <>
               <label className="ctl block">
-                Log input port
+                SSH target (user@host)
                 <input
-                  id="setup-fluent-port"
+                  id="setup-target"
+                  type="text"
+                  autoComplete="off"
+                  disabled={locked}
+                  value={sump.target ?? ""}
+                  onChange={(e) => setSump({ target: e.currentTarget.value.trim() || undefined })}
+                />
+              </label>
+              <label className="ctl block">
+                SSH port
+                <input
+                  id="setup-ssh-port"
                   type="number"
                   min={1}
                   max={65535}
                   disabled={locked}
-                  value={sump.fluentPort ?? 5141}
-                  onChange={(e) => setSump({ fluentPort: Number(e.currentTarget.value) })}
+                  value={sump.sshPort}
+                  onChange={(e) => setSump({ sshPort: Number(e.currentTarget.value) })}
                 />
               </label>
-            ) : null}
-            {sump.private && sump.where === "join" ? (
               <label className="ctl block">
-                Access key (kept for this setup only)
+                Sump port
                 <input
-                  id="setup-access-key"
-                  type="password"
-                  autoComplete="off"
+                  id="setup-sump-port"
+                  type="number"
+                  min={1}
+                  max={65535}
                   disabled={locked}
-                  value={answers.accessKey}
-                  onChange={(e) => {
-                    const accessKey = e.currentTarget.value;
-                    setAnswers((a) => ({ ...a, accessKey }));
-                  }}
+                  value={sump.sumpPort}
+                  onChange={(e) => setSump({ sumpPort: Number(e.currentTarget.value) })}
                 />
               </label>
-            ) : null}
-          </>
-        ) : null}
-        {sump.where === "remote" ? (
-          <fieldset className="keys-box" disabled={locked}>
-            <legend>Image</legend>
-            <label className="radio-row">
-              <input
-                type="radio"
-                name="setup-image"
-                checked={image.kind === "default"}
-                onChange={() => setSump({ image: { kind: "default" } })}
-              />{" "}
-              This version's image
-            </label>
-            <label className="radio-row">
-              <input
-                type="radio"
-                name="setup-image"
-                checked={image.kind === "registry"}
-                onChange={() => setSump({ image: { kind: "registry", ref: "" } })}
-              />{" "}
-              From a registry
-            </label>
-            {image.kind === "registry" ? (
-              <input
-                id="setup-image-ref"
-                type="text"
-                value={image.ref}
-                onChange={(e) =>
-                  setSump({ image: { kind: "registry", ref: e.currentTarget.value } })
-                }
-              />
-            ) : null}
-            <label className="radio-row">
-              <input
-                type="radio"
-                name="setup-image"
-                checked={image.kind === "file"}
-                onChange={() => void pickImage()}
-              />{" "}
-              From a file…{image.kind === "file" ? ` ${image.path}` : ""}
-            </label>
-          </fieldset>
-        ) : null}
-      </form>
-
-      <form onSubmit={next} hidden={page !== 2}>
-        <label className="ctl block">
-          The Sump's own stream follows (containers, comma separated)
-          <input
-            id="setup-self-follow"
-            type="text"
-            disabled={locked}
-            value={followedText(script.selfFollowed)}
-            onChange={(e) => {
-              const names = namesOf(e.currentTarget.value);
-              setScript({
-                selfFollowed: names.length ? { containers: names, services: [] } : null,
-              });
-            }}
-          />
-        </label>
-        <ul id="setup-streams">
-          {script.streams.map((s, i) => (
-            <li key={JSON.stringify(s)}>
-              {s.kind === "ssh" ? `${s.target}:${s.port}` : `log-sump ${s.dockerHost} at ${s.url}`}
-              {followedText(s.followed) ? `, following ${followedText(s.followed)}` : ""}
-              {s.kind === "logsump" ? (
+              <fieldset className="keys-box" disabled={locked}>
+                <legend>SSH private key</legend>
+                <label className="radio-row">
+                  <input
+                    type="radio"
+                    name="setup-key"
+                    checked={!sump.keyFile}
+                    onChange={() => setSump({ keyFile: undefined })}
+                  />{" "}
+                  Use correlate-app's own key
+                </label>
+                <div className="ctl">
+                  <input id="setup-key-file" type="text" readOnly value={sump.keyFile ?? ""} />
+                  <Button onClick={() => void pickKey()}>Choose Key File…</Button>
+                </div>
+              </fieldset>
+              <label className="radio-row">
                 <input
-                  type="password"
-                  aria-label={`API key of data stream ${i + 1}`}
-                  placeholder="API key"
+                  id="setup-private"
+                  type="checkbox"
                   disabled={locked}
-                  value={answers.apiKeys[i] ?? ""}
-                  onChange={(e) => {
-                    const key = e.currentTarget.value;
-                    setAnswers((a) => ({ ...a, apiKeys: { ...a.apiKeys, [i]: key } }));
-                  }}
+                  checked={sump.private}
+                  onChange={(e) =>
+                    setSump({
+                      private: e.currentTarget.checked,
+                      fluentPort: e.currentTarget.checked ? (sump.fluentPort ?? 5141) : undefined,
+                    })
+                  }
+                />{" "}
+                A private Sump, reached with its access key
+              </label>
+              {sump.private && sump.where === "remote" ? (
+                <label className="ctl block">
+                  Log input port
+                  <input
+                    id="setup-fluent-port"
+                    type="number"
+                    min={1}
+                    max={65535}
+                    disabled={locked}
+                    value={sump.fluentPort ?? 5141}
+                    onChange={(e) => setSump({ fluentPort: Number(e.currentTarget.value) })}
+                  />
+                </label>
+              ) : null}
+              {sump.private && sump.where === "join" ? (
+                <label className="ctl block">
+                  Access key (kept for this setup only)
+                  <input
+                    id="setup-access-key"
+                    type="password"
+                    autoComplete="off"
+                    disabled={locked}
+                    value={answers.accessKey}
+                    onChange={(e) => {
+                      const accessKey = e.currentTarget.value;
+                      setAnswers((a) => ({ ...a, accessKey }));
+                    }}
+                  />
+                </label>
+              ) : null}
+            </>
+          ) : null}
+          {sump.where === "remote" ? (
+            <fieldset className="keys-box" disabled={locked}>
+              <legend>Image</legend>
+              <label className="radio-row">
+                <input
+                  type="radio"
+                  name="setup-image"
+                  checked={image.kind === "default"}
+                  onChange={() => setSump({ image: { kind: "default" } })}
+                />{" "}
+                This version's image
+              </label>
+              <label className="radio-row">
+                <input
+                  type="radio"
+                  name="setup-image"
+                  checked={image.kind === "registry"}
+                  onChange={() => setSump({ image: { kind: "registry", ref: "" } })}
+                />{" "}
+                From a registry
+              </label>
+              {image.kind === "registry" ? (
+                <input
+                  id="setup-image-ref"
+                  type="text"
+                  value={image.ref}
+                  onChange={(e) =>
+                    setSump({ image: { kind: "registry", ref: e.currentTarget.value } })
+                  }
                 />
-              ) : null}{" "}
-              <Button disabled={locked} onClick={() => removeStream(i)}>
-                Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
-        <fieldset className="keys-box" disabled={locked}>
-          <legend>Add a data stream</legend>
-          <label className="radio-row">
-            <input
-              type="radio"
-              name="setup-stream-kind"
-              checked={draft.kind === "ssh"}
-              onChange={() => setDraft({ ...draft, kind: "ssh" })}
-            />{" "}
-            A Docker host over SSH
-          </label>
-          <label className="radio-row">
-            <input
-              type="radio"
-              name="setup-stream-kind"
-              checked={draft.kind === "logsump"}
-              onChange={() => setDraft({ ...draft, kind: "logsump" })}
-            />{" "}
-            A log-sump Docker host
-          </label>
-          {draft.kind === "ssh" ? (
-            <>
-              <input
-                id="setup-stream-target"
-                type="text"
-                placeholder="user@host"
-                value={draft.target}
-                onChange={(e) => setDraft({ ...draft, target: e.currentTarget.value })}
-              />
-              <input
-                id="setup-stream-port"
-                type="number"
-                min={1}
-                max={65535}
-                aria-label="SSH port"
-                value={draft.port}
-                onChange={(e) => setDraft({ ...draft, port: Number(e.currentTarget.value) })}
-              />
-            </>
-          ) : (
-            <>
-              <input
-                id="setup-stream-url"
-                type="text"
-                placeholder="https://log-sump.example.com"
-                value={draft.url}
-                onChange={(e) => setDraft({ ...draft, url: e.currentTarget.value })}
-              />
-              <input
-                id="setup-stream-docker-host"
-                type="text"
-                placeholder="Docker host"
-                value={draft.dockerHost}
-                onChange={(e) => setDraft({ ...draft, dockerHost: e.currentTarget.value })}
-              />
-              <input
-                id="setup-stream-api-key"
-                type="password"
-                placeholder="API key"
-                value={draft.apiKey}
-                onChange={(e) => setDraft({ ...draft, apiKey: e.currentTarget.value })}
-              />
-            </>
-          )}
-          <input
-            id="setup-stream-follow"
-            type="text"
-            placeholder="Containers to follow, comma separated"
-            value={draft.follow}
-            onChange={(e) => setDraft({ ...draft, follow: e.currentTarget.value })}
-          />
-          <Button
-            id="setup-stream-add"
-            disabled={
-              draft.kind === "ssh"
-                ? !draft.target.trim()
-                : !draft.url.trim() || !draft.dockerHost.trim()
-            }
-            onClick={addStream}
-          >
-            Add
-          </Button>
-        </fieldset>
-      </form>
+              ) : null}
+              <label className="radio-row">
+                <input
+                  type="radio"
+                  name="setup-image"
+                  checked={image.kind === "file"}
+                  onChange={() => void pickImage()}
+                />{" "}
+                From a file…{image.kind === "file" ? ` ${image.path}` : ""}
+              </label>
+            </fieldset>
+          ) : null}
+        </form>
 
-      <form onSubmit={next} hidden={page !== 3}>
-        {script.events.length === 0 ? (
-          <p className="note">
-            No events. A Sump template brings its events; New Event… adds more once the project is
-            set up.
-          </p>
-        ) : (
-          <ul id="setup-events">
-            {script.events.map((e, i) => (
-              <li key={JSON.stringify(e)}>
-                {e.name} (on {e.stream}){" "}
-                <Button disabled={locked} onClick={() => removeEvent(i)}>
+        <form onSubmit={next} hidden={page !== 2}>
+          <label className="ctl block">
+            The Sump's own stream follows (containers, comma separated)
+            <input
+              id="setup-self-follow"
+              type="text"
+              disabled={locked}
+              value={followedText(script.selfFollowed)}
+              onChange={(e) => {
+                const names = namesOf(e.currentTarget.value);
+                setScript({
+                  selfFollowed: names.length ? { containers: names, services: [] } : null,
+                });
+              }}
+            />
+          </label>
+          <ul id="setup-streams">
+            {script.streams.map((s, i) => (
+              <li key={JSON.stringify(s)}>
+                {s.kind === "ssh"
+                  ? `${s.target}:${s.port}`
+                  : `log-sump ${s.dockerHost} at ${s.url}`}
+                {followedText(s.followed) ? `, following ${followedText(s.followed)}` : ""}
+                {s.kind === "logsump" ? (
+                  <input
+                    type="password"
+                    aria-label={`API key of data stream ${i + 1}`}
+                    placeholder="API key"
+                    disabled={locked}
+                    value={answers.apiKeys[i] ?? ""}
+                    onChange={(e) => {
+                      const key = e.currentTarget.value;
+                      setAnswers((a) => ({ ...a, apiKeys: { ...a.apiKeys, [i]: key } }));
+                    }}
+                  />
+                ) : null}{" "}
+                <Button disabled={locked} onClick={() => removeStream(i)}>
                   Remove
                 </Button>
               </li>
             ))}
           </ul>
-        )}
-      </form>
+          <fieldset className="keys-box" disabled={locked}>
+            <legend>Add a data stream</legend>
+            <label className="radio-row">
+              <input
+                type="radio"
+                name="setup-stream-kind"
+                checked={draft.kind === "ssh"}
+                onChange={() => setDraft({ ...draft, kind: "ssh" })}
+              />{" "}
+              A Docker host over SSH
+            </label>
+            <label className="radio-row">
+              <input
+                type="radio"
+                name="setup-stream-kind"
+                checked={draft.kind === "logsump"}
+                onChange={() => setDraft({ ...draft, kind: "logsump" })}
+              />{" "}
+              A log-sump Docker host
+            </label>
+            {draft.kind === "ssh" ? (
+              <>
+                <input
+                  id="setup-stream-target"
+                  type="text"
+                  placeholder="user@host"
+                  value={draft.target}
+                  onChange={(e) => setDraft({ ...draft, target: e.currentTarget.value })}
+                />
+                <input
+                  id="setup-stream-port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  aria-label="SSH port"
+                  value={draft.port}
+                  onChange={(e) => setDraft({ ...draft, port: Number(e.currentTarget.value) })}
+                />
+              </>
+            ) : (
+              <>
+                <input
+                  id="setup-stream-url"
+                  type="text"
+                  placeholder="https://log-sump.example.com"
+                  value={draft.url}
+                  onChange={(e) => setDraft({ ...draft, url: e.currentTarget.value })}
+                />
+                <input
+                  id="setup-stream-docker-host"
+                  type="text"
+                  placeholder="Docker host"
+                  value={draft.dockerHost}
+                  onChange={(e) => setDraft({ ...draft, dockerHost: e.currentTarget.value })}
+                />
+                <input
+                  id="setup-stream-api-key"
+                  type="password"
+                  placeholder="API key"
+                  value={draft.apiKey}
+                  onChange={(e) => setDraft({ ...draft, apiKey: e.currentTarget.value })}
+                />
+              </>
+            )}
+            <input
+              id="setup-stream-follow"
+              type="text"
+              placeholder="Containers to follow, comma separated"
+              value={draft.follow}
+              onChange={(e) => setDraft({ ...draft, follow: e.currentTarget.value })}
+            />
+            <Button
+              id="setup-stream-add"
+              disabled={
+                draft.kind === "ssh"
+                  ? !draft.target.trim()
+                  : !draft.url.trim() || !draft.dockerHost.trim()
+              }
+              onClick={addStream}
+            >
+              Add
+            </Button>
+          </fieldset>
+        </form>
 
-      <div hidden={page !== PAGES.length - 1}>
-        <ol id="setup-steps">
-          {(
-            steps ??
-            summaryOf(script).map((label): SetupStep => ({ key: label, label, state: "waiting" }))
-          ).map((s) => (
-            <li key={s.key} data-state={s.state}>
-              {s.label}
-              {steps ? ` — ${s.state}` : ""}
-              {s.reason ? `: ${s.reason}` : ""}
-            </li>
-          ))}
-        </ol>
-        {shownKey ? (
-          <div id="setup-access-shown" role="alert">
-            The private Sump's access key, shown this once: <code>{shownKey}</code>{" "}
-            <Button onClick={() => void navigator.clipboard?.writeText(shownKey)}>Copy</Button>
-          </div>
-        ) : null}
-      </div>
+        <form onSubmit={next} hidden={page !== 3}>
+          {script.events.length === 0 ? (
+            <p className="note">
+              No events. A Sump template brings its events; New Event… adds more once the project is
+              set up.
+            </p>
+          ) : (
+            <ul id="setup-events">
+              {script.events.map((e, i) => (
+                <li key={JSON.stringify(e)}>
+                  {e.name} (on {e.stream}){" "}
+                  <Button disabled={locked} onClick={() => removeEvent(i)}>
+                    Remove
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </form>
 
-      <div id="setup-error" className="error" hidden={!error}>
-        {error}
-      </div>
-    </Dialog>
+        <div hidden={page !== PAGES.length - 1}>
+          <ol id="setup-steps">
+            {(
+              steps ??
+              summaryOf(script).map((label): SetupStep => ({ key: label, label, state: "waiting" }))
+            ).map((s) => (
+              <li key={s.key} data-state={s.state}>
+                {s.label}
+                {steps ? ` — ${s.state}` : ""}
+                {s.reason ? `: ${s.reason}` : ""}
+              </li>
+            ))}
+          </ol>
+          {shownKey ? (
+            <div id="setup-access-shown" role="alert">
+              The private Sump's access key, shown this once: <code>{shownKey}</code>{" "}
+              <Button onClick={() => void navigator.clipboard?.writeText(shownKey)}>Copy</Button>
+            </div>
+          ) : null}
+        </div>
+
+        <div id="setup-error" className="error" hidden={!error}>
+          {error}
+        </div>
+      </Dialog>
+      <Dialog
+        id="dlg-setup-stop"
+        open={open && running && stopping}
+        onClose={() => setStopping(false)}
+        title="Stop the setup?"
+        actions={
+          <>
+            <Button id="setup-stop-cancel" onClick={() => setStopping(false)}>
+              Keep Going
+            </Button>
+            <Button
+              id="setup-stop-confirm"
+              kind="danger"
+              onClick={() => {
+                setStopping(false);
+                void bridge.setup?.stop();
+              }}
+            >
+              Stop
+            </Button>
+          </>
+        }
+      >
+        <p className="dlg-intro">It stops after the step running now. The steps done stay done.</p>
+      </Dialog>
+    </>
   );
 }

@@ -1,0 +1,60 @@
+{
+  "name": "correlate",
+  "displayName": "correlate",
+  "description": "Correlate container telemetry with service logs on a shared, clickable timeline, inside VS Code",
+  "publisher": "canticatech",
+  "private": true,
+  "engines": {
+    "vscode": "^1.150.0"
+  },
+  "categories": [
+    "Visualization",
+    "Debuggers",
+    "Other"
+  ],
+  "icon": "icon.png",
+  "main": "./extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": true
+  },
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "correlate",
+          "title": "correlate",
+          "icon": "activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "correlate": [
+        {
+          "type": "webview",
+          "id": "correlate.sidebar",
+          "name": "Projects",
+          "icon": "activity.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "correlate.open",
+        "title": "Open",
+        "category": "correlate"
+      },
+      {
+        "command": "correlate.restart",
+        "title": "Restart",
+        "category": "correlate"
+      }
+    ]
+  }
+}

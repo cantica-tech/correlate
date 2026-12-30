@@ -13,11 +13,13 @@ import { bare, cssBlocks, cttcRules } from "../../testing/cttcCss.js";
 import { MenuBar } from "../MenuBar.js";
 import {
   accText,
+  hasShortcut,
   MENUS,
   type MenuItem,
   PROJECT_ACTIONS,
   SHORTCUTS,
   shortcutFor,
+  vsCodeMenus,
 } from "../menus.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -166,5 +168,26 @@ describe("br-STYLE-000001-sJpO9KMY: menubar.css is cttc's", () => {
     expect(blocks).toHaveLength(1);
     expect(bare(ours.slice(ours.indexOf("*/") + 2))).toBe(bare(blocks[0]?.body ?? ""));
     expect(bare(blocks[0]?.body ?? "")).toBe(cttcRules(93, 177));
+  });
+});
+
+describe("TEST-000420-sJpO9KMY: the menus in VS Code (FR-000419-sJpO9KMY)", () => {
+  it("are File and Help, without what VS Code provides itself, and no stray separator", () => {
+    const menus = vsCodeMenus();
+    expect(menus.map((m) => m.label)).toEqual(["File", "Help"]);
+    const lines = menus.flatMap((m) => m.items);
+    const actions = lines.flatMap((l) => (typeof l === "object" && "action" in l ? l.action : []));
+    for (const gone of ["quit", "restart", "check-updates"]) expect(actions).not.toContain(gone);
+    expect(actions).toContain("ship-logs");
+    for (const { items: shown } of menus) {
+      expect(shown[shown.length - 1]).not.toBe("separator");
+      expect(shown.some((l, i) => l === "separator" && shown[i + 1] === "separator")).toBe(false);
+    }
+  });
+
+  it("keep only the shortcut VS Code does nothing with", () => {
+    const actions = [...new Set(Object.values(SHORTCUTS))];
+    expect(actions.filter((a) => hasShortcut(a, true))).toEqual(["save-project"]);
+    expect(actions.every((a) => hasShortcut(a, false))).toBe(true);
   });
 });

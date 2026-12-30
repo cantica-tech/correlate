@@ -121,7 +121,15 @@ async function opened(
       <SetupWizard bridge={bridge} open onClose={() => {}} from={options.from ?? null} say={say} />,
     ),
   );
-  return { run, resume, save, say, progress: (s: SetupStep[]) => act(async () => progress(s)) };
+  const stop = bridge.setup?.stop;
+  return {
+    run,
+    resume,
+    save,
+    say,
+    stop,
+    progress: (s: SetupStep[]) => act(async () => progress(s)),
+  };
 }
 
 /** Fill the project and Sump pages to reach the streams page. */
@@ -248,6 +256,22 @@ describe("TEST-000400-sJpO9KMY: Set Up shows each step, stops at a failure and r
     expect($("#setup-steps")?.textContent).toContain("Create project Shop — running");
     expect(h.say).toHaveBeenCalledWith("Project Shop is set up");
     expect(button("Close")).toBeDefined();
+  });
+
+  it("TEST-000420-sJpO9KMY: Stop asks in a dialog of its own, then stops after the step running", async () => {
+    const h = await opened({ run: () => new Promise(() => {}) });
+    await toStreams();
+    await click("Next");
+    await click("Next");
+    await click("Set Up");
+    await click("Stop");
+    expect($("#dlg-setup-stop")?.hasAttribute("open")).toBe(true);
+    await act(async () => $("#setup-stop-cancel")?.click());
+    expect($("#dlg-setup-stop")?.hasAttribute("open")).toBe(false);
+    expect(h.stop).not.toHaveBeenCalled();
+    await click("Stop");
+    await act(async () => $("#setup-stop-confirm")?.click());
+    expect(h.stop).toHaveBeenCalledOnce();
   });
 
   it("shows a failed step with its reason, opens its page, and Resume runs from it", async () => {
