@@ -2,10 +2,11 @@
  * What the app's `preload.cjs` gets for `require("electron")` in a VS Code
  * webview (REQ-000133-sJpO9KMY): `contextBridge` and `ipcRenderer` over the
  * webview's messages. Bundled with `preload.cjs`, it runs before the app's
- * renderer, says which page this is (`window.correlateHost`), and applies the
+ * renderer, says which page this is (`window.correlateHost`), carries the
+ * messages of its floating dialogs (REQ-000134-sJpO9KMY), and applies the
  * app's theme choice, which only Electron's `nativeTheme` could otherwise.
  */
-import type { FromPage, Reply, ThemeMode, ToPage, ViewName } from "./protocol.js";
+import type { FromPage, PageView, Reply, ThemeMode, ToPage } from "./protocol.js";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromPage): void };
 
@@ -14,11 +15,29 @@ const vscode = acquireVsCodeApi();
 const meta = (name: string) =>
   document.querySelector<HTMLMetaElement>(`meta[name="correlate-${name}"]`)?.content;
 
-(window as { correlateHost?: { view: ViewName } }).correlateHost = {
-  view: meta("view") === "sidebar" ? "sidebar" : "main",
+/** What the page's floating dialogs hear (REQ-000134-sJpO9KMY, `renderer/src/floating`). */
+const hostListeners = new Set<(message: ToPage) => void>();
+const view = meta("view");
+
+(
+  window as {
+    correlateHost?: {
+      view: PageView;
+      post(message: FromPage): void;
+      onMessage(listener: (message: ToPage) => void): () => void;
+    };
+  }
+).correlateHost = {
+  view: view === "sidebar" || view === "dialog" ? view : "main",
+  post: (message) => vscode.postMessage(message),
+  onMessage(listener) {
+    hostListeners.add(listener);
+    return () => hostListeners.delete(listener);
+  },
 };
 
-let calls = 0;
+/** A floating dialog's page numbers its calls from its own first one, so that their replies find it. */
+let calls = Number(meta("calls")) || 0;
 const waiting = new Map<number, (reply: Reply) => void>();
 type Listener = (event: unknown, value: unknown) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -89,6 +108,7 @@ window.addEventListener("message", (event: MessageEvent<ToPage>) => {
     for (const listener of [...(listeners.get(message.channel) ?? [])])
       listener(undefined, message.value);
   } else if (message.t === "theme") applyTheme(message.mode);
+  else for (const listener of [...hostListeners]) listener(message);
 });
 window.addEventListener("error", (event) => {
   vscode.postMessage({

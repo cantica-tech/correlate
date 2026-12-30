@@ -84,6 +84,33 @@ async function frameWith(page: Page, selector: string): Promise<Frame> {
   throw new Error(`no webview has ${selector}`);
 }
 
+/**
+ * The floating dialog that has `selector` (REQ-000134-sJpO9KMY): its frame,
+ * in a VS Code window of its own, never `main`'s.
+ */
+async function floatWith(
+  app: ElectronApplication,
+  main: Page,
+  selector: string,
+): Promise<{ window: Page; frame: Frame }> {
+  const until = Date.now() + 40_000;
+  while (Date.now() < until) {
+    for (const window of app.windows()) {
+      if (window === main) continue;
+      for (const frame of window.frames())
+        if (
+          await frame
+            .locator(selector)
+            .count()
+            .catch(() => 0)
+        )
+          return { window, frame };
+    }
+    await main.waitForTimeout(200);
+  }
+  throw new Error(`no floating window has ${selector}`);
+}
+
 /** Open the side bar's view. */
 async function open(app: ElectronApplication): Promise<Page> {
   const page = await app.firstWindow();
@@ -104,6 +131,8 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
   let page: Page;
   let sidebar: Frame;
   let main: Frame;
+  /** Preferences, floating (REQ-000134-sJpO9KMY). */
+  let prefs: { window: Page; frame: Frame };
   /** The first VS Code's process, ended whatever happens. */
   let code: ReturnType<ElectronApplication["process"]>;
 
@@ -124,9 +153,13 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   }, 60_000);
 
-  it("TEST-000416, TEST-000417: the first start asks about Docker in the editor tab, then for the Log Sump in the side bar", async () => {
-    await main.locator("#dlg-docker-question[open]").waitFor();
-    await main.getByRole("button", { name: "Never Use Docker Here" }).click();
+  it("TEST-000416, TEST-000417, TEST-000423: the first start asks about Docker in a window of its own, then for the Log Sump in the side bar", async () => {
+    const docker = await floatWith(app, page, "#dlg-docker-question[open]");
+    // The editor tab waits under its shade, as under a modal.
+    await main.locator(".floating-shade").waitFor();
+    await docker.frame.getByRole("button", { name: "Never Use Docker Here" }).click();
+    await expect.poll(() => docker.window.isClosed()).toBe(true);
+    expect(await main.locator(".floating-shade").count()).toBe(0);
     // BUG-000122-sJpO9KMY: asked where the sidebar is, once.
     await sidebar.getByRole("textbox", { name: "New project name" }).waitFor();
     expect(await main.getByRole("textbox", { name: "New project name" }).count()).toBe(0);
@@ -152,7 +185,7 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     // Preferences are the main page's: kept for it until it is there.
     await sidebar.getByRole("button", { name: "Preferences" }).click();
     main = await frameWith(page, "#main-content");
-    await main.locator("#dlg-preferences[open]").waitFor();
+    prefs = await floatWith(app, page, "#dlg-preferences[open]");
     await main.getByRole("tab", { name: /Shop/, includeHidden: true }).waitFor();
   }, 60_000);
 
@@ -160,19 +193,34 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     const page1 = () => main.evaluate(() => getComputedStyle(document.body).backgroundColor);
     const dark = (frame: Frame) =>
       frame.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
-    await main.locator('#dlg-preferences [data-pane="pane-preferences"]').click();
-    await main.locator("#theme-mode-switch").getByText("Dark", { exact: true }).click();
+    const dialog = prefs.frame;
+    await dialog.locator('#dlg-preferences [data-pane="pane-preferences"]').click();
+    await dialog.locator("#theme-mode-switch").getByText("Dark", { exact: true }).click();
     await expect.poll(() => dark(main)).toBe(true);
     await expect.poll(() => dark(sidebar)).toBe(true);
+    await expect.poll(() => dark(dialog)).toBe(true);
     const night = await page1();
-    await main.locator("#theme-mode-switch").getByText("Light", { exact: true }).click();
+    await dialog.locator("#theme-mode-switch").getByText("Light", { exact: true }).click();
     await expect.poll(() => dark(sidebar)).toBe(false);
     await expect.poll(page1).not.toBe(night);
     expect(settings(home).themeMode).toBe("light");
-    await main.locator("#dlg-theme-close").click();
+    await dialog.locator("#dlg-theme-close").click();
+    await expect.poll(() => prefs.window.isClosed()).toBe(true);
     expect(await main.locator("#menubar .menu-label").allTextContents()).toEqual(["File", "Help"]);
     expect(await main.locator('[data-action="quit"], [data-action="restart"]').count()).toBe(0);
     expect(await sidebar.locator("#ab-redock").isVisible()).toBe(false);
+  }, 60_000);
+
+  it("TEST-000423: closing a dialog's window is its Escape, and the dialog opens again when asked", async () => {
+    await sidebar.getByRole("button", { name: "Preferences" }).click();
+    const again = await floatWith(app, page, "#dlg-preferences[open]");
+    await again.window.close();
+    await expect.poll(() => main.locator(".floating-shade").count()).toBe(0);
+    // Dismissed: asked again, it opens again.
+    await sidebar.getByRole("button", { name: "Preferences" }).click();
+    const third = await floatWith(app, page, "#dlg-preferences[open]");
+    await third.frame.locator("#dlg-preferences").press("Escape");
+    await expect.poll(() => third.window.isClosed()).toBe(true);
   }, 60_000);
 
   it("TEST-000418: everything is kept in the extension's folder, none in the desktop app's", async () => {

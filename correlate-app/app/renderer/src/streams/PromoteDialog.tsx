@@ -11,6 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import type { PromoteResult, ShellBridge } from "../shell/bridge.js";
 import { useVaultGate } from "../shell/VaultDialog.js";
 import { listStreams, type Stream } from "./api.js";
@@ -62,7 +63,7 @@ export function consentSteps(parent: string, stream: Stream, version: string | n
 }
 
 /** The consent dialog of Create Sub-Sump on This Host…. */
-export function PromoteDialog({ bridge, open, onClose, onPromoted }: PromoteDialogProps) {
+function PromoteDialogShown({ bridge, open, onClose, onPromoted }: PromoteDialogProps) {
   const [streams, setStreams] = useState<Stream[]>([]);
   const [chosen, setChosen] = useState("");
   const [parent, setParent] = useState("this Sump");
@@ -163,3 +164,9 @@ export function PromoteDialog({ bridge, open, onClose, onPromoted }: PromoteDial
     </Dialog>
   );
 }
+
+/** PromoteDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const PromoteDialog = floating("PromoteDialog", PromoteDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

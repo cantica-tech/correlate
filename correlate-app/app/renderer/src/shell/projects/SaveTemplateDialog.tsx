@@ -7,6 +7,7 @@
  */
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../../components/index.js";
+import { floating } from "../../floating/floating.js";
 import type { ShellBridge } from "../bridge.js";
 
 /** The dialog's props. */
@@ -20,7 +21,7 @@ export interface SaveTemplateDialogProps {
 }
 
 /** The dialog. */
-export function SaveTemplateDialog({ bridge, sump, onClose, say }: SaveTemplateDialogProps) {
+function SaveTemplateDialogShown({ bridge, sump, onClose, say }: SaveTemplateDialogProps) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -86,3 +87,9 @@ export function SaveTemplateDialog({ bridge, sump, onClose, say }: SaveTemplateD
     </Dialog>
   );
 }
+
+/** SaveTemplateDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const SaveTemplateDialog = floating("SaveTemplateDialog", SaveTemplateDialogShown, {
+  open: (p) => p.sump !== null,
+  dismiss: (p) => p.onClose(),
+});

@@ -11,6 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import type { SumpRequester } from "../shell/bridge.js";
 import { listStreams, type Stream } from "../streams/api.js";
 import {
@@ -94,7 +95,7 @@ export interface EventFormDialogProps {
 }
 
 /** The dialog. */
-export function EventFormDialog(props: EventFormDialogProps) {
+function EventFormDialogShown(props: EventFormDialogProps) {
   const { open, editing, request, activeStream, say, onSaved, onStale, onClose } = props;
   const [streams, setStreams] = useState<Stream[]>([]);
   const [name, setName] = useState("");
@@ -476,3 +477,9 @@ export function EventFormDialog(props: EventFormDialogProps) {
     </Dialog>
   );
 }
+
+/** EventFormDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const EventFormDialog = floating("EventFormDialog", EventFormDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

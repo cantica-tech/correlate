@@ -8,6 +8,7 @@
  * by its Upgrade….
  */
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import type { UpdateBridge, UpdateState } from "./bridge.js";
 
 /** The dialog's props. */
@@ -25,7 +26,7 @@ function mb(bytes: number): string {
 }
 
 /** The dialog. */
-export function UpdateDialog({ update, state, open, onClose }: UpdateDialogProps) {
+function UpdateDialogShown({ update, state, open, onClose }: UpdateDialogProps) {
   const release = "release" in state ? state.release : undefined;
   const busy = state.status === "checking" || state.status === "downloading";
   const actions = (
@@ -118,3 +119,9 @@ export function UpdateDialog({ update, state, open, onClose }: UpdateDialogProps
     </Dialog>
   );
 }
+
+/** UpdateDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const UpdateDialog = floating("UpdateDialog", UpdateDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

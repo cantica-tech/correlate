@@ -18,6 +18,8 @@ you close it. **correlate: Restart** stops correlate and starts it again.
 
 - **Settings** are in correlate's own Preferences, on the sidebar's toolbar.
   VS Code's settings have none for correlate.
+- **Dialogs open in windows of their own**, which you can move anywhere.
+  Closing one cancels it, as Escape does.
 - **Its data is its own.** Projects, keys and preferences are in
   `~/.correlate-vscode`, apart from the correlate desktop app's. To bring a
   project over, export it there, import it here, then reconnect its Sumps.

@@ -8,6 +8,7 @@
  * stylesheet and ours (`tests/parity/`).
  */
 import { Button, Dialog } from "../../components/index.js";
+import { floating } from "../../floating/floating.js";
 import type { ChildChoice, StoreAnswer } from "../bridge.js";
 
 /** A delete's confirmation: its steps, its button, and the sub-Sumps it may take along. */
@@ -30,7 +31,7 @@ export interface DeleteAsked {
  * Delete Project… and Delete Log Sump…'s confirmation: its steps, then each
  * sub-Sump's choice; Upgrade…'s, then where the image comes from.
  */
-export function ConfirmDeleteDialog({
+function ConfirmDeleteDialogShown({
   asked,
   choices,
   onChoose,
@@ -146,7 +147,7 @@ export function ConfirmDeleteDialog({
 }
 
 /** Export Project…'s files that are gone, before going on without them. */
-export function ExportMissingDialog({
+function ExportMissingDialogShown({
   missing,
   onCancel,
   onExport,
@@ -193,7 +194,7 @@ export interface FailedSteps {
 }
 
 /** A delete that did not complete: each step, done or not, and what stays. */
-export function DeleteStepsDialog({
+function DeleteStepsDialogShown({
   failed,
   onClose,
 }: {
@@ -226,7 +227,7 @@ export function DeleteStepsDialog({
 }
 
 /** A project changed on disk while it has unsaved changes here: whose to keep. */
-export function StoreConflictDialog({
+function StoreConflictDialogShown({
   name,
   onCancel,
   onDisk,
@@ -267,7 +268,7 @@ export function StoreConflictDialog({
 }
 
 /** A move onto names already there: Keep both adds a number, nothing is replaced. */
-export function KeepBothDialog({
+function KeepBothDialogShown({
   names,
   onCancel,
   onKeepBoth,
@@ -306,7 +307,7 @@ export function KeepBothDialog({
 }
 
 /** Move to…'s question: where, from a list. */
-export function MoveToDialog({
+function MoveToDialogShown({
   choosing,
   choice,
   onChoice,
@@ -360,7 +361,7 @@ export function MoveToDialog({
 }
 
 /** A file or folder's delete: its view closes if open, and it goes to the system trash. */
-export function DeleteEntryDialog({
+function DeleteEntryDialogShown({
   deleting,
   onCancel,
   onDelete,
@@ -395,7 +396,7 @@ export function DeleteEntryDialog({
 }
 
 /** Uninstall's confirmation, from the status bar's Sump menu: its three steps. */
-export function UninstallSumpDialog({
+function UninstallSumpDialogShown({
   name,
   onCancel,
   onUninstall,
@@ -435,7 +436,7 @@ export function UninstallSumpDialog({
  * Use This Sump…'s confirmation (br-PROJ-000008-sJpO9KMY): a Sump answering
  * as another one is taken as this node's Sump from now on.
  */
-export function UseSumpDialog({
+function UseSumpDialogShown({
   name,
   onCancel,
   onUse,
@@ -470,3 +471,57 @@ export function UseSumpDialog({
     </Dialog>
   );
 }
+
+/** ConfirmDeleteDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const ConfirmDeleteDialog = floating("ConfirmDeleteDialog", ConfirmDeleteDialogShown, {
+  open: (p) => p.asked !== null,
+  dismiss: (p) => p.onCancel(),
+});
+
+/** ExportMissingDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const ExportMissingDialog = floating("ExportMissingDialog", ExportMissingDialogShown, {
+  open: (p) => p.missing !== null,
+  dismiss: (p) => p.onCancel(),
+});
+
+/** DeleteStepsDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const DeleteStepsDialog = floating("DeleteStepsDialog", DeleteStepsDialogShown, {
+  open: (p) => p.failed !== null,
+  dismiss: (p) => p.onClose(),
+});
+
+/** StoreConflictDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const StoreConflictDialog = floating("StoreConflictDialog", StoreConflictDialogShown, {
+  open: (p) => p.name !== null,
+  dismiss: (p) => p.onCancel(),
+});
+
+/** KeepBothDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const KeepBothDialog = floating("KeepBothDialog", KeepBothDialogShown, {
+  open: (p) => p.names !== null,
+  dismiss: (p) => p.onCancel(),
+});
+
+/** MoveToDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const MoveToDialog = floating("MoveToDialog", MoveToDialogShown, {
+  open: (p) => p.choosing !== null,
+  dismiss: (p) => p.onCancel(),
+});
+
+/** DeleteEntryDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const DeleteEntryDialog = floating("DeleteEntryDialog", DeleteEntryDialogShown, {
+  open: (p) => p.deleting !== null,
+  dismiss: (p) => p.onCancel(),
+});
+
+/** UninstallSumpDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const UninstallSumpDialog = floating("UninstallSumpDialog", UninstallSumpDialogShown, {
+  open: (p) => p.name !== null,
+  dismiss: (p) => p.onCancel(),
+});
+
+/** UseSumpDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const UseSumpDialog = floating("UseSumpDialog", UseSumpDialogShown, {
+  open: (p) => p.name !== null,
+  dismiss: (p) => p.onCancel(),
+});

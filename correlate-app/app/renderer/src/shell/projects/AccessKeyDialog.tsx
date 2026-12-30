@@ -4,6 +4,7 @@
  * app nor the Sump can show it again.
  */
 import { Button, Dialog } from "../../components/index.js";
+import { floating } from "../../floating/floating.js";
 import { KEY_SHOWN_ONCE } from "../NewSumpDialog.js";
 
 /** The dialog's props: the Sump's label and its new key; null when closed. */
@@ -13,7 +14,7 @@ export interface AccessKeyDialogProps {
 }
 
 /** The dialog. */
-export function AccessKeyDialog({ shown, onClose }: AccessKeyDialogProps) {
+function AccessKeyDialogShown({ shown, onClose }: AccessKeyDialogProps) {
   return (
     <Dialog
       id="dlg-access-key"
@@ -45,3 +46,9 @@ export function AccessKeyDialog({ shown, onClose }: AccessKeyDialogProps) {
     </Dialog>
   );
 }
+
+/** AccessKeyDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const AccessKeyDialog = floating("AccessKeyDialog", AccessKeyDialogShown, {
+  open: (p) => p.shown !== null,
+  dismiss: (p) => p.onClose(),
+});

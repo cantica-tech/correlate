@@ -7,22 +7,13 @@
  * goes on. The Shell provides the question; components ask it with
  * `useConfirmAbandon()`.
  */
-import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import type { RecordingState, ShellBridge } from "../shell/bridge.js";
+import { AbandonContext, type ConfirmAbandon, needsAsking } from "./abandonContext.js";
 
-/**
- * Ask before `action` ("Switching to Sump b", ...): true to go on (nothing
- * recording, or the user abandoned it), false to stop. `when` narrows it to
- * the recordings the action touches.
- */
-export type ConfirmAbandon = (
-  action: string,
-  when?: (recording: RecordingState) => boolean,
-) => Promise<boolean>;
-
-/** Without a Shell (a component alone), nothing is asked. */
-const AbandonContext = createContext<ConfirmAbandon>(async () => true);
+export { AbandonContext, type ConfirmAbandon, needsAsking };
 
 /** The question, as the Shell provides it. */
 export function useConfirmAbandon(): ConfirmAbandon {
@@ -36,15 +27,6 @@ export function recordingWords(status: RecordingState["status"]): string {
   return "stopped but not saved";
 }
 
-/** Whether `action` must ask: a recording not idle, and touched (`when`). */
-export function needsAsking(
-  recording: RecordingState | null | undefined,
-  when?: (recording: RecordingState) => boolean,
-): recording is RecordingState {
-  if (!recording || recording.status === "idle") return false;
-  return when ? when(recording) : true;
-}
-
 /** The dialog's props. */
 export interface AbandonDialogProps {
   /** The action and the recording's state, or null when closed. */
@@ -54,7 +36,7 @@ export interface AbandonDialogProps {
 }
 
 /** "Abandon the recording?": Cancel, or Abandon recording (danger). */
-export function AbandonDialog({ asking, onCancel, onAbandon }: AbandonDialogProps) {
+function AbandonDialogShown({ asking, onCancel, onAbandon }: AbandonDialogProps) {
   return (
     <Dialog
       id="dlg-abandon-recording"
@@ -126,3 +108,9 @@ export function AbandonProvider({
     </AbandonContext.Provider>
   );
 }
+
+/** AbandonDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const AbandonDialog = floating("AbandonDialog", AbandonDialogShown, {
+  open: (p) => p.asking !== null,
+  dismiss: (p) => p.onCancel(),
+});

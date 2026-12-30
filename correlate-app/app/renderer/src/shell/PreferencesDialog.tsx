@@ -13,6 +13,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Dialog, SegControl, Switch } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import { Icon } from "../icons/Icon.js";
 import { APPEARANCE_DEFAULTS, appearance, setAppearance } from "../theme/appearance.js";
 import type {
@@ -71,7 +72,7 @@ export function ownLogText(state: OwnLogState | null): string {
 }
 
 /** The dialog. */
-export function PreferencesDialog(props: PreferencesDialogProps) {
+function PreferencesDialogShown(props: PreferencesDialogProps) {
   const { open, onClose, bridge, theme, onTheme, statusBar, onStatusBar, live, onLive } = props;
   const [pane, setPane] = useState<Pane>("pane-settings");
   const [ownLog, setOwnLog] = useState<OwnLogState | null>(null);
@@ -406,3 +407,9 @@ export function PreferencesDialog(props: PreferencesDialogProps) {
     </Dialog>
   );
 }
+
+/** PreferencesDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const PreferencesDialog = floating("PreferencesDialog", PreferencesDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

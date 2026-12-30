@@ -1,6 +1,7 @@
 /**
  * correlate in VS Code (REQ-000133-sJpO9KMY): the app's own sidebar in the
- * Primary Side Bar, its projects in one editor tab, and its own main process
+ * Primary Side Bar, its projects in one editor tab, its dialogs in floating
+ * windows of their own (REQ-000134-sJpO9KMY), and its own main process
  * behind them. Nothing starts until one of them is opened. correlate's
  * settings are its Preferences dialog's; the extension adds none to VS Code's.
  */
@@ -10,12 +11,15 @@ import * as vscode from "vscode";
 import { Backend } from "./backend.js";
 import { doCall } from "./calls.js";
 import { appEnv, dataFolder, prepare, type Taken, takeWindow } from "./data.js";
+import { type FloatEvents, Floats, type FloatWindow } from "./floats.js";
 import { appPage, messagePage } from "./html.js";
-import type { FromBackend, FromPage, ThemeMode, ViewName } from "./protocol.js";
+import type { FromBackend, FromPage, PageView, ThemeMode, ViewName } from "./protocol.js";
 import { Surface } from "./surface.js";
 
 const VIEW = "correlate.sidebar";
 const PANEL = "correlate.main";
+/** A floating dialog's editor (REQ-000134-sJpO9KMY). */
+const DIALOG = "correlate.dialog";
 /** Where the vault's key is in VS Code's secret storage. */
 const VAULT_KEY = "vaultKey";
 /** How long, and how often, to wait for a window being reloaded to let go, in ms. */
@@ -41,6 +45,13 @@ class Correlate {
     "sidebar",
     () => void vscode.commands.executeCommand(`${VIEW}.focus`),
   );
+  /** The pages' dialogs, each in a floating window of its own (REQ-000134-sJpO9KMY). */
+  private readonly floats = new Floats(
+    (calls, events) => this.openFloat(calls, events),
+    (message) => this.backend?.send(message),
+  );
+  /** Floating windows are made one after the other: each moves the editor that is active. */
+  private floating: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -64,6 +75,7 @@ class Correlate {
     view.onDidDispose(() => {
       if (this.view !== view) return;
       this.view = undefined;
+      this.floats.closeOwned(this.sidebar);
       this.sidebar.closed();
     });
     this.listen(view.webview, this.sidebar);
@@ -87,6 +99,7 @@ class Correlate {
     panel.onDidDispose(() => {
       if (this.panel !== panel) return;
       this.panel = undefined;
+      this.floats.closeOwned(this.main);
       this.main.closed();
     });
     this.listen(panel.webview, this.main);
@@ -97,28 +110,70 @@ class Correlate {
   private listen(webview: vscode.Webview, surface: Surface): void {
     webview.onDidReceiveMessage((message: FromPage) => {
       if (message.t === "start") void this.start();
-      else surface.fromPage(message);
+      else if (!this.floats.fromOwner(surface, message)) surface.fromPage(message);
     });
   }
 
-  /** Load a page: the app's, or the message in its place. */
-  private load(webview: vscode.Webview, surface: Surface): void {
-    webview.options = { enableScripts: true, localResourceRoots: [this.file("page")] };
-    if (this.message) {
-      surface.closed();
-      webview.html = messagePage(this.message.text, this.message.button);
-      return;
-    }
-    surface.opened((message) => void webview.postMessage(message));
-    webview.html = appPage({
-      view: surface.view,
+  /**
+   * A window for a floating dialog: an editor of its own, moved out to a
+   * window of its own, showing the app's page for that dialog alone.
+   */
+  private openFloat(calls: number, events: FloatEvents): FloatWindow {
+    const panel = vscode.window.createWebviewPanel(
+      DIALOG,
+      "correlate",
+      { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        localResourceRoots: [this.file("page")],
+      },
+    );
+    panel.iconPath = this.file("icon.png");
+    panel.webview.onDidReceiveMessage((message: FromPage) => events.message(message));
+    panel.onDidDispose(() => events.closed());
+    panel.webview.html = this.appHtml(panel.webview, "dialog", calls);
+    this.floating = this.floating
+      .then(() => vscode.commands.executeCommand("workbench.action.moveEditorToNewWindow"))
+      .catch((error: Error) =>
+        this.output.appendLine(`correlate could not float a dialog: ${error.message}`),
+      );
+    return {
+      post: (message) => void panel.webview.postMessage(message),
+      reveal: () => panel.reveal(undefined, false),
+      setTitle: (title) => {
+        panel.title = title;
+      },
+      close: () => panel.dispose(),
+    };
+  }
+
+  /** The app's page for `view`. */
+  private appHtml(webview: vscode.Webview, view: PageView, calls?: number): string {
+    return appPage({
+      view,
       theme: this.theme,
       css: this.css,
       scripts: ["preload.js", "bundle.js"].map((name) =>
         webview.asWebviewUri(this.file("page", name)).toString(),
       ),
       cspSource: webview.cspSource,
+      calls,
     });
+  }
+
+  /** Load a page: the app's, or the message in its place. */
+  private load(webview: vscode.Webview, surface: Surface): void {
+    webview.options = { enableScripts: true, localResourceRoots: [this.file("page")] };
+    // A page loaded again has none of the dialogs it floated.
+    this.floats.closeOwned(surface);
+    if (this.message) {
+      surface.closed();
+      webview.html = messagePage(this.message.text, this.message.button);
+      return;
+    }
+    surface.opened((message) => void webview.postMessage(message));
+    webview.html = this.appHtml(webview, surface.view);
   }
 
   /** Load both pages, those that are open. */
@@ -204,17 +259,20 @@ class Correlate {
         else void vscode.commands.executeCommand(`${VIEW}.focus`);
         break;
       case "reload":
+        // A page loaded again has none of the dialogs it floated (`load`).
         if (this.main.is(message.id) && this.panel) this.load(this.panel.webview, this.main);
         else if (this.sidebar.is(message.id) && this.view)
           this.load(this.view.webview, this.sidebar);
         break;
       case "page":
+        if (this.floats.toFloats(message.id, message.message)) break;
         (this.main.is(message.id) ? this.main : this.sidebar).toPage(message.message);
         break;
       case "theme":
         this.theme = message.mode;
         this.main.toPage(message);
         this.sidebar.toPage(message);
+        this.floats.theme(message.mode);
         break;
       case "call": {
         const { call } = message;
@@ -233,6 +291,7 @@ class Correlate {
   /** The app's process ended: started again if it asked, else said. */
   private ended({ relaunch, asked }: { relaunch: boolean; asked: boolean }): void {
     this.backend = undefined;
+    this.floats.closeAll();
     this.main.stopped();
     this.sidebar.stopped();
     this.letGo();

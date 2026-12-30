@@ -33,6 +33,11 @@ export class Surface {
     return this.id === id;
   }
 
+  /** The backend's window, once it asked for its page: its floating dialogs call as it. */
+  get windowId(): number | undefined {
+    return this.id;
+  }
+
   /** The backend is ready for this window: the page's waiting requests go. */
   ready(id: number): void {
     this.id = id;

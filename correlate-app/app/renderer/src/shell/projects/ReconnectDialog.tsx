@@ -13,6 +13,7 @@
  */
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../../components/index.js";
+import { floating } from "../../floating/floating.js";
 import type { PanelSumpView, ShellBridge } from "../bridge.js";
 import { useVaultGate } from "../VaultDialog.js";
 
@@ -27,7 +28,7 @@ export interface ReconnectDialogProps {
 }
 
 /** The dialog. */
-export function ReconnectDialog({ bridge, sump, onClose, say }: ReconnectDialogProps) {
+function ReconnectDialogShown({ bridge, sump, onClose, say }: ReconnectDialogProps) {
   const { ensure } = useVaultGate();
   const [target, setTarget] = useState("");
   const [port, setPort] = useState(22);
@@ -168,3 +169,9 @@ export function ReconnectDialog({ bridge, sump, onClose, say }: ReconnectDialogP
     </Dialog>
   );
 }
+
+/** ReconnectDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const ReconnectDialog = floating("ReconnectDialog", ReconnectDialogShown, {
+  open: (p) => p.sump !== null,
+  dismiss: (p) => p.onClose(),
+});

@@ -5,6 +5,7 @@
  */
 import { useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 
 /** A delay is at most a day either way (the main process clamps it too). */
 const MAX = 86_400;
@@ -17,7 +18,7 @@ export interface DelayDialogProps {
 }
 
 /** The dialog. */
-export function DelayDialog({ delaying, onSet, onClose }: DelayDialogProps) {
+function DelayDialogShown({ delaying, onSet, onClose }: DelayDialogProps) {
   const [value, setValue] = useState("");
   const [shownFor, setShownFor] = useState<DelayDialogProps["delaying"]>(null);
   if (delaying !== shownFor) {
@@ -68,3 +69,9 @@ export function DelayDialog({ delaying, onSet, onClose }: DelayDialogProps) {
     </Dialog>
   );
 }
+
+/** DelayDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const DelayDialog = floating("DelayDialog", DelayDialogShown, {
+  open: (p) => p.delaying !== null,
+  dismiss: (p) => p.onClose(),
+});

@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import type { ImageChoice, ShellBridge, SumpTemplate, TemplateStream } from "./bridge.js";
 
 /** The dialog's props. */
@@ -34,7 +35,7 @@ export function streamText(stream: TemplateStream): string {
 type Draft = SumpTemplate;
 
 /** The dialog. */
-export function TemplatesDialog({ bridge, open, onClose, say }: TemplatesDialogProps) {
+function TemplatesDialogShown({ bridge, open, onClose, say }: TemplatesDialogProps) {
   const [templates, setTemplates] = useState<SumpTemplate[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState("");
@@ -301,3 +302,9 @@ export function TemplatesDialog({ bridge, open, onClose, say }: TemplatesDialogP
     </Dialog>
   );
 }
+
+/** TemplatesDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const TemplatesDialog = floating("TemplatesDialog", TemplatesDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

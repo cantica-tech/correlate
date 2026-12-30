@@ -7,6 +7,43 @@
 /** The backend's windows: the editor tab's page and the Primary Side Bar's. */
 export type ViewName = "main" | "sidebar";
 
+/** A page: one of the backend's windows, or a floating dialog's window (REQ-000134-sJpO9KMY). */
+export type PageView = ViewName | "dialog";
+
+/**
+ * A call between a floating dialog and its owner page, carried as is
+ * (`renderer/src/floating/relay.ts`).
+ */
+export type RelayMessage = { k: "call" | "return"; call: number; [more: string]: unknown };
+
+/**
+ * What a page says about the dialogs it floats (REQ-000134-sJpO9KMY,
+ * `renderer/src/floating/floating.tsx`): open or change one (`float`), close
+ * it (`unfloat`), bring it forward (`raise`), or call into it (`relay`).
+ */
+export type FromOwner =
+  | { t: "float"; session: string; name: string; props: unknown }
+  | { t: "unfloat"; session: string }
+  | { t: "raise"; session: string }
+  | { t: "relay"; session: string; message: RelayMessage };
+
+/** What a floating dialog's page says: it is ready, its title, or a call to its owner. */
+export type FromFloating =
+  | { t: "floating" }
+  | { t: "title"; title: string }
+  | { t: "relay"; message: RelayMessage };
+
+/** What an owner page hears about its dialogs: closed by the user, started again, or a call. */
+export type ToOwner =
+  | { t: "dismissed"; session: string }
+  | { t: "reset"; session: string }
+  | { t: "relay"; session: string; message: RelayMessage };
+
+/** What a floating dialog's page hears: its dialog and props, or a call from its owner. */
+export type ToFloating =
+  | { t: "dialog"; name: string; props: unknown }
+  | { t: "relay"; message: RelayMessage };
+
 /** The theme choice, as the app's `nativeTheme.themeSource`. */
 export type ThemeMode = "system" | "light" | "dark";
 
@@ -43,10 +80,12 @@ export type FromPage =
   /** An uncaught error, for the app's own log. */
   | { t: "problem"; message: string; source: string; line: number }
   /** Start, or start again: a message page's button. */
-  | { t: "start" };
+  | { t: "start" }
+  | FromOwner
+  | FromFloating;
 
 /** From the extension to a page. */
-export type ToPage = Reply | Send | { t: "theme"; mode: ThemeMode };
+export type ToPage = Reply | Send | { t: "theme"; mode: ThemeMode } | ToOwner | ToFloating;
 
 /** What the backend asks VS Code to do for it, and awaits. */
 export interface Calls {

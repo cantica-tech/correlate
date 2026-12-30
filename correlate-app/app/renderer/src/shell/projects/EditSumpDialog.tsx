@@ -10,6 +10,7 @@
  */
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../../components/index.js";
+import { floating } from "../../floating/floating.js";
 import type { ListedSump, ShellBridge } from "../bridge.js";
 
 /** The Sump or sub-Sump Edit… opens on: its id, its name as the tree shows it. */
@@ -33,7 +34,7 @@ export interface EditSumpDialogProps {
 }
 
 /** Edit…: rename the Sump, or give a remote one another key (FR-000386-sJpO9KMY). */
-export function EditSumpDialog({ bridge, sump, onClose, say, onChanged }: EditSumpDialogProps) {
+function EditSumpDialogShown({ bridge, sump, onClose, say, onChanged }: EditSumpDialogProps) {
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
@@ -127,3 +128,9 @@ export function EditSumpDialog({ bridge, sump, onClose, say, onChanged }: EditSu
     </Dialog>
   );
 }
+
+/** EditSumpDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const EditSumpDialog = floating("EditSumpDialog", EditSumpDialogShown, {
+  open: (p) => p.sump !== null,
+  dismiss: (p) => p.onClose(),
+});

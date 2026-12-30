@@ -6,6 +6,7 @@
  * left the catalog, both Resume buttons are disabled and say why.
  */
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 
 /** The dialog's props. */
 export interface RecoveryDialogProps {
@@ -21,7 +22,7 @@ export interface RecoveryDialogProps {
 const GONE = "The recording's Sump is no longer known: Stop saves what was recorded";
 
 /** The dialog. */
-export function RecoveryDialog({
+function RecoveryDialogShown({
   open,
   sumpGone,
   onInterruption,
@@ -84,3 +85,9 @@ export function RecoveryDialog({
     </Dialog>
   );
 }
+
+/** RecoveryDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const RecoveryDialog = floating("RecoveryDialog", RecoveryDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onLater(),
+});

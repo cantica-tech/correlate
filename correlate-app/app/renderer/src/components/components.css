@@ -264,6 +264,41 @@ dialog h2 {
   margin: 0 0 10px;
   font-size: 15px;
 }
+/* ours: in VS Code a dialog floats in a window of its own
+   (REQ-000134-sJpO9KMY, floating/floating.tsx): that window shows it on the
+   page's background with nothing dimmed, and the page that opened it waits
+   under a shade, as under a modal, with a way to bring it forward. */
+.floating-page,
+.floating-page body {
+  background: var(--page);
+}
+.floating-page dialog::backdrop {
+  background: transparent;
+}
+.floating-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+.floating-shade-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  max-width: 90%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+}
 /* cttc style.css:1713-1713 */
 .dlg-intro {
   margin: 10px 0 6px;

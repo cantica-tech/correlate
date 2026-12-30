@@ -54,7 +54,10 @@ VS Code: the sidebar in the Primary Side Bar, the projects in an editor tab.
 `vscode/src/electron.ts` stands in for Electron in the app's process, and
 `vscode/src/page.ts` in its pages. So a change to the app is a change to the
 extension; a new use of an Electron API in `main.cjs` needs its counterpart in
-`electron.ts`. Install a build with **Extensions: Install from VSIX…**; its
+`electron.ts`. Each dialog floats in a VS Code window of its own
+(`renderer/src/floating/`, `vscode/src/floats.ts`): a new dialog component is
+wrapped with `floating()`, saying when it is open and what its Escape does.
+Install a build with **Extensions: Install from VSIX…**; its
 [README](app/vscode/README.md) says how it differs from the desktop app.
 `app/tests/e2e/vscode.test.ts` runs it in an installed VS Code
 (`CORRELATE_VSCODE` names another) and is skipped without one.

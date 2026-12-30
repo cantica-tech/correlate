@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import { useConfirmAbandon } from "../recording/Abandon.js";
 import type { ShellBridge } from "../shell/bridge.js";
 import { listStreams, removeStream, type Stream } from "./api.js";
@@ -34,7 +35,7 @@ export function removeLabel(stream: Stream): string {
 }
 
 /** The Remove dialog. */
-export function RemoveDialog({ bridge, open, onClose, onRemoved, stream }: RemoveDialogProps) {
+function RemoveDialogShown({ bridge, open, onClose, onRemoved, stream }: RemoveDialogProps) {
   const confirmAbandon = useConfirmAbandon();
   const [streams, setStreams] = useState<Stream[]>([]);
   const [chosen, setChosen] = useState("");
@@ -123,3 +124,9 @@ export function RemoveDialog({ bridge, open, onClose, onRemoved, stream }: Remov
     </Dialog>
   );
 }
+
+/** RemoveDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const RemoveDialog = floating("RemoveDialog", RemoveDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

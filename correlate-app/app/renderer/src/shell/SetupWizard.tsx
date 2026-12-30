@@ -16,6 +16,7 @@
  */
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import type {
   ImageChoice,
   SetupScript,
@@ -184,7 +185,7 @@ const NEW_STREAM: StreamDraft = {
 };
 
 /** The dialog. */
-export function SetupWizard({ bridge, open, onClose, from, say }: SetupWizardProps) {
+function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps) {
   const [answers, setAnswers] = useState<SetupAnswers>(emptyAnswers);
   const [page, setPage] = useState(0);
   const [templates, setTemplates] = useState<SumpTemplate[]>([]);
@@ -811,3 +812,9 @@ export function SetupWizard({ bridge, open, onClose, from, say }: SetupWizardPro
     </>
   );
 }
+
+/** SetupWizard, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const SetupWizard = floating("SetupWizard", SetupWizardShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

@@ -10,7 +10,6 @@
  * vault when the main window starts, so the Sumps can be logged in to.
  */
 import {
-  createContext,
   type FormEvent,
   type ReactNode,
   useCallback,
@@ -20,7 +19,11 @@ import {
   useState,
 } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import type { ShellBridge, VaultBridge } from "./bridge.js";
+import { type VaultGateApi, VaultGateContext } from "./vaultGate.js";
+
+export { type VaultGateApi, VaultGateContext };
 
 /** Create a vault, or unlock the one there; null: closed. */
 export type VaultMode = "create" | "unlock" | null;
@@ -38,7 +41,7 @@ export interface VaultDialogProps {
 }
 
 /** The dialog: a new passphrase given twice, or the passphrase to unlock. */
-export function VaultDialog({ vault, mode, minLength, onDone, onCancel }: VaultDialogProps) {
+function VaultDialogShown({ vault, mode, minLength, onDone, onCancel }: VaultDialogProps) {
   const [passphrase, setPassphrase] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
@@ -130,15 +133,6 @@ export function VaultDialog({ vault, mode, minLength, onDone, onCancel }: VaultD
   );
 }
 
-/** What the gate gives: make sure the vault is open, asking for its passphrase if needed. */
-export interface VaultGateApi {
-  /** True once the vault is open (or opens without a passphrase); false if the user cancelled. */
-  ensure: () => Promise<boolean>;
-}
-
-/** Outside a gate (a component alone, in a test), nothing is asked. */
-const VaultGateContext = createContext<VaultGateApi>({ ensure: async () => true });
-
 /** The gate of the component's window. */
 export function useVaultGate(): VaultGateApi {
   return useContext(VaultGateContext);
@@ -194,3 +188,9 @@ export function VaultGate({ bridge, askAtStart = false, children }: VaultGatePro
     </VaultGateContext.Provider>
   );
 }
+
+/** VaultDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const VaultDialog = floating("VaultDialog", VaultDialogShown, {
+  open: (p) => p.mode !== null,
+  dismiss: (p) => p.onCancel(),
+});

@@ -24,6 +24,7 @@
  */
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import type {
   ImageChoice,
   ProvisionAnswer,
@@ -187,7 +188,7 @@ export const KEY_SHOWN_ONCE =
   "This is the Sump's access key, shown this once: copy it now and give it only to those who may join. Neither the app nor the Sump can show it again; Replace Access Key… makes a new one.";
 
 /** The dialog. */
-export function NewSumpDialog({ bridge, open, onClose, onAdded, joining }: NewSumpDialogProps) {
+function NewSumpDialogShown({ bridge, open, onClose, onAdded, joining }: NewSumpDialogProps) {
   const [form, setForm] = useState<NewSumpForm>(EMPTY_FORM);
   const [ownKey, setOwnKey] = useState("");
   const [error, setError] = useState("");
@@ -674,3 +675,9 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded, joining }: NewSu
     </Dialog>
   );
 }
+
+/** NewSumpDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const NewSumpDialog = floating("NewSumpDialog", NewSumpDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

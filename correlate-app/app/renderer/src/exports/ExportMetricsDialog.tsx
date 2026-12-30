@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 
 /** What the dialog asks the main process to export. */
 export interface MetricsChoice {
@@ -25,7 +26,7 @@ export interface ExportMetricsDialogProps {
 }
 
 /** The dialog. */
-export function ExportMetricsDialog({ open, onExport, onClose }: ExportMetricsDialogProps) {
+function ExportMetricsDialogShown({ open, onExport, onClose }: ExportMetricsDialogProps) {
   const [step, setStep] = useState<1 | 2>(1);
   const [stats, setStats] = useState(true);
   const [logs, setLogs] = useState(true);
@@ -150,3 +151,9 @@ export function ExportMetricsDialog({ open, onExport, onClose }: ExportMetricsDi
     </Dialog>
   );
 }
+
+/** ExportMetricsDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const ExportMetricsDialog = floating("ExportMetricsDialog", ExportMetricsDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

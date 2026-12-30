@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import { clock } from "../logs/api.js";
 import type { SumpRequester } from "../shell/bridge.js";
 import {
@@ -47,7 +48,7 @@ export function artifactText(a: Artifact): string {
 }
 
 /** The dialog. */
-export function EventListDialog(props: EventListDialogProps) {
+function EventListDialogShown(props: EventListDialogProps) {
   const { open, request, version, say, onEdit, onDownload, onClose } = props;
   const [events, setEvents] = useState<SumpEvent[] | null>(null);
   const [artifacts, setArtifacts] = useState<Record<string, Artifact[]>>({});
@@ -153,3 +154,9 @@ export function EventListDialog(props: EventListDialogProps) {
     </Dialog>
   );
 }
+
+/** EventListDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const EventListDialog = floating("EventListDialog", EventListDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onClose(),
+});

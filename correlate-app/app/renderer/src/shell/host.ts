@@ -5,10 +5,38 @@
  * the pages leave those out; everything else is the same.
  */
 
+import type { RelayMessage } from "../floating/relay.js";
+
+/**
+ * What a page and the extension say about floating dialogs
+ * (REQ-000134-sJpO9KMY, `floating/floating.tsx`). A page that opens a dialog
+ * sends `float` (again as its props change), `unfloat` when it closes and
+ * `raise` to bring it forward, and hears `dismissed` when its window was
+ * closed and `reset` when that window's page started again. The floating
+ * window's page sends `floating` when it is ready and `title`, and hears
+ * `dialog`. `relay` goes both ways: with its `session` between the owner and
+ * the extension, without it between the extension and the floating page.
+ */
+export type HostMessage =
+  | { t: "float"; session: string; name: string; props: unknown }
+  | { t: "unfloat"; session: string }
+  | { t: "raise"; session: string }
+  | { t: "dismissed"; session: string }
+  | { t: "reset"; session: string }
+  | { t: "relay"; session: string; message: RelayMessage }
+  | { t: "relay"; message: RelayMessage }
+  | { t: "floating" }
+  | { t: "title"; title: string }
+  | { t: "dialog"; name: string; props: unknown };
+
 /** What the VS Code extension says about the page it hosts. */
 export interface CorrelateHost {
-  /** The Primary Side Bar's page, or the editor tab's. */
-  view: "sidebar" | "main";
+  /** The Primary Side Bar's page, the editor tab's, or a floating dialog's window. */
+  view: "sidebar" | "main" | "dialog";
+  /** Tell the extension about floating dialogs. */
+  post?(message: HostMessage): void;
+  /** Hear the extension about them; the returned function stops it. */
+  onMessage?(listener: (message: HostMessage) => void): () => void;
 }
 
 /** Whether this page runs in VS Code. */

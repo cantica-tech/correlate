@@ -5,6 +5,7 @@
  * computer" (br-CONN-000010-sJpO9KMY), changed there later.
  */
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import type { DockerChoice } from "./bridge.js";
 import { DOCKER_HELP } from "./PreferencesDialog.js";
 
@@ -30,7 +31,7 @@ export interface DockerQuestionDialogProps {
 }
 
 /** The dialog. */
-export function DockerQuestionDialog({ open, onAnswer, onDismiss }: DockerQuestionDialogProps) {
+function DockerQuestionDialogShown({ open, onAnswer, onDismiss }: DockerQuestionDialogProps) {
   return (
     <Dialog
       id="dlg-docker-question"
@@ -56,3 +57,9 @@ export function DockerQuestionDialog({ open, onAnswer, onDismiss }: DockerQuesti
     </Dialog>
   );
 }
+
+/** DockerQuestionDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const DockerQuestionDialog = floating("DockerQuestionDialog", DockerQuestionDialogShown, {
+  open: (p) => p.open,
+  dismiss: (p) => p.onDismiss(),
+});

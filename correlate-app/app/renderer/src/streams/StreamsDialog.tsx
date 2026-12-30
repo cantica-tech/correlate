@@ -10,6 +10,7 @@
  */
 import { useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import { Icon } from "../icons/Icon.js";
 import { useConfirmAbandon } from "../recording/Abandon.js";
 import type { ShellBridge } from "../shell/bridge.js";
@@ -49,7 +50,7 @@ export interface StreamsDialogProps {
 }
 
 /** The picker. */
-export function StreamsDialog({ bridge, mode, stream, onClose }: StreamsDialogProps) {
+function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProps) {
   const confirmAbandon = useConfirmAbandon();
   const request = bridge.sump.request;
   const [streams, setStreams] = useState<Stream[]>([]);
@@ -375,3 +376,9 @@ export function StreamsDialog({ bridge, mode, stream, onClose }: StreamsDialogPr
     </Dialog>
   );
 }
+
+/** StreamsDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const StreamsDialog = floating("StreamsDialog", StreamsDialogShown, {
+  open: (p) => p.mode !== null,
+  dismiss: (p) => p.onClose(),
+});

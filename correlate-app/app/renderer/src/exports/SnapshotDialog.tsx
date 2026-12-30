@@ -7,6 +7,7 @@
  */
 import { Fragment, useEffect, useState } from "react";
 import { Button, Dialog } from "../components/index.js";
+import { floating } from "../floating/floating.js";
 import {
   cell,
   fmtIso,
@@ -38,7 +39,7 @@ const DEFAULTS: SnapshotOptions = {
 };
 
 /** The snapshot dialog. */
-export function SnapshotDialog({ at, take, save, onClose }: SnapshotDialogProps) {
+function SnapshotDialogShown({ at, take, save, onClose }: SnapshotDialogProps) {
   const [options, setOptions] = useState<SnapshotOptions>(DEFAULTS);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -251,3 +252,9 @@ function SliceView({ slice, headed }: { slice: Snapshot["slices"][number]; heade
     </>
   );
 }
+
+/** SnapshotDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
+export const SnapshotDialog = floating("SnapshotDialog", SnapshotDialogShown, {
+  open: (p) => p.at !== null,
+  dismiss: (p) => p.onClose(),
+});
