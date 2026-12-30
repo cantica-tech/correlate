@@ -22,7 +22,8 @@ shows a panel for each project you have loaded.
   stays in the store, and Load Project… brings it back.
 - **Delete Project…** asks first, listing what will happen:
   1. A recording on one of its Sumps is stopped and saved.
-  1. Each of its Sumps is uninstalled from its host.
+  1. Each of its Sumps is uninstalled from its host, except a Sump kept on
+     its host: that one only leaves the project, and keeps running.
   1. Its metric files are kept in Orphaned metrics, in a folder named
      `<project> (deleted <date> <time>)`, with a `project.yaml` describing
      the project.
@@ -51,7 +52,25 @@ exactly one project.
   has is shown disabled, with the reason, and offers Revalidate and Delete…
   (from the project only). Nothing is ever deleted on its own.
 - **Delete Log Sump…** uninstalls the Sump from its host, then takes it out of
-  the project.
+  the project. A Sump kept on its host only leaves the project; see below.
+
+### Sumps kept on their host
+
+A Sump can stay on its host until the person who installed it, its
+deployer, removes it. Tick **Keep on this host until I remove it** in New
+Log Sump…, or later choose **Keep on Host** on the Sump's menu. Only its
+deployer sees that item; **Don't Keep on Host** turns it off again. For a
+Sump installed before this existed, its owner can keep it and becomes its
+deployer.
+
+- **Delete Log Sump…** and **Delete Project…** only take a kept Sump out of
+  the project. It keeps running on its host, and the status bar's Sump
+  switcher still lists it, so you can add it to a project again.
+- **Remove from Host…**, on its deployer's menu, uninstalls it: its
+  containers, image and data. It is offered once no one else uses the Sump.
+  For a kept Sump in no project, its deployer uses the status bar's
+  **Uninstall Sump…** instead.
+- Its deployer cannot leave a kept Sump. Turn Keep on Host off first.
 
 ## Updates and Sump upgrades
 

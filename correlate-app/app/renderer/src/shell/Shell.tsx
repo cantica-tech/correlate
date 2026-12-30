@@ -676,14 +676,16 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
 
   /**
    * The status bar's Uninstall Sump…, confirmed (REQ-000070-sJpO9KMY): the
-   * store's Delete Log Sump…, which also uninstalls a Sump in no project.
+   * store's Delete Log Sump…, which also uninstalls a Sump in no project. It
+   * is an explicit removal: a kept Sump is removed when its deployer asks,
+   * and its host refuses anyone else (br-SUMP-000016-sJpO9KMY).
    */
   const uninstall = useCallback(
     async (sump: { id: string; name: string }) => {
       if (!bridge.store?.deleteSump)
         return void bridge.status.add("Uninstalling a Sump is not available here.");
       void bridge.status.add(`Uninstalling ${sump.name}…`);
-      const answer = await bridge.store.deleteSump(sump.id);
+      const answer = await bridge.store.deleteSump(sump.id, { removeKept: true });
       if (answer.message) void bridge.status.add(answer.message);
       streamsChanged();
     },

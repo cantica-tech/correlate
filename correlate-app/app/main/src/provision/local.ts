@@ -362,6 +362,18 @@ export async function provisionLocal(
       ]),
       { input: `${publicKey}\n`, timeoutMs: 30_000 },
     );
+    // Its deployer, never passed on (br-SUMP-000016-sJpO9KMY); an image
+    // without the command only leaves it unrecorded.
+    const recorded = await ctx.run(
+      "docker",
+      [...compose, "exec", "-T", "sump", "python", "-m", "correlate_sump.users"].concat([
+        "set-deployer",
+        "--user",
+        user,
+      ]),
+      { timeoutMs: 30_000 },
+    );
+    if (recorded.code !== 0) log.warn(`its deployer is not recorded: ${recorded.stderr.trim()}`);
     try {
       await login(sump, user, key, ctx.tokens);
     } catch (error) {

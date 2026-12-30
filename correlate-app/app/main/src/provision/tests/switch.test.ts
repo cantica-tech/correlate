@@ -12,7 +12,7 @@ import { LOCAL_PROJECT } from "../local.js";
 import {
   hostReadersRemoval,
   leaveSump,
-  onlyUserCheck,
+  mayRemoveCheck,
   switchSump,
   uninstallSump,
 } from "../manage.js";
@@ -285,7 +285,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     expect(h.commands).toEqual([
       PRIVATE_INSTALLS_COMMAND,
       "cat ~/.correlate-sump/docker-compose.yml",
-      onlyUserCheck(compose, "olivier"),
+      mayRemoveCheck(compose, "olivier"),
       `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ~/.correlate-sump`,
     ]);
     expect(ctx.vault?.has(sshKeyIdFor(a.id))).toBe(false);
@@ -373,7 +373,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     ctx.run = async (command, args, options) => {
       const answer = await run(command, args, options);
       if (args.at(-1) === "sump" && args.includes("ps")) return { ...answer, stdout: "abc123\n" };
-      if (args.includes("only-user"))
+      if (args.includes("may-remove"))
         return { ...answer, code: 3, stderr: "error: 1 other user(s) use this Sump\n" };
       return answer;
     };
@@ -381,7 +381,56 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     expect(result).toMatchObject({ ok: false, step: "check its users" });
     expect(!result.ok && result.message).toMatch(/^1 other user still uses this Sump;/);
     expect(ctx.commands.some((c) => c.includes("down"))).toBe(false);
-    expect(ctx.commands.at(-1)).toContain("only-user");
+    expect(ctx.commands.at(-1)).toContain("may-remove");
+  });
+
+  it("TEST-000415-sJpO9KMY: a kept Sump is not removed by another, here or on its host", async () => {
+    catalog.recordConnect({ kind: "local", sumpPort: 8765, user: "bob" });
+    const ctx = context();
+    const run = ctx.run;
+    ctx.run = async (command, args, options) => {
+      const answer = await run(command, args, options);
+      if (args.at(-1) === "sump" && args.includes("ps")) return { ...answer, stdout: "abc123\n" };
+      if (args.includes("may-remove"))
+        return {
+          ...answer,
+          code: 5,
+          stderr: "error: this Sump is kept on its host by alice: only they remove it\n",
+        };
+      return answer;
+    };
+    const result = await uninstallSump(ctx, "local", { confirmed: true });
+    expect(result).toEqual({
+      ok: false,
+      step: "check its users",
+      message:
+        "This Sump is kept on its host by alice; only they remove it. " +
+        "Delete Log Sump… takes it out of your project. Nothing was removed",
+      containerRemains: true,
+      kept: true,
+    });
+    expect(ctx.commands.some((c) => c.includes("down"))).toBe(false);
+    expect(catalog.get("local")?.retiredAt).toBeUndefined();
+    // On a host, the same check asks may-remove, then only-user on an older Sump.
+    const check = mayRemoveCheck("docker compose -p correlate-sump", "bob");
+    expect(check).toContain("may-remove --user 'bob'; r=$?; if [ $r -eq 2 ]; then");
+    expect(check).toContain("only-user --user 'bob'");
+  });
+
+  it("TEST-000415-sJpO9KMY: an older local Sump without may-remove is asked only-user", async () => {
+    catalog.recordConnect({ kind: "local", sumpPort: 8765, user: "olivier" });
+    const ctx = context();
+    const run = ctx.run;
+    ctx.run = async (command, args, options) => {
+      const answer = await run(command, args, options);
+      if (args.at(-1) === "sump" && args.includes("ps")) return { ...answer, stdout: "abc123\n" };
+      if (args.includes("may-remove")) return { ...answer, code: 2, stderr: "invalid choice\n" };
+      if (args.includes("only-user"))
+        return { ...answer, code: 3, stderr: "error: 1 other user(s) use this Sump\n" };
+      return answer;
+    };
+    const result = await uninstallSump(ctx, "local", { confirmed: true });
+    expect(!result.ok && result.message).toMatch(/^1 other user still uses this Sump;/);
   });
 
   it("BUG-000002-sJpO9KMY: removes only the install that serves the Sump's port, leaving the other", async () => {
@@ -407,7 +456,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
     const compose =
       "docker compose -f ~/.correlate-sump-secondary/docker-compose.yml -p correlate-sump-secondary";
     expect(acting).toEqual([
-      onlyUserCheck(compose, "olivier"),
+      mayRemoveCheck(compose, "olivier"),
       `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ~/.correlate-sump-secondary`,
     ]);
     expect(h.commands.join("\n")).not.toMatch(

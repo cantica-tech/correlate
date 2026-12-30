@@ -21,6 +21,14 @@ describe("REQ-000058-sJpO9KMY: the New Sump form", () => {
     });
   });
 
+  it("TEST-000413-sJpO9KMY: sends Keep on this host for a Sump it installs, never for a join", () => {
+    expect(provisionFor({ ...filled, kept: true })).toMatchObject({ kept: true });
+    expect(provisionFor(filled)).not.toHaveProperty("kept");
+    expect(
+      provisionFor({ ...filled, kept: true, kind: "join", sumpPort: 8766, accessKey: "k" }),
+    ).not.toHaveProperty("kept");
+  });
+
   it("sends a local image file, a registry reference, a key file or a pasted key", () => {
     expect(
       provisionFor({ ...filled, imageMode: "tarball", imagePath: "/dl/correlate-sump.tar.gz" }),

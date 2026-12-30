@@ -172,6 +172,84 @@ describe("REQ-000071-sJpO9KMY: deleting a project with its Sumps (br-PROJ-000005
   });
 });
 
+describe("TEST-000414-sJpO9KMY: a kept Sump only leaves its project", () => {
+  /** The deps, with s1 kept on its host by alice as its Sump answers (br-SUMP-000016-sJpO9KMY). */
+  const kept = (answers: "kept" | "unknown" = "kept") => {
+    const made = deps();
+    const calls: unknown[] = [];
+    return {
+      ...made,
+      calls,
+      deps: {
+        ...made.deps,
+        users: async (s: string) =>
+          answers === "kept" && s === "s1"
+            ? {
+                ok: true as const,
+                users: 2,
+                alone: false,
+                owner: "bob",
+                deployer: "alice",
+                kept: true,
+              }
+            : { ok: false as const, message: "no answer" },
+        uninstall: async (s: string, options?: { removeKept?: boolean }): Promise<Outcome> => {
+          calls.push([s, options]);
+          made.log.push(`uninstall ${s}`);
+          // Its host refuses a kept Sump's plain Delete.
+          return s === "s1" && !options?.removeKept
+            ? { ok: false, message: "check its users: kept", kept: true }
+            : { ok: true };
+        },
+      },
+    };
+  };
+
+  it("Delete Log Sump… takes it out of the project, its recording abandoned, nothing uninstalled", async () => {
+    const { ws, store, p } = setup(["s1", "s2"]);
+    const { log, deps: d } = kept();
+    expect(await deleteSump(ws, "s1", d)).toEqual({
+      ok: true,
+      kept: true,
+      message:
+        "u@s1 left Payments; it is kept on its host by alice and keeps running. Nothing was uninstalled.",
+    });
+    expect(log).toEqual(["abandon s1", "changed"]);
+    expect(store.get(p.id)?.sumps.map((s) => s.id)).toEqual(["s2"]);
+  });
+
+  it("its host's refusal takes it out too when its Sump could not say it is kept", async () => {
+    const { ws, store, p } = setup(["s1"]);
+    const { deps: d } = kept("unknown");
+    const r = await deleteSump(ws, "s1", d);
+    expect(r).toMatchObject({ ok: true, kept: true });
+    expect(store.get(p.id)?.sumps).toEqual([]);
+  });
+
+  it("Remove from Host… uninstalls it, asking its host with removeKept", async () => {
+    const { ws, store, p } = setup(["s1"]);
+    const { calls, deps: d } = kept();
+    const r = await deleteSump(ws, "s1", d, { removeKept: true });
+    expect(r).toEqual({ ok: true, message: "Uninstalled u@s1; it left Payments." });
+    expect(calls).toEqual([["s1", { removeKept: true }]]);
+    expect(store.get(p.id)?.sumps).toEqual([]);
+  });
+
+  it("Delete Project… takes a kept Sump out and uninstalls the others", async () => {
+    const { ws, store, p } = setup(["s1", "s2"]);
+    const { calls, deps: d } = kept();
+    const r = await deleteProject(ws, p.id, d);
+    expect(r.ok).toBe(true);
+    expect(r.steps.map((s) => s.what)).toEqual([
+      "Take u@s1 out of the project (kept on its host; nothing uninstalled)",
+      "Uninstall u@s2",
+      "Keep its metrics in Retained metrics",
+    ]);
+    expect(calls).toEqual([["s2", undefined]]);
+    expect(store.get(p.id)).toBeUndefined();
+  });
+});
+
 describe("REQ-000071-sJpO9KMY: a stop between the uninstall and the store write", () => {
   it("finishes, puts back or keeps each marked Sump, as its host says", async () => {
     const { store, p } = setup(["gone", "there", "silent", "retired"]);

@@ -99,6 +99,7 @@ export const STORE_CHANNELS = {
   deleteSump: "store:deleteSump",
   leaveSump: "store:leaveSump",
   sumpUsers: "store:sumpUsers",
+  keepSump: "store:keepSump",
   upgradeChild: "store:upgradeChild",
   upgradeSump: "store:upgradeSump",
   detachChild: "store:detachChild",
@@ -443,6 +444,8 @@ export function registerStoreIpc(
       const r = await deleteSump(workspace, text(field(m, "sump"), "A Sump"), deps.uninstall, {
         children: childChoices(field(m, "children")),
         takeOut: field(m, "takeOut") === true,
+        // Its deployer's Remove from Host… of a kept Sump (FR-000414-sJpO9KMY).
+        removeKept: field(m, "removeKept") === true,
       });
       return { ok: r.ok, message: r.message, ...(r.steps ? { steps: r.steps } : {}) };
     }),
@@ -462,6 +465,18 @@ export function registerStoreIpc(
       const id = text(field(m, "sump"), "A Sump");
       if (!deps.uninstall?.users) return { ok: false, message: "not available here" };
       return await deps.uninstall.users(id);
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  });
+  // Keep on Host, its deployer's (FR-000414-sJpO9KMY): the Sump decides who may.
+  ipcMain.handle(STORE_CHANNELS.keepSump, async (_event, m) => {
+    try {
+      const id = text(field(m, "sump"), "A Sump");
+      if (!deps.uninstall?.keep) return { ok: false, message: "not available here" };
+      const r = await deps.uninstall.keep(id, field(m, "kept") === true);
+      deps.uninstall.changed();
+      return r.ok ? { ok: true } : { ok: false, message: r.message };
     } catch (error) {
       return { ok: false, message: (error as Error).message };
     }

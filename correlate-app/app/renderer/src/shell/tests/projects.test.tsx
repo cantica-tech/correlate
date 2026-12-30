@@ -66,6 +66,10 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     /** s1 is a private Sump, and whether this user owns it (FR-000376-sJpO9KMY). */
     private: false,
     mine: true,
+    /** s1's deployer, never passed on, and whether it is kept on its host (br-SUMP-000016-sJpO9KMY). */
+    deployer: "alice" as string | null,
+    deployedByYou: false,
+    kept: false,
     /** The project has unsaved changes (FR-000393-sJpO9KMY). */
     dirty: false,
     /** s1's event is turned off (FR-000395-sJpO9KMY). */
@@ -235,7 +239,14 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       owner: "alice",
       private: opts.private,
       mine: opts.mine,
+      deployer: opts.deployer,
+      deployedByYou: opts.deployedByYou,
+      kept: opts.kept,
     })),
+    keepSump: vi.fn(async (_id: string, kept: boolean) => {
+      opts.kept = kept;
+      return answer({});
+    }),
     leaveSump: vi.fn(async (_id: string) =>
       answer({
         message:
@@ -994,6 +1005,88 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     );
     expect(upgradeWhyNot({ ...base, busy: "being upgraded" }, mine)).toBe("box is being upgraded");
     expect(upgradeWhyNot(base, undefined)).toBe("Asking box who installed it");
+  });
+
+  it("TEST-000415-sJpO9KMY: Keep on Host and Remove from Host… are the deployer's, removal once alone", async () => {
+    store.opts.deployedByYou = true;
+    store.opts.deployer = "me";
+    const id = store.seed("Payments", true);
+    await mount();
+    await menuOf(`s:${id}:s1`);
+    await flush();
+    let labels = [...document.querySelectorAll('#ctxmenu [role="menuitem"]')].map(
+      (e) => e.textContent,
+    );
+    expect(labels).toContain("Keep on Host");
+    expect(labels).not.toContain("Remove from Host…");
+    const keep = [
+      ...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]'),
+    ].find((e) => e.textContent === "Keep on Host");
+    await act(async () => keep?.click());
+    await flush();
+    expect(store.keepSump).toHaveBeenCalledWith("s1", true);
+    // Kept, with another user on it: Remove from Host… waits, Leave is not for its deployer.
+    store.opts.users = 2;
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    await menuOf(`s:${id}:s1`);
+    await flush();
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    const byLabel = new Map(entries.map((e) => [e.textContent, e]));
+    labels = entries.map((e) => e.textContent);
+    expect(labels).toContain("Don't Keep on Host");
+    expect(byLabel.get("Remove from Host…")?.disabled).toBe(true);
+    expect(byLabel.get("Remove from Host…")?.title).toBe(
+      "1 other user uses deploy@host: you remove it once no one else does",
+    );
+    expect(byLabel.get("Leave Log Sump…")?.disabled).toBe(true);
+    // Delete only takes it out, whoever else uses it (FR-000413-sJpO9KMY).
+    expect(byLabel.get("Delete Log Sump…")?.disabled).toBe(false);
+    // Alone: Remove from Host… uninstalls it, saying so.
+    store.opts.users = 1;
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    await menuOf(`s:${id}:s1`);
+    await flush();
+    const remove = [
+      ...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]'),
+    ].find((e) => e.textContent === "Remove from Host…");
+    expect(remove?.disabled).toBe(false);
+    await act(async () => remove?.click());
+    const dialog = document.querySelector("#dlg-confirm-delete");
+    expect(dialog?.textContent).toMatch(/Remove deploy@host from Its Host\?/);
+    expect(dialog?.textContent).toMatch(/deploy@host is uninstalled from its host/);
+    const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
+    await act(async () => buttons.slice(-1)[0]?.click());
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledWith("s1", { removeKept: true });
+  });
+
+  it("TEST-000414-sJpO9KMY: deleting a Sump kept by another only takes it out of the project", async () => {
+    store.opts.kept = true;
+    store.opts.users = 2;
+    const id = store.seed("Payments", true);
+    await mount();
+    await menuOf(`s:${id}:s1`);
+    await flush();
+    const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+    const labels = entries.map((e) => e.textContent);
+    expect(labels).not.toContain("Keep on Host");
+    expect(labels).not.toContain("Don't Keep on Host");
+    expect(labels).not.toContain("Remove from Host…");
+    const del = entries.find((e) => e.textContent === "Delete Log Sump…");
+    expect(del?.disabled).toBe(false);
+    expect(del?.title).toBe(
+      "deploy@host is kept on its host by alice: it leaves Payments; nothing is uninstalled",
+    );
+    await act(async () => del?.click());
+    const dialog = document.querySelector("#dlg-confirm-delete");
+    expect(dialog?.textContent).toMatch(
+      /deploy@host is kept on its host by alice: it keeps running there, and nothing is uninstalled/,
+    );
+    expect(dialog?.textContent).not.toMatch(/is uninstalled from its host/);
+    const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
+    await act(async () => buttons.slice(-1)[0]?.click());
+    await flush();
+    expect(store.deleteSump).toHaveBeenCalledWith("s1");
   });
 
   it("deletes a Sump after a confirmation listing the uninstall, Cancel first", async () => {

@@ -6,7 +6,8 @@
  * New Sump, the app's own key as the first key choice (where cttc kept the
  * current key), and its image choices' wording; and the app's Log Sump
  * choice first, shared by default (REQ-000121-sJpO9KMY), drawn as cttc draws
- * its key and image choices.
+ * its key and image choices, with its Keep on this host check
+ * (br-SUMP-000016-sJpO9KMY).
  */
 
 /** The app's own public key the parity pages show. */
@@ -26,6 +27,7 @@ export function cttcNewSumpDialog(): string {
         <label class="radio-row"><input type="radio" name="gw-kind" value="shared" checked /> The host's shared Sump (joined when one runs)</label>
         <label class="radio-row"><input type="radio" name="gw-kind" value="private" /> A private Sump beside it, behind an access key</label>
         <label class="radio-row"><input type="radio" name="gw-kind" value="join" /> Join a private Sump with its access key</label>
+        <label class="radio-row"><input id="gw-kept" type="checkbox" /> Keep on this host until I remove it</label>
       </fieldset>
       <label class="ctl block">SSH username
         <input id="gw-ssh-user" type="text" required autocomplete="off" />

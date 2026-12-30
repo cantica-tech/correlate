@@ -10,6 +10,10 @@ there is not saved to disk):
 - `joined`: the users' names in the order they joined, one per line
   (br-SUMP-000013-sJpO9KMY): when the owner leaves, the earliest joiner owns
   the Sump. Users from before it follow, the owner first.
+- `deployer`: the user who installed the Sump, never passed on; `kept`,
+  present while the Sump is kept on its host: then only its deployer removes
+  it, once alone, and the deployer does not leave it
+  (br-SUMP-000016-sJpO9KMY). A Sump from before has no deployer.
 
 Files are written atomically and readable by the Sump's user only. A file
 that cannot be read, or that holds a refused key type, makes the store
@@ -78,6 +82,8 @@ class UserStore:
         self.keys_dir = data_dir / "keys"
         self.owner_file = data_dir / "owner"
         self.joined_file = data_dir / "joined"
+        self.deployer_file = data_dir / "deployer"
+        self.kept_file = data_dir / "kept"
 
     def owner(self) -> str | None:
         """The owner's user name, or `None` before one is set."""
@@ -87,6 +93,57 @@ class UserStore:
         if not USER_NAME.match(name):
             raise CorruptKeyStore(f"{self.owner_file} does not hold a user name")
         return name
+
+    def deployer(self) -> str | None:
+        """The user who installed the Sump (br-SUMP-000016-sJpO9KMY), or `None`
+        for a Sump from before it was recorded."""
+        if not self.deployer_file.exists():
+            return None
+        name = self._read(self.deployer_file).strip()
+        if not USER_NAME.match(name):
+            raise CorruptKeyStore(f"{self.deployer_file} does not hold a user name")
+        return name
+
+    def set_deployer(self, user: str) -> None:
+        """Record `user` as the Sump's deployer; a different one already
+        recorded is never replaced (it is not passed on)."""
+        check_user_name(user)
+        current = self.deployer()
+        if current is not None and current != user:
+            raise UserError(f"{current} deployed this Sump")
+        self._write(self.deployer_file, f"{user}\n")
+
+    def kept(self) -> bool:
+        """Whether the Sump is kept on its host until its deployer removes it."""
+        return self.kept_file.exists()
+
+    def set_kept(self, kept: bool) -> None:
+        """Keep the Sump on its host, or not; kept needs a deployer."""
+        if kept:
+            if self.deployer() is None:
+                raise UserError("a Sump with no deployer cannot be kept")
+            self._write(self.kept_file, "kept\n")
+        else:
+            self.kept_file.unlink(missing_ok=True)
+
+    def may_remove(
+        self, user: str, ignore: frozenset[str] = frozenset(), remove_kept: bool = False
+    ) -> tuple[int, str] | None:
+        """Why `user` may not remove the Sump from its host, as `may-remove`'s
+        exit and words, or `None` when they may. A kept Sump: 5 when they did
+        not deploy it; 6 for its deployer unless `remove_kept` (their explicit
+        Remove from Host…, br-SUMP-000016-sJpO9KMY): a Delete only takes it out
+        of the project. Then 3 while others use it (br-SUMP-000013-sJpO9KMY)."""
+        if self.kept():
+            deployer = self.deployer()
+            if deployer != user:
+                return 5, f"this Sump is kept on its host by {deployer}: only they remove it"
+            if not remove_kept:
+                return 6, "you keep this Sump on its host: Remove from Host… removes it"
+        others = [u for u in self.order(ignore) if u != user]
+        if others:
+            return 3, f"{len(others)} other user(s) use this Sump"
+        return None
 
     def users(self) -> list[str]:
         """Every user with at least one key, sorted."""
@@ -156,10 +213,16 @@ class UserStore:
         When they own the Sump, the earliest joiner of the others owns it;
         that new owner, or `None`. The last user cannot leave (`UserError`):
         they remove the Sump instead; `ignore` (a sub-Sump's parent) does not
-        count as a user. `LookupError` for one who is not a user."""
+        count as a user. The deployer of a kept Sump cannot leave it either
+        (br-SUMP-000016-sJpO9KMY): no one could remove it then. `LookupError`
+        for one who is not a user."""
         check_user_name(user)
         if not self.keys(user):
             raise LookupError(f"{user} is not a user of this Sump")
+        if self.kept() and user == self.deployer():
+            raise UserError(
+                "you keep this Sump on its host: turn Keep on Host off first, or remove it"
+            )
         others = [u for u in self.order(ignore) if u != user]
         if not others:
             raise UserError("you are this Sump's last user: delete it instead of leaving it")
@@ -251,7 +314,10 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     """`set-owner --user NAME [--replace]` or `add-key --user NAME` (public
     key on standard input), `remove-user --user NAME` (FR-000334-sJpO9KMY),
     `only-user --user NAME` (exit 3 while others use the Sump,
-    FR-000370-sJpO9KMY), or `list`. On a private Sump, `add-key` refuses a
+    FR-000370-sJpO9KMY), `set-deployer --user NAME [--keep]` and
+    `may-remove --user NAME [--remove-kept]` (exit 3 while others use it, 5
+    when it is kept by another, 6 when NAME keeps it, br-SUMP-000016-sJpO9KMY),
+    or `list`. On a private Sump, `add-key` refuses a
     new user (exit 4): they join with its access key (br-SUMP-000014)."""
     parser = argparse.ArgumentParser(prog="python -m correlate_sump.users")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -269,6 +335,19 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     # Sump refuses while others use it (br-SUMP-000013-sJpO9KMY, FR-000370).
     only = sub.add_parser("only-user", help="exit 3 unless NAME is the Sump's only user")
     only.add_argument("--user", required=True)
+    # Recorded by provisioning (br-SUMP-000016-sJpO9KMY): the deployer, and
+    # whether the Sump is kept on its host from the start.
+    deployer = sub.add_parser("set-deployer", help="record NAME as the Sump's deployer")
+    deployer.add_argument("--user", required=True)
+    deployer.add_argument("--keep", action="store_true", help="keep it on its host")
+    # Run from the host before the Sump is removed: exit 3 while others use
+    # it, 5 when it is kept and NAME did not deploy it, 6 when NAME keeps it
+    # and did not pass --remove-kept (br-SUMP-000016).
+    remove_check = sub.add_parser("may-remove", help="exit 3 or 5 unless NAME may remove it")
+    remove_check.add_argument("--user", required=True)
+    remove_check.add_argument(
+        "--remove-kept", action="store_true", help="the deployer removes a kept Sump"
+    )
     args = parser.parse_args(argv)
     store = UserStore(data_dir_from_env(os.environ if env is None else env))
     try:
@@ -303,6 +382,23 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
                 print(f"error: {len(others)} other user(s) use this Sump", file=sys.stderr)
                 return 3
             print(f"{args.user} is this Sump's only user")
+        elif args.command == "set-deployer":
+            store.set_deployer(args.user)
+            if args.keep:
+                store.set_kept(True)
+            kept = "; kept on its host" if args.keep else ""
+            print(f"{args.user} deployed this Sump{kept}")
+        elif args.command == "may-remove":
+            from correlate_sump.federation import parent_user
+
+            parent = parent_user(store.data_dir)
+            refused = store.may_remove(
+                args.user, frozenset({parent} if parent else ()), args.remove_kept
+            )
+            if refused is not None:
+                print(f"error: {refused[1]}", file=sys.stderr)
+                return refused[0]
+            print(f"{args.user} may remove this Sump")
         elif args.command == "remove-user":
             removed = store.remove_user(args.user)
             print(f"{args.user} removed" if removed else f"{args.user} was not a user")

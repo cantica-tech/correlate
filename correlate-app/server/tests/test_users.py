@@ -380,6 +380,8 @@ async def test_the_summary_says_whether_the_caller_is_alone(sump) -> None:
             "alone": True,
             "you": "alice",
             "private": False,
+            "deployer": None,
+            "kept": False,
         }
         bob_key = new_key()
         app.state.users.add_key("bob", line(bob_key))
@@ -392,6 +394,8 @@ async def test_the_summary_says_whether_the_caller_is_alone(sump) -> None:
                 "alone": False,
                 "you": name,
                 "private": False,
+                "deployer": None,
+                "kept": False,
             }
 
 
@@ -469,3 +473,78 @@ def test_only_user_refuses_while_others_use_the_sump(tmp_path, capsys) -> None:
     store.add_key("bob", line(new_key()))
     assert main(["only-user", "--user", "alice"], env) == 3
     assert "1 other user(s)" in capsys.readouterr().err
+
+
+# -- kept on its host (br-SUMP-000016-sJpO9KMY) ------------------------------
+
+
+def test_TEST_000412_the_deployer_is_recorded_once_and_a_kept_sump_needs_one(tmp_path) -> None:
+    """TEST-000412-sJpO9KMY: the deployer is never replaced (not passed on), a
+    Sump with none cannot be kept, and kept is on or off."""
+    store = UserStore(tmp_path)
+    store.set_owner("alice", line(new_key()))
+    assert (store.deployer(), store.kept()) == (None, False)
+    with pytest.raises(UserError, match="no deployer"):
+        store.set_kept(True)
+    store.set_deployer("alice")
+    store.set_deployer("alice")
+    with pytest.raises(UserError, match="alice deployed this Sump"):
+        store.set_deployer("bob")
+    store.set_kept(True)
+    assert (store.deployer(), store.kept()) == ("alice", True)
+    store.set_kept(False)
+    assert store.kept() is False
+
+
+def test_TEST_000412_a_kept_sump_is_removed_by_its_deployer_alone(tmp_path, capsys) -> None:
+    """TEST-000412-sJpO9KMY: `may-remove` exits 5 for anyone but the deployer of a
+    kept Sump, 6 for the deployer without --remove-kept, 3 while others use
+    it, 0 for the deployer once alone; the
+    deployer does not leave it while it is kept, and keeps the record when
+    ownership passes on."""
+    env = {"SUMP_DATA_DIR": str(tmp_path)}
+    store = UserStore(tmp_path)
+    store.set_owner("alice", line(new_key()))
+    assert main(["set-deployer", "--user", "alice", "--keep"], env) == 0
+    assert "alice deployed this Sump; kept on its host" in capsys.readouterr().out
+    store.add_key("bob", line(new_key()))
+    assert main(["may-remove", "--user", "bob"], env) == 5
+    assert "kept on its host by alice" in capsys.readouterr().err
+    assert main(["may-remove", "--user", "alice"], env) == 6
+    assert main(["may-remove", "--user", "alice", "--remove-kept"], env) == 3
+    with pytest.raises(UserError, match="Keep on Host off first"):
+        store.leave("alice")
+    store.set_kept(False)
+    assert store.leave("alice") == "bob"
+    assert (store.owner(), store.deployer()) == ("bob", "alice")
+    assert main(["may-remove", "--user", "bob"], env) == 0
+
+
+async def test_TEST_000412_only_the_deployer_keeps_a_sump_over_http(sump) -> None:
+    """TEST-000412-sJpO9KMY: the summary names the deployer and whether it is
+    kept; only the deployer changes it (an owner with no deployer recorded
+    becomes it); the deployer of a kept Sump cannot leave it, nothing removed."""
+    from correlate_sump.streams import StreamDef
+
+    app, key, _ = sump
+    async with app.router.lifespan_context(app):
+        bob_key = new_key()
+        app.state.users.add_key("bob", line(bob_key))
+        alice = (await log_in(app, "alice", key)).json()["token"]
+        bob = (await log_in(app, "bob", bob_key)).json()["token"]
+        refused = await send(app, "PUT", "/users/kept", bob, {"kept": True})
+        assert refused.status_code == 403
+        kept = await send(app, "PUT", "/users/kept", alice, {"kept": True})
+        assert kept.json() == {"deployer": "alice", "kept": True}
+        summary = (await send(app, "GET", "/users/summary", bob)).json()
+        assert (summary["deployer"], summary["kept"]) == ("alice", True)
+        assert (await send(app, "PUT", "/users/kept", bob, {"kept": False})).status_code == 403
+        store = app.state.streams.store()
+        store.add(StreamDef("ssh:alice@h2:22", "ssh", "alice", "h2"), created_by="alice")
+        left = await send(app, "DELETE", "/users/me", alice)
+        assert left.status_code == 409 and "Keep on Host off" in left.json()["detail"]
+        assert [s.id for s in store.streams()] == ["ssh:alice@h2:22"]
+        assert app.state.users.keys("alice") != []
+        off = await send(app, "PUT", "/users/kept", alice, {"kept": False})
+        assert off.json() == {"deployer": "alice", "kept": False}
+        assert (await send(app, "DELETE", "/users/me", alice)).status_code == 200

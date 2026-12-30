@@ -91,6 +91,11 @@ export interface RemoteDetails {
   private?: boolean;
   /** A private Sump's log input port; the shared Sump's is 5140. */
   fluentPort?: number;
+  /**
+   * Kept on its host until its deployer removes it (br-SUMP-000016-sJpO9KMY):
+   * deleting it, or its project, only takes it out of the project.
+   */
+  kept?: boolean;
 }
 
 /** Details the Add Sump flow refuses, with the reason. */
@@ -134,6 +139,7 @@ export function checkRemoteDetails(input: unknown): RemoteDetails {
     sumpPort: portOf(raw.sumpPort, 8765, "The Sump port"),
   };
   if (typeof raw.name === "string" && raw.name.trim()) details.name = raw.name.trim().slice(0, 100);
+  if (raw.kept === true) details.kept = true;
   if (raw.private === true) {
     details.private = true;
     details.fluentPort = portOf(raw.fluentPort, 5141, "The log input port");

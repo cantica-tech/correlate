@@ -135,6 +135,7 @@ const STORE_CHANNELS = {
   deleteSump: "store:deleteSump",
   leaveSump: "store:leaveSump",
   sumpUsers: "store:sumpUsers",
+  keepSump: "store:keepSump",
   upgradeChild: "store:upgradeChild",
   upgradeSump: "store:upgradeSump",
   detachChild: "store:detachChild",
@@ -440,11 +441,15 @@ contextBridge.exposeInMainWorld("correlate", {
         sump,
         ...(options?.children ? { children: options.children } : {}),
         ...(options?.takeOut === true ? { takeOut: true } : {}),
+        // Remove from Host… of a kept Sump, by its deployer (FR-000414).
+        ...(options?.removeKept === true ? { removeKept: true } : {}),
       }),
     /** Leave Log Sump… (FR-000369): the Sump removes this user, then it leaves its project. */
     leaveSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.leaveSump, { sump }),
     /** Who use a Sump (FR-000370): `{ ok, users, alone, owner }` or `{ ok: false, message }`. */
     sumpUsers: (sump) => ipcRenderer.invoke(STORE_CHANNELS.sumpUsers, { sump }),
+    /** Keep on Host (FR-000414): the deployer keeps the Sump on its host, or not. */
+    keepSump: (sump, kept) => ipcRenderer.invoke(STORE_CHANNELS.keepSump, { sump, kept }),
     /** Upgrade… a sub-Sump through its parent (FR-000338). */
     upgradeChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.upgradeChild, { sump }),
     /** Upgrade… a Sump on its host over SSH, to the app's version (FR-000391). */

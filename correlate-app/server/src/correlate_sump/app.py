@@ -157,6 +157,13 @@ class KeyRequest(BaseModel):
     public_key: str
 
 
+class KeptRequest(BaseModel):
+    """Keep the Sump on its host until its deployer removes it, or not
+    (br-SUMP-000016-sJpO9KMY)."""
+
+    kept: bool
+
+
 class JoinRequest(BaseModel):
     """Who joins a private Sump, with which key, and its access key."""
 
@@ -545,6 +552,8 @@ def create_app(
         try:
             order = users.order(_not_users())
             owner = users.owner()
+            deployer = users.deployer()
+            kept = users.kept()
         except CorruptKeyStore as exc:
             raise HTTPException(status_code=503, detail="the key store is corrupt") from exc
         return {
@@ -555,7 +564,36 @@ def create_app(
             "you": session.user,
             # A private Sump, behind an access key (br-SUMP-000014-sJpO9KMY).
             "private": access.is_private(),
+            # Who installed it, and whether it is kept on its host until they
+            # remove it (br-SUMP-000016-sJpO9KMY).
+            "deployer": deployer,
+            "kept": kept,
         }
+
+    @app.put("/users/kept")
+    async def set_kept(body: KeptRequest, request: Request) -> dict[str, Any]:
+        """Keep the Sump on its host, or not: its deployer only
+        (br-SUMP-000016-sJpO9KMY). A Sump from before deployers were recorded
+        is its owner's to keep, who then becomes its deployer."""
+        session: Session = request.state.session
+        try:
+            deployer = users.deployer()
+            if deployer is None and session.user == users.owner():
+                users.set_deployer(session.user)
+                deployer = session.user
+            if session.user != deployer:
+                raise HTTPException(
+                    status_code=403, detail="only the user who deployed this Sump can do this"
+                )
+            users.set_kept(body.kept)
+        except UserError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except CorruptKeyStore as exc:
+            raise HTTPException(status_code=503, detail="the key store is corrupt") from exc
+        logger.info(
+            "%s %s the Sump on its host", session.user, "keeps" if body.kept else "no longer keeps"
+        )
+        return {"deployer": deployer, "kept": body.kept}
 
     @app.post("/join", status_code=201)
     async def join(body: JoinRequest) -> dict[str, Any]:
@@ -617,6 +655,13 @@ def create_app(
                 raise HTTPException(
                     status_code=409,
                     detail="you are this Sump's last user: delete it instead of leaving it",
+                )
+            # Before anything of theirs goes (br-SUMP-000016-sJpO9KMY).
+            if users.kept() and users.deployer() == user:
+                raise HTTPException(
+                    status_code=409,
+                    detail="you keep this Sump on its host: turn Keep on Host off first, "
+                    "or remove it",
                 )
         except CorruptKeyStore as exc:
             raise HTTPException(status_code=503, detail="the key store is corrupt") from exc

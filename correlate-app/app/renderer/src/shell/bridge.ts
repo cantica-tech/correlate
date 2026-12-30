@@ -151,6 +151,8 @@ export interface RemoteProvision {
   private?: boolean;
   /** A private Sump's log input port. */
   fluentPort?: number;
+  /** Kept on its host until its deployer removes it (br-SUMP-000016-sJpO9KMY). */
+  kept?: boolean;
 }
 
 /** What a data stream follows, in a template. */
@@ -354,6 +356,12 @@ export type SumpUsers =
       private?: boolean;
       /** Whether this user owns it: only they replace its access key. */
       mine?: boolean;
+      /** Who installed it, never passed on (br-SUMP-000016-sJpO9KMY); null for an older Sump. */
+      deployer?: string | null;
+      /** Kept on its host until its deployer removes it. */
+      kept?: boolean;
+      /** Whether this user deployed it: only they keep it or remove it. */
+      deployedByYou?: boolean;
     }
   | { ok: false; message: string };
 
@@ -790,12 +798,19 @@ export interface ShellBridge {
      */
     deleteSump?(
       sump: string,
-      options?: { children?: Record<string, ChildChoice>; takeOut?: boolean },
+      options?: {
+        children?: Record<string, ChildChoice>;
+        takeOut?: boolean;
+        /** Its deployer's Remove from Host… of a kept Sump (FR-000414-sJpO9KMY). */
+        removeKept?: boolean;
+      },
     ): Promise<StoreAnswer>;
     /** Leave Log Sump… (FR-000369-sJpO9KMY): the Sump removes this user, then it leaves its project. */
     leaveSump?(sump: string): Promise<StoreAnswer>;
     /** Who use a Sump, for its menu (FR-000370-sJpO9KMY). */
     sumpUsers?(sump: string): Promise<SumpUsers>;
+    /** Keep on Host (FR-000414-sJpO9KMY): its deployer keeps the Sump on its host, or not. */
+    keepSump?(sump: string, kept: boolean): Promise<StoreAnswer>;
     /** Upgrade… a sub-Sump through its parent (FR-000338-sJpO9KMY). */
     upgradeChild?(sump: string): Promise<StoreAnswer>;
     /**

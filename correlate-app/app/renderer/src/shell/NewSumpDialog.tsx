@@ -70,6 +70,8 @@ export interface NewSumpForm {
   fluentPort: number | null;
   /** The access key a private Sump is joined with. */
   accessKey: string;
+  /** Keep the new Sump on its host until you remove it (FR-000412-sJpO9KMY). */
+  kept: boolean;
 }
 
 export const EMPTY_FORM: NewSumpForm = {
@@ -87,6 +89,7 @@ export const EMPTY_FORM: NewSumpForm = {
   kind: "shared",
   fluentPort: null,
   accessKey: "",
+  kept: false,
 };
 
 /** The form once template `t` is chosen: its image and ports; host, user and key kept. */
@@ -142,6 +145,8 @@ export function provisionFor(form: NewSumpForm): RemoteProvision | string {
     }
   }
   if (form.template) request.template = form.template;
+  // A Sump you install; joining one keeps it as it is (br-SUMP-000016-sJpO9KMY).
+  if (form.kept && form.kind !== "join") request.kept = true;
   if (form.keyMode === "path") {
     if (!form.keyPath) return "Choose the SSH private key file.";
     request.keyFile = form.keyPath;
@@ -386,6 +391,15 @@ export function NewSumpDialog({ bridge, open, onClose, onAdded, joining }: NewSu
               {text}
             </label>
           ))}
+          <label className="radio-row" hidden={form.kind === "join"}>
+            <input
+              id="gw-kept"
+              type="checkbox"
+              checked={form.kept}
+              onChange={(e) => set({ kept: e.currentTarget.checked })}
+            />{" "}
+            Keep on this host until I remove it
+          </label>
         </fieldset>
         {templates.length > 0 ? (
           <label className="ctl block">

@@ -133,8 +133,10 @@ describe("REQ-000014-sJpO9KMY: provisioning on a host over SSH", () => {
     expect(run[7]).toBe(
       "docker compose -f ~/.correlate-sump/docker-compose.yml -p correlate-sump up -d",
     );
-    expect(run.at(-1)).toContain("set-owner --user 'olivier'");
-    expect(host.commands.at(-1)?.input).toMatch(/^ssh-ed25519 AAAA\S+ correlate-app\n$/);
+    expect(run.at(-2)).toContain("set-owner --user 'olivier'");
+    expect(host.commands.at(-2)?.input).toMatch(/^ssh-ed25519 AAAA\S+ correlate-app\n$/);
+    // Its deployer, not kept unless asked (br-SUMP-000016-sJpO9KMY).
+    expect(run.at(-1)).toMatch(/python -m correlate_sump\.users set-deployer --user 'olivier'$/);
     expect(ctx.lifecycle.get(result.id)?.state).toBe("provisioning");
     expect(ctx.pending.get(result.id)).toEqual({
       id: result.id,
@@ -180,6 +182,36 @@ describe("REQ-000014-sJpO9KMY: provisioning on a host over SSH", () => {
     if (!result.ok) return;
     expect(ctx.pending.get(result.id)?.sshKeyId).toBe(sshKeyIdFor(result.id));
     expect(ctx.vault?.get(sshKeyIdFor(result.id))).toBe(keyPem);
+  });
+});
+
+describe("TEST-000413-sJpO9KMY: an install records its deployer, and keeps the Sump when asked", () => {
+  it("passes --keep when the Sump is kept on its host", async () => {
+    const host = fakeHost(healthyHost);
+    const kept = checkRemoteDetails({ sshTarget: "ops@box.example.org", kept: true });
+    expect(kept.kept).toBe(true);
+    const result = await provisionRemote(context(host.connect), kept);
+    expect(result.ok).toBe(true);
+    const run = host.commands.map((c) => c.command);
+    expect(run.at(-1)).toMatch(/set-deployer --user 'olivier' --keep$/);
+  });
+
+  it("an image without the command still installs a Sump not kept", async () => {
+    const host = fakeHost((c) =>
+      c.includes("set-deployer") ? fail("invalid choice: 'set-deployer'") : healthyHost(c),
+    );
+    const result = await provisionRemote(context(host.connect), details);
+    expect(result.ok).toBe(true);
+  });
+
+  it("a kept Sump whose deployer cannot be recorded is not installed", async () => {
+    const host = fakeHost((c) =>
+      c.includes("set-deployer") ? fail("invalid choice: 'set-deployer'") : healthyHost(c),
+    );
+    const kept = checkRemoteDetails({ sshTarget: "ops@box.example.org", kept: true });
+    const result = await provisionRemote(context(host.connect), kept);
+    expect(result).toMatchObject({ ok: false, step: "keep it on its host" });
+    expect(host.commands.map((c) => c.command).at(-1)).toBe("rm -rf ~/.correlate-sump");
   });
 });
 

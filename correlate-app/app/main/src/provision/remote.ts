@@ -739,6 +739,15 @@ export async function provisionRemote(
       `${composeCommand} exec -T sump python -m correlate_sump.users set-owner --user ${shellQuote(user)}`,
       { input: `${identity.publicKey}\n`, timeoutMs: 30_000 },
     );
+    // Its deployer, never passed on, and whether it is kept on its host
+    // (br-SUMP-000016-sJpO9KMY). Kept asked: a refusal fails the install;
+    // otherwise an image without the command only goes unrecorded.
+    const deployer = `${composeCommand} exec -T sump python -m correlate_sump.users set-deployer --user ${shellQuote(user)}${details.kept ? " --keep" : ""}`;
+    if (details.kept) await must(shell, "keep it on its host", deployer, { timeoutMs: 30_000 });
+    else {
+      const recorded = await shell.exec(deployer, { timeoutMs: 30_000 });
+      if (recorded.code !== 0) log.warn(`its deployer is not recorded: ${recorded.stderr.trim()}`);
+    }
     if (details.private) {
       // Its access key, made by the Sump, which keeps only its hash; shown
       // once to its owner (FR-000376-sJpO9KMY) and never logged here.

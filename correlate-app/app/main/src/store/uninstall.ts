@@ -36,7 +36,17 @@ import { StoreError } from "./store.js";
 import type { Workspace } from "./workspace.js";
 
 /** A step's outcome. */
-export type Outcome = { ok: true } | { ok: false; message: string };
+export type Outcome =
+  | { ok: true }
+  | {
+      ok: false;
+      message: string;
+      /**
+       * Refused because the Sump is kept on its host and this was a Delete,
+       * not its deployer's Remove from Host… (br-SUMP-000016-sJpO9KMY).
+       */
+      kept?: true;
+    };
 
 /**
  * What becomes of a sub-Sump when its parent is deleted (FR-000340-sJpO9KMY):
@@ -53,8 +63,13 @@ export interface UninstallDeps {
    * called once the user confirmed a removal that named it.
    */
   abandonRecording(sump: string): Promise<Outcome>;
-  /** Uninstall the Sump from its host (confirmed: the user already was asked); a sub-Sump through its parent. */
-  uninstall(sump: string): Promise<Outcome>;
+  /**
+   * Uninstall the Sump from its host (confirmed: the user already was asked);
+   * a sub-Sump through its parent. `removeKept`: its deployer's Remove from
+   * Host… of a kept Sump; otherwise a kept Sump is refused with `kept`
+   * (br-SUMP-000016-sJpO9KMY).
+   */
+  uninstall(sump: string, options?: { removeKept?: boolean }): Promise<Outcome>;
   /** Tell the windows the store changed. */
   changed(): void;
   /** The catalog's name for a Sump in no project (the status bar's Uninstall Sump…). */
@@ -99,11 +114,24 @@ export interface UninstallDeps {
    * this user is its only one, who alone deletes it or changes its host.
    */
   users?(sump: string): Promise<SumpUsers>;
+  /** Keep the Sump on its host, or not: its deployer only (br-SUMP-000016-sJpO9KMY). */
+  keep?(sump: string, kept: boolean): Promise<Outcome>;
 }
 
 /** What `users` answers: the Sump's user count, or why it could not be told. */
 export type SumpUsers =
-  | { ok: true; users: number; alone: boolean; owner: string | null }
+  | {
+      ok: true;
+      users: number;
+      alone: boolean;
+      owner: string | null;
+      /** Who installed it, never passed on; null for a Sump from before (br-SUMP-000016-sJpO9KMY). */
+      deployer?: string | null;
+      /** Kept on its host until its deployer removes it. */
+      kept?: boolean;
+      /** Whether this user deployed it. */
+      deployedByYou?: boolean;
+    }
   | { ok: false; message: string };
 
 /** What recovery at start needs. */
@@ -135,6 +163,8 @@ export interface SumpDeletion {
   message: string;
   /** A parent's: each sub-Sump's step, then its own, as far as they went (FR-000340-sJpO9KMY). */
   steps?: Step[];
+  /** Kept on its host: only taken out of the project (br-SUMP-000016-sJpO9KMY). */
+  kept?: true;
 }
 
 /**
@@ -153,6 +183,11 @@ export interface DeleteOptions {
   children?: Readonly<Record<string, ChildChoice>>;
   /** Only take the Sump out of its project: it does not answer (FR-000341-sJpO9KMY). */
   takeOut?: boolean;
+  /**
+   * Its deployer's Remove from Host… of a kept Sump (FR-000414-sJpO9KMY):
+   * uninstalled, not only taken out of the project.
+   */
+  removeKept?: boolean;
 }
 
 const why = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -182,7 +217,7 @@ export async function deleteSump(
   const store = workspace.store;
   const owner = store.ownerOfSump(sump);
   const stored = owner?.sumps.find((s) => s.id === sump);
-  if (!owner || !stored) return deleteLoose(sump, deps);
+  if (!owner || !stored) return deleteLoose(sump, deps, options);
   if (stored.state === "uninstalling")
     throw new StoreError(`${stored.label} is already being uninstalled.`);
   if (workspace.busyWith(sump))
@@ -215,6 +250,13 @@ export async function deleteSump(
     };
   }
   if (options.takeOut) return takeOut(workspace, owner.name, stored, children, deps);
+  // A kept Sump only leaves the project, unless its deployer removes it
+  // (br-SUMP-000016-sJpO9KMY); the Sump's own check refuses it anyway.
+  if (!options.removeKept) {
+    const shared = await deps.users?.(sump).catch(() => undefined);
+    if (shared?.ok && shared.kept)
+      return detachKept(workspace, owner.name, stored, deps, shared.deployer ?? null);
+  }
   const abandoned = await deps.abandonRecording(sump);
   if (!abandoned.ok)
     return {
@@ -235,10 +277,14 @@ export async function deleteSump(
   }
   store.commitSump(owner.id, sump, (s) => ({ ...s, state: "uninstalling" }));
   deps.changed();
-  const done = await attempt(() => deps.uninstall(sump));
+  const done = await attempt(() =>
+    deps.uninstall(sump, options.removeKept ? { removeKept: true } : undefined),
+  );
   if (done.ok) store.commitSump(owner.id, sump, () => null);
   else store.commitSump(owner.id, sump, (s) => ({ ...s, state: "active" }));
   deps.changed();
+  // Kept, as its host said though its menu could not tell: only out of the project.
+  if (!done.ok && done.kept) return detachKept(workspace, owner.name, stored, deps, null);
   const own: Step = {
     what: `Uninstall ${stored.label}`,
     ok: done.ok,
@@ -400,11 +446,48 @@ export async function leaveSump(
 }
 
 /**
+ * A kept Sump deleted from its project (FR-000413-sJpO9KMY): its recording
+ * abandoned, then it and its sub-Sumps leave the project; it keeps running
+ * on its host and stays among the Sumps in no project, nothing uninstalled
+ * (br-SUMP-000016-sJpO9KMY).
+ */
+async function detachKept(
+  workspace: Workspace,
+  projectName: string,
+  stored: StoreSump,
+  deps: UninstallDeps,
+  deployer: string | null,
+): Promise<SumpDeletion> {
+  const abandoned = await deps.abandonRecording(stored.id);
+  if (!abandoned.ok)
+    return {
+      ok: false,
+      message: `Nothing was changed: the recording on ${stored.label} could not be abandoned: ${abandoned.message}`,
+    };
+  const owner = workspace.store.ownerOfSump(stored.id);
+  if (owner)
+    workspace.store.commitSumps(owner.id, (sumps) =>
+      sumps.filter((s) => s.id !== stored.id && s.parent !== stored.id),
+    );
+  deps.changed();
+  const by = deployer ? ` by ${deployer}` : "";
+  return {
+    ok: true,
+    kept: true,
+    message: `${stored.label} left ${projectName}; it is kept on its host${by} and keeps running. Nothing was uninstalled.`,
+  };
+}
+
+/**
  * Uninstall a Sump in no project (the status bar's Uninstall Sump…,
  * REQ-000070-sJpO9KMY): its recording abandoned first, as for one in a
  * project, with nothing to take it out of.
  */
-async function deleteLoose(sump: string, deps: UninstallDeps): Promise<SumpDeletion> {
+async function deleteLoose(
+  sump: string,
+  deps: UninstallDeps,
+  options: DeleteOptions = {},
+): Promise<SumpDeletion> {
   const name = deps.nameOf?.(sump) ?? sump;
   const abandoned = await deps.abandonRecording(sump);
   if (!abandoned.ok)
@@ -412,8 +495,15 @@ async function deleteLoose(sump: string, deps: UninstallDeps): Promise<SumpDelet
       ok: false,
       message: `Nothing was uninstalled: the recording on ${name} could not be abandoned: ${abandoned.message}`,
     };
-  const done = await attempt(() => deps.uninstall(sump));
+  const done = await attempt(() =>
+    deps.uninstall(sump, options.removeKept ? { removeKept: true } : undefined),
+  );
   deps.changed();
+  if (!done.ok && done.kept)
+    return {
+      ok: false,
+      message: `${name} is kept on its host: only its deployer removes it. Nothing was uninstalled.`,
+    };
   return done.ok
     ? { ok: true, message: `Uninstalled ${name}.` }
     : { ok: false, message: `Could not uninstall ${name}: ${done.message}.` };
@@ -597,9 +687,11 @@ export async function deleteProject(
       steps.push({
         what: out
           ? `Take ${s.label} out of the project (it does not answer; nothing uninstalled)`
-          : s.state === "orphaned"
-            ? `Take ${s.label} out of the project`
-            : `Uninstall ${s.label}`,
+          : r.kept
+            ? `Take ${s.label} out of the project (kept on its host; nothing uninstalled)`
+            : s.state === "orphaned"
+              ? `Take ${s.label} out of the project`
+              : `Uninstall ${s.label}`,
         ok: r.ok,
         ...(r.ok ? {} : { message: r.message }),
       });

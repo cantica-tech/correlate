@@ -858,9 +858,16 @@ app.whenReady().then(() => {
     // (br-REC-000001, REQ-000107), then the uninstall itself.
     uninstall: {
       abandonRecording: (sump) => recording.discardOn(sump),
-      uninstall: async (sump) => {
-        const r = await uninstallSump(remoteCtx, sump, { confirmed: true });
-        return r.ok ? { ok: true } : { ok: false, message: uninstallFailure(r) || "it failed" };
+      // A kept Sump is uninstalled only by its deployer's Remove from Host…;
+      // a Delete is refused with `kept`, and only leaves the project (br-SUMP-000016).
+      uninstall: async (sump, options) => {
+        const r = await uninstallSump(remoteCtx, sump, {
+          confirmed: true,
+          removeKept: options?.removeKept === true,
+        });
+        if (r.ok) return { ok: true };
+        const failed = { ok: false, message: uninstallFailure(r) || "it failed" };
+        return r.kept === true ? { ...failed, kept: true } : failed;
       },
       // A sub-Sump upgraded or detached through its parent (FR-000338, FR-000339).
       upgrade: async (sump) => {
@@ -927,7 +934,24 @@ app.whenReady().then(() => {
           // A private Sump, and whether this user owns it (FR-000376-sJpO9KMY).
           private: v.private === true,
           mine: typeof v.owner === "string" && v.owner === v.you,
+          // Who deployed it, and whether it is kept on its host (br-SUMP-000016).
+          deployer: typeof v.deployer === "string" ? v.deployer : null,
+          kept: v.kept === true,
+          deployedByYou: typeof v.deployer === "string" && v.deployer === v.you,
         };
+      },
+      // Keep on Host, its deployer's (FR-000414): the Sump says who may.
+      keep: async (sump, kept) => {
+        const r = await remoteCtx.sumpCall({
+          sump,
+          method: "PUT",
+          path: "/users/kept",
+          body: { kept },
+          timeoutMs: 10_000,
+        });
+        if (r.ok) return { ok: true };
+        const detail = r.error.kind === "http" ? r.error.detail?.detail : undefined;
+        return { ok: false, message: typeof detail === "string" ? detail : r.error.message };
       },
       changed: storeChanged,
       nameOf: (sump) => catalog.get(sump)?.name,

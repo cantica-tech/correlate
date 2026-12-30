@@ -169,7 +169,8 @@ describe("TEST-000377-sJpO9KMY: the access key is made by the Sump and answered 
     const owner = run.findIndex((c) => c.includes("set-owner"));
     const made = run.findIndex((c) => c.endsWith("python -m correlate_sump.access new"));
     expect(owner).toBeGreaterThan(-1);
-    expect(made).toBe(owner + 1);
+    // After the owner and its deployer (br-SUMP-000016-sJpO9KMY).
+    expect(made).toBe(owner + 2);
     expect(result.ok && result.accessKey).toBe(KEY);
     // Not in the pending Sump, the catalog or the vault.
     expect(JSON.stringify([...ctx.pending.values()])).not.toContain(KEY);

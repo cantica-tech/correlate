@@ -157,6 +157,8 @@ async def test_TEST_000378_joining_with_the_key_adds_a_new_user(sump, caplog) ->
             "alone": False,
             "you": "bob",
             "private": True,
+            "deployer": None,
+            "kept": False,
         }
     assert "bob joined with the access key" in caplog.text
     assert access_key not in caplog.text

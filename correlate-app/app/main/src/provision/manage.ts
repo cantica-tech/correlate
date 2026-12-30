@@ -158,19 +158,56 @@ export async function switchSump(
 }
 
 /**
- * Asks the running Sump, in its container, whether `user` is its only user
- * (br-SUMP-000013-sJpO9KMY, FR-000370-sJpO9KMY): exit 3 while others use it.
- * A Sump that does not run answers 0, and is removed as before.
+ * Asks the running Sump, in its container, whether `user` may remove it
+ * (`may-remove`): exit 3 while others use it (br-SUMP-000013-sJpO9KMY), 5 when
+ * it is kept on its host and `user` did not deploy it, 6 when `user` keeps it
+ * and `removeKept` (their Remove from Host…) is not set (br-SUMP-000016-sJpO9KMY).
+ * A Sump from before `may-remove` (a usage error, exit 2) is asked
+ * `only-user` instead. A Sump that does not run answers 0.
  */
-export function onlyUserCheck(compose: string, user: string): string {
+export function mayRemoveCheck(compose: string, user: string, removeKept = false): string {
+  const users = `${compose} exec -T sump python -m correlate_sump.users`;
   return (
     `if [ -n "$(${compose} ps -q sump 2>/dev/null)" ]; then ` +
-    `${compose} exec -T sump python -m correlate_sump.users only-user --user ${shellQuote(user)}; fi`
+    `${users} may-remove --user ${shellQuote(user)}${removeKept ? " --remove-kept" : ""}; r=$?; ` +
+    `if [ $r -eq 2 ]; then ${users} only-user --user ${shellQuote(user)}; r=$?; fi; ` +
+    "exit $r; fi"
   );
 }
 
 /** The exit of `only-user` while others use the Sump. */
 export const OTHERS_USE_IT = 3;
+
+/** The exit of `may-remove` when the Sump is kept by another (br-SUMP-000016-sJpO9KMY). */
+export const KEPT_BY_ANOTHER = 5;
+
+/** The exit of `may-remove` when the caller keeps the Sump and only deletes it. */
+export const KEPT_BY_YOU = 6;
+
+/** A Delete of a Sump its deployer keeps: refused, `kept`, so it only leaves the project. */
+function keptByYou(): ManageResult {
+  return {
+    ok: false,
+    step: "check its users",
+    message: "You keep this Sump on its host: Remove from Host… removes it. Nothing was removed",
+    containerRemains: true,
+    kept: true,
+  };
+}
+
+/** Why a kept Sump is not removed by someone other than its deployer. */
+export function keptByAnother(said: string): ManageResult {
+  const deployer = said.match(/kept on its host by (\S+?):/)?.[1];
+  return {
+    ok: false,
+    step: "check its users",
+    message:
+      `This Sump is kept on its host${deployer ? ` by ${deployer}` : ""}; only they remove it. ` +
+      "Delete Log Sump… takes it out of your project. Nothing was removed",
+    containerRemains: true,
+    kept: true,
+  };
+}
 
 /** Why a Sump others use is not removed (FR-000370-sJpO9KMY). */
 export function othersUseIt(said: string): ManageResult {
@@ -199,6 +236,7 @@ export function othersUseIt(said: string): ManageResult {
 async function uninstallInstall(
   ctx: RemoteContext,
   entry: SumpEntry,
+  removeKept = false,
 ): Promise<ManageResult | undefined> {
   // Only its last user removes it (FR-000370-sJpO9KMY): the Sump is asked first.
   const user = entry.user ?? userName(ctx.env);
@@ -214,16 +252,20 @@ async function uninstallInstall(
       ];
       const up = await ctx.run("docker", [...compose, "ps", "-q", "sump"], { timeoutMs: 30_000 });
       if (up.code === 0 && up.stdout.trim()) {
-        const only = await ctx.run(
-          "docker",
-          [...compose, "exec", "-T", "sump", "python", "-m", "correlate_sump.users"].concat([
-            "only-user",
-            "--user",
-            user,
-          ]),
-          { timeoutMs: 30_000 },
-        );
+        const users = [...compose, "exec", "-T", "sump", "python", "-m", "correlate_sump.users"];
+        const asked = [...users, "may-remove", "--user", user];
+        let only = await ctx.run("docker", removeKept ? [...asked, "--remove-kept"] : asked, {
+          timeoutMs: 30_000,
+        });
+        // A Sump from before `may-remove` (br-SUMP-000016-sJpO9KMY).
+        if (only.code === 2) {
+          only = await ctx.run("docker", [...users, "only-user", "--user", user], {
+            timeoutMs: 30_000,
+          });
+        }
         if (only.code === OTHERS_USE_IT) return othersUseIt(only.stderr);
+        if (only.code === KEPT_BY_ANOTHER) return keptByAnother(only.stderr);
+        if (only.code === KEPT_BY_YOU) return keptByYou();
       }
       // Its host reader containers first, its Sump stopped so it starts none
       // again (BUG-000100-sJpO9KMY).
@@ -270,8 +312,12 @@ async function uninstallInstall(
           };
         }
         const compose = composeOf(install);
-        const only = await shell.exec(onlyUserCheck(compose, user), { timeoutMs: 30_000 });
+        const only = await shell.exec(mayRemoveCheck(compose, user, removeKept), {
+          timeoutMs: 30_000,
+        });
         if (only.code === OTHERS_USE_IT) return othersUseIt(only.stderr);
+        if (only.code === KEPT_BY_ANOTHER) return keptByAnother(only.stderr);
+        if (only.code === KEPT_BY_YOU) return keptByYou();
         const down = await shell.exec(
           `${hostReadersRemoval(compose)}; ${compose} down -v --rmi all && rm -rf ${install.dir}`,
           { timeoutMs: 5 * 60_000 },
@@ -501,7 +547,7 @@ export const UNINSTALL_REMOVES = [
 export async function uninstallSump(
   ctx: RemoteContext,
   id: string,
-  options: { confirmed?: boolean } = {},
+  options: { confirmed?: boolean; removeKept?: boolean } = {},
 ): Promise<ManageResult> {
   const entry = ctx.catalog?.get(id);
   if (!entry || entry.retiredAt !== undefined) {
@@ -524,7 +570,7 @@ export async function uninstallSump(
     const failed =
       entry.kind === "child"
         ? await uninstallChild(ctx, entry)
-        : await uninstallInstall(ctx, entry);
+        : await uninstallInstall(ctx, entry, options.removeKept === true);
     if (failed) return failed;
     ctx.forwards?.stop(id);
     if (ctx.lifecycle.get(id)) ctx.lifecycle.move(id, "retired", "uninstalled");

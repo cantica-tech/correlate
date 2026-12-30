@@ -31,6 +31,11 @@
  * asks the Sump who use it; while others do, Leave Log Sump… is offered and
  * Delete Log Sump… disabled, saying how many. Edit… changes
  * only this app: the Sump's name and its SSH key.
+ *
+ * A kept Sump (br-SUMP-000016-sJpO9KMY, FR-000413 and FR-000414-sJpO9KMY):
+ * Delete Log Sump… and Delete Project… only take it out of the project; its
+ * deployer has Keep on Host / Don't Keep on Host and Remove from Host…, the
+ * latter once no one else uses it.
  */
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ContextMenu, type MenuEntry } from "../../components/index.js";
@@ -94,6 +99,15 @@ export function upgradeWhyNot(sump: PanelSumpView, shared: SumpUsers | undefined
 export function othersUseIt(label: string, others: number): string {
   const who = others === 1 ? "1 other user uses" : `${others} other users use`;
   return `${who} ${label}: only its last user deletes it. Leave Log Sump… takes it out of your project.`;
+}
+
+/**
+ * A kept Sump's line for its menu and confirmations (br-SUMP-000016-sJpO9KMY):
+ * who keeps it on its host, or null when it is not kept.
+ */
+export function keptBy(shared: SumpUsers | undefined): string | null {
+  if (!shared?.ok || !shared.kept) return null;
+  return shared.deployedByYou ? "you" : (shared.deployer ?? "its deployer");
 }
 
 /** The area's props. */
@@ -950,7 +964,7 @@ export function ProjectsArea({
    * sub-Sumps first, as chosen, FR-000340-sJpO9KMY) and its metrics, in
    * order (ADR-000004).
    */
-  const askDelete = (id: string) => {
+  const askDelete = async (id: string) => {
     if (!writable) return say(why);
     const panel = view?.panels.find((p) => p.id === id);
     if (!panel) return;
@@ -960,8 +974,22 @@ export function ProjectsArea({
     // an unreachable parent's sub-Sumps leave with the project.
     const outTops = tops.filter(lost);
     const answering = tops.filter((s) => !lost(s));
-    const children = answering.flatMap((s) => splitChildren(panel, s).choosable);
-    const outChildren = answering.flatMap((s) => splitChildren(panel, s).out);
+    // Which of them are kept on their host, asked now (FR-000413-sJpO9KMY).
+    const known: Record<string, SumpUsers> = { ...sharing };
+    if (store?.sumpUsers) {
+      const ask = store.sumpUsers;
+      const asked = await Promise.all(
+        answering
+          .filter((s) => s.state !== "needs-reconnect" && known[s.id] === undefined)
+          .map(async (s) => [s.id, await ask(s.id)] as const),
+      );
+      for (const [sid, users] of asked) known[sid] = users;
+      if (asked.length > 0) setSharing((all) => ({ ...all, ...Object.fromEntries(asked) }));
+    }
+    // A kept Sump's sub-Sumps only leave with it: nothing to choose for them.
+    const removed = answering.filter((s) => !keptBy(known[s.id]));
+    const children = removed.flatMap((s) => splitChildren(panel, s).choosable);
+    const outChildren = removed.flatMap((s) => splitChildren(panel, s).out);
     confirm({
       title: `Delete ${panel.name}?`,
       steps: [
@@ -976,6 +1004,13 @@ export function ProjectsArea({
                     `Its sub-Sumps leave with the project, each still running on its host: ${kids.map((c) => c.label).join(", ")}.`,
                   ]
                 : []),
+            ];
+          }
+          const kept = keptBy(known[s.id]);
+          if (kept) {
+            const kids = childrenOf(panel, s);
+            return [
+              `${s.label} is kept on its host by ${kept}: it leaves the project and keeps running; nothing is uninstalled${kids.length > 0 ? ", and its sub-Sumps leave with it" : ""}.`,
             ];
           }
           const { choosable, out } = splitChildren(panel, s);
@@ -1071,14 +1106,69 @@ export function ProjectsArea({
     });
   };
   /**
+   * Delete Log Sump… on a kept Sump (FR-000413-sJpO9KMY): after a
+   * confirmation it only leaves the project, with its sub-Sumps; it keeps
+   * running on its host and stays among the Sumps in no project.
+   */
+  const askDetachKept = (panel: PanelView, sump: PanelSumpView, kept: string) => {
+    const back = `s:${panel.id}:${sump.id}`;
+    const children = childrenOf(panel, sump);
+    confirm({
+      title: `Delete ${sump.label}?`,
+      steps: [
+        ...(sump.recording ? [abandonLine(sump.label)] : []),
+        `${sump.label} is kept on its host by ${kept}: it keeps running there, and nothing is uninstalled.`,
+        ...(children.length > 0
+          ? [
+              `Its sub-Sumps leave with it, and keep running: ${children.map((c) => c.label).join(", ")}.`,
+            ]
+          : []),
+        `${sump.label} leaves ${panel.name}; the status bar's Sump switcher still lists it, to add it to a project again.`,
+      ],
+      button: `Delete ${sump.label}`,
+      run: async () => {
+        if (!store?.deleteSump) return say("Deleting a Sump is not available here.");
+        const answer = await store.deleteSump(sump.id);
+        setView(answer.view);
+        if (answer.message) say(answer.message);
+        focusRow(answer.ok ? `p:${panel.id}/sumps` : back);
+      },
+      back,
+    });
+  };
+
+  /**
+   * Keep on Host / Don't Keep on Host (FR-000414-sJpO9KMY): its deployer
+   * keeps the Sump on its host until they remove it, or not; asked again after.
+   */
+  const toggleKept = async (sump: PanelSumpView, kept: boolean) => {
+    if (!store?.keepSump) return say("Keeping a Sump on its host is not available here.");
+    const answer = await store.keepSump(sump.id, kept);
+    if (!answer.ok) return say(`Could not change ${sump.label}: ${answer.message ?? "it failed"}`);
+    say(
+      kept
+        ? `${sump.label} is kept on its host until you remove it with Remove from Host…`
+        : `${sump.label} is no longer kept on its host: its last user's Delete uninstalls it`,
+    );
+    if (store.sumpUsers)
+      void store
+        .sumpUsers(sump.id)
+        .then((users) => setSharing((all) => ({ ...all, [sump.id]: users })));
+  };
+
+  /**
    * Delete Log Sump…: its recording saved, then uninstalled, then out of the
    * project. A parent's sub-Sumps first, each uninstalled or kept running on
    * its own, as chosen (FR-000340-sJpO9KMY); a Sump that does not answer only
    * leaves, a parent's sub-Sumps staying as orphaned (FR-000341-sJpO9KMY).
    */
-  const askDeleteSump = (panel: PanelView, sump: PanelSumpView) => {
+  const askDeleteSump = (panel: PanelView, sump: PanelSumpView, removeKept = false) => {
     if (!writable) return say(why);
     const shared = sharing[sump.id];
+    const kept = keptBy(shared);
+    // A kept Sump only leaves the project (FR-000413-sJpO9KMY), whoever deletes it.
+    if (kept && !removeKept && sump.live !== "unreachable" && sump.state !== "needs-reconnect")
+      return askDetachKept(panel, sump, kept);
     if (shared?.ok && !shared.alone)
       return say(othersUseIt(sump.label, Math.max(shared.users - 1, 1)));
     if (sump.state === "uninstalling") return say(`${sump.label} is already being uninstalled.`);
@@ -1114,7 +1204,7 @@ export function ProjectsArea({
       ? { choosable: children, out: [] }
       : splitChildren(panel, sump);
     confirm({
-      title: `Delete ${sump.label}?`,
+      title: removeKept ? `Remove ${sump.label} from Its Host?` : `Delete ${sump.label}?`,
       steps: imported
         ? [
             `${sump.label} came in with an imported project and was never connected here, so nothing is uninstalled from its host.`,
@@ -1134,16 +1224,21 @@ export function ProjectsArea({
             `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed${children.length > 0 ? ", only once every sub-Sump is done" : ""}.`,
             `${sump.label} leaves ${panel.name}.`,
           ],
-      button: `Delete ${sump.label}`,
+      button: removeKept ? `Remove ${sump.label}` : `Delete ${sump.label}`,
       run: async (chosen) => {
         if (!store?.deleteSump) return say("Deleting a Sump is not available here.");
         if (!imported) say(`Uninstalling ${sump.label}…`);
+        // Remove from Host… of a kept Sump, by its deployer (FR-000414-sJpO9KMY).
+        const how = removeKept ? { removeKept: true } : {};
         const answer =
           !imported && children.length > 0
             ? await store.deleteSump(sump.id, {
                 children: withOut(choosable.length > 0 ? chosen : {}, out),
+                ...how,
               })
-            : await store.deleteSump(sump.id);
+            : removeKept
+              ? await store.deleteSump(sump.id, how)
+              : await store.deleteSump(sump.id);
         setView(answer.view);
         if (answer.message) say(answer.message);
         if (!answer.ok && answer.steps)
@@ -1619,7 +1714,7 @@ export function ProjectsArea({
         danger: true,
         disabled: !writable,
         title: cannot ?? "Delete the project; its metrics are kept in Retained metrics",
-        onSelect: () => askDelete(id),
+        onSelect: () => void askDelete(id),
       },
       "separator",
       {
@@ -1691,6 +1786,11 @@ export function ProjectsArea({
     // Others on it, as it answered (FR-000370-sJpO9KMY); unknown counts as none.
     const shared = imported ? undefined : sharing[sump.id];
     const others = shared?.ok && !shared.alone ? Math.max(shared.users - 1, 1) : 0;
+    // Kept on its host, and who may change that (br-SUMP-000016-sJpO9KMY): its
+    // deployer, or the owner of an older Sump with none recorded.
+    const kept = keptBy(shared);
+    const keeper =
+      shared?.ok && (shared.deployedByYou || (!shared.deployer && shared.mine === true));
     return [
       // It answers as another Sump (br-PROJ-000008-sJpO9KMY): ask again, or take it.
       ...(sump.mismatch
@@ -1778,16 +1878,50 @@ export function ProjectsArea({
             },
           ]
         : []),
-      ...(others > 0
+      ...(keeper && !lost(sump)
         ? [
             {
-              label: "Leave Log Sump…",
-              disabled: Boolean(busy) || !writable,
+              label: kept ? "Don't Keep on Host" : "Keep on Host",
+              disabled: Boolean(busy),
+              title:
+                busy ??
+                (kept
+                  ? `Let ${sump.label}'s last user uninstall it with Delete Log Sump…`
+                  : `Keep ${sump.label} on its host until you remove it: deleting it, or its project, only takes it out`),
+              onSelect: () => void toggleKept(sump, !kept),
+            },
+          ]
+        : []),
+      ...(kept === "you" && !lost(sump)
+        ? [
+            {
+              label: "Remove from Host…",
+              danger: true,
+              disabled: Boolean(busy) || !writable || others > 0,
               title:
                 busy ??
                 (!writable
                   ? why
-                  : `Stop using ${sump.label}: your streams on it are removed; it keeps running for its other users`),
+                  : others > 0
+                    ? `${others === 1 ? "1 other user uses" : `${others} other users use`} ${sump.label}: you remove it once no one else does`
+                    : `Uninstall ${sump.label} from its host; it leaves ${panel.name}`),
+              onSelect: () => askDeleteSump(panel, sump, true),
+            },
+          ]
+        : []),
+      ...(others > 0
+        ? [
+            {
+              label: "Leave Log Sump…",
+              // Its deployer does not leave a kept Sump (br-SUMP-000016-sJpO9KMY).
+              disabled: Boolean(busy) || !writable || kept === "you",
+              title:
+                busy ??
+                (!writable
+                  ? why
+                  : kept === "you"
+                    ? `You keep ${sump.label} on its host: Don't Keep on Host first`
+                    : `Stop using ${sump.label}: your streams on it are removed; it keeps running for its other users`),
               onSelect: () => askLeaveSump(panel, sump),
             },
           ]
@@ -1796,18 +1930,20 @@ export function ProjectsArea({
         // A Sump that does not answer is only taken out (FR-000341, FR-000387-sJpO9KMY).
         label: lost(sump) ? "Remove from Project…" : "Delete Log Sump…",
         danger: true,
-        disabled: Boolean(busy) || !writable || others > 0,
+        disabled: Boolean(busy) || !writable || (others > 0 && !kept),
         title:
           busy ??
           (!writable
             ? why
-            : others > 0
-              ? othersUseIt(sump.label, others)
-              : imported
-                ? `${sump.label} leaves ${panel.name}; nothing is uninstalled`
-                : lost(sump)
-                  ? `${sump.label} does not answer: it leaves ${panel.name}; nothing is uninstalled on its host`
-                  : `Uninstall ${sump.label} from its host; it leaves ${panel.name}`),
+            : kept && !lost(sump) && !imported
+              ? `${sump.label} is kept on its host by ${kept}: it leaves ${panel.name}; nothing is uninstalled`
+              : others > 0
+                ? othersUseIt(sump.label, others)
+                : imported
+                  ? `${sump.label} leaves ${panel.name}; nothing is uninstalled`
+                  : lost(sump)
+                    ? `${sump.label} does not answer: it leaves ${panel.name}; nothing is uninstalled on its host`
+                    : `Uninstall ${sump.label} from its host; it leaves ${panel.name}`),
         onSelect: () => askDeleteSump(panel, sump),
       },
       // New and Join Log Sump… act on the project: on its menu and Log Sumps only (FR-000387-sJpO9KMY).
@@ -2189,7 +2325,7 @@ export function ProjectsArea({
     if (explorerRow(row) && !missingRows.has(row)) return explorer.remove(row);
     if (missingRows.has(row)) return removeMissing(row);
     const project = rootOf(row);
-    if (project) return askDelete(project);
+    if (project) return void askDelete(project);
     const n = nodeOf(row);
     if (!n) return;
     const { parts, panel, sump, item } = n;
