@@ -49,7 +49,7 @@ class Correlate {
     (calls, events) => this.openFloat(calls, events),
     (message) => this.backend?.send(message),
   );
-  /** Floating windows are made one after the other: each moves the editor that is active. */
+  /** Floating windows are made one after the other: each opens in the window made just before it. */
   private floating: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -114,36 +114,51 @@ class Correlate {
   }
 
   /**
-   * A window for a floating dialog: an editor of its own, moved out to a
-   * window of its own, showing the app's page for that dialog alone.
+   * A window for a floating dialog: an empty floating window first, then the
+   * dialog's editor opened in it, showing the app's page for that dialog
+   * alone. Never an editor moved out after it opened: the move loads its page
+   * again and acts on whichever editor is active then, which under load left
+   * a window blank. The windows are made one after the other; one closed
+   * before it was made is made and closed, so that no empty window stays,
+   * and one that cannot be made is its dialog dismissed.
    */
   private openFloat(calls: number, events: FloatEvents): FloatWindow {
-    const panel = vscode.window.createWebviewPanel(
-      DIALOG,
-      "correlate",
-      { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
-      {
-        enableScripts: true,
-        retainContextWhenHidden: true,
-        localResourceRoots: [this.file("page")],
-      },
-    );
-    panel.iconPath = this.file("icon.png");
-    panel.webview.onDidReceiveMessage((message: FromPage) => events.message(message));
-    panel.onDidDispose(() => events.closed());
-    panel.webview.html = this.appHtml(panel.webview, "dialog", calls);
+    let panel: vscode.WebviewPanel | undefined;
+    let closed = false;
     this.floating = this.floating
-      .then(() => vscode.commands.executeCommand("workbench.action.moveEditorToNewWindow"))
-      .catch((error: Error) =>
-        this.output.appendLine(`correlate could not float a dialog: ${error.message}`),
-      );
+      .then(async () => {
+        await vscode.commands.executeCommand("workbench.action.newEmptyEditorWindow");
+        const made = vscode.window.createWebviewPanel(
+          DIALOG,
+          "correlate",
+          { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
+          {
+            enableScripts: true,
+            retainContextWhenHidden: true,
+            localResourceRoots: [this.file("page")],
+          },
+        );
+        if (closed) return made.dispose();
+        panel = made;
+        made.iconPath = this.file("icon.png");
+        made.webview.onDidReceiveMessage((message: FromPage) => events.message(message));
+        made.onDidDispose(() => events.closed());
+        made.webview.html = this.appHtml(made.webview, "dialog", calls);
+      })
+      .catch((error: Error) => {
+        this.output.appendLine(`correlate could not float a dialog: ${error.message}`);
+        if (!closed) events.closed();
+      });
     return {
-      post: (message) => void panel.webview.postMessage(message),
-      reveal: () => panel.reveal(undefined, false),
+      post: (message) => void panel?.webview.postMessage(message),
+      reveal: () => panel?.reveal(undefined, false),
       setTitle: (title) => {
-        panel.title = title;
+        if (panel) panel.title = title;
       },
-      close: () => panel.dispose(),
+      close: () => {
+        closed = true;
+        panel?.dispose();
+      },
     };
   }
 

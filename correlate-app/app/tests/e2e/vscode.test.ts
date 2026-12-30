@@ -166,7 +166,7 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     // The editor tab waits under its shade, as under a modal.
     await main.locator(".floating-shade").waitFor();
     await docker.frame.getByRole("button", { name: "Never Use Docker Here" }).click();
-    await expect.poll(() => docker.window.isClosed()).toBe(true);
+    await expect.poll(() => docker.window.isClosed(), { timeout: 15_000 }).toBe(true);
     expect(await main.locator(".floating-shade").count()).toBe(0);
     // BUG-000122-sJpO9KMY: asked where the sidebar is, once.
     await sidebar.getByRole("textbox", { name: "New project name" }).waitFor();
@@ -235,7 +235,7 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     await dialog.locator("#theme-hl-color").waitFor();
     expect(await dialog.locator("#theme-mode-switch").count()).toBe(0);
     await dialog.locator("#dlg-theme-close").click();
-    await expect.poll(() => prefs.window.isClosed()).toBe(true);
+    await expect.poll(() => prefs.window.isClosed(), { timeout: 15_000 }).toBe(true);
     expect(await main.locator("#menubar .menu-label").allTextContents()).toEqual(["File", "Help"]);
     expect(await main.locator('[data-action="quit"], [data-action="restart"]').count()).toBe(0);
     expect(await sidebar.locator("#ab-redock").isVisible()).toBe(false);
@@ -245,12 +245,13 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     await sidebar.getByRole("button", { name: "Preferences" }).click();
     const again = await floatWith(app, page, "#dlg-preferences[open]");
     await again.window.close();
-    await expect.poll(() => main.locator(".floating-shade").count()).toBe(0);
+    // VS Code takes its time to close a window under load.
+    await expect.poll(() => main.locator(".floating-shade").count(), { timeout: 15_000 }).toBe(0);
     // Dismissed: asked again, it opens again.
     await sidebar.getByRole("button", { name: "Preferences" }).click();
     const third = await floatWith(app, page, "#dlg-preferences[open]");
     await third.frame.locator("#dlg-preferences").press("Escape");
-    await expect.poll(() => third.window.isClosed()).toBe(true);
+    await expect.poll(() => third.window.isClosed(), { timeout: 15_000 }).toBe(true);
   }, 60_000);
 
   it("TEST-000418: everything is kept in the extension's folder, none in the desktop app's", async () => {
@@ -267,7 +268,7 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     expect(await cutOff(asked.frame)).toEqual([]);
     // Clicked, not only seen: Cancel leaves the project.
     await asked.frame.getByRole("button", { name: "Cancel" }).click();
-    await expect.poll(() => asked.window.isClosed()).toBe(true);
+    await expect.poll(() => asked.window.isClosed(), { timeout: 15_000 }).toBe(true);
     await row(sidebar as unknown as Page, "Shop").focus();
     await page.keyboard.press("ControlOrMeta+s");
     await expect
