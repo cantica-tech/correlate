@@ -302,7 +302,8 @@ async def test_an_around_recording_holds_the_minutes_before_and_after_its_firing
     sump.now += 3 * MIN
     await sump.log("self/web", "just after")
     await sump.engine.tick()
-    assert (await sump.artifacts.get(record["id"]))["status"] == "pending"
+    still = await sump.artifacts.get(record["id"])
+    assert still is not None and still["status"] == "pending"
     sump.now += 7 * MIN
     await sump.log("self/web", "long after")
     await sump.engine.tick()
@@ -327,7 +328,7 @@ async def test_a_later_firing_extends_a_pending_recording_at_most_four_hours(
     event = await sump.event({"kind": "recording", "minutes": 10})
     t0 = int(sump.now)
     first, note = await sump.artifacts.on_firing(event, t0)
-    assert note is None
+    assert first is not None and note is None
     # Four minutes on: it ends ten minutes after the later firing.
     again, note = await sump.artifacts.on_firing(event, t0 + 4 * MIN)
     assert again == first
@@ -353,6 +354,7 @@ async def test_an_around_event_is_extended_by_a_later_firing_too(sump: Sump) -> 
     event = await sump.event({"kind": "around", "minutes": 2}, conditions=[EXC])
     t0 = int(sump.now)
     first, _ = await sump.artifacts.on_firing(event, t0)
+    assert first is not None
     again, _ = await sump.artifacts.on_firing(event, t0 + MIN)
     record = await sump.artifacts.get(first)
     assert again == first
