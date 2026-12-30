@@ -8,6 +8,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { IS_MAC } from "../../menubar/MenuBar.js";
 import type { ShellBridge } from "../bridge.js";
 import { Shell } from "../Shell.js";
 
@@ -33,8 +34,15 @@ const loose = (given: object = {}) =>
           : async () => undefined,
   });
 
-/** The main window with the sidebar at `dock`, on a first start. */
-async function shown(dock: "left" | "detached") {
+/** What a test changes: the sidebar's own window, the store's view and its `save`. */
+interface Given {
+  alone?: boolean;
+  view?: object;
+  save?: (id: string) => Promise<{ ok: boolean }>;
+}
+
+/** The main window with the sidebar at `dock`, on a first start; or the sidebar's own. */
+async function shown(dock: "left" | "detached", given: Given = {}) {
   const action = vi.fn(async () => ({ ok: true }));
   const onAsk = vi.fn(() => () => {});
   const view = {
@@ -47,6 +55,7 @@ async function shown(dock: "left" | "detached") {
     tabs: [],
     activeTab: null,
     windowSump: null,
+    ...given.view,
   };
   const bridge = {
     sidebar: loose({
@@ -54,7 +63,7 @@ async function shown(dock: "left" | "detached") {
       action,
       onAsk,
     }),
-    store: loose({ get: async () => view }),
+    store: loose({ get: async () => view, ...(given.save ? { save: given.save } : {}) }),
     preferences: loose({
       docker: async () => ({ refused: false, ask: true }),
       setDocker: async () => ({ ok: true, refused: true, ask: false, noSump: true }),
@@ -77,7 +86,7 @@ async function shown(dock: "left" | "detached") {
     act(() => root.unmount());
     host.remove();
   };
-  await act(async () => root.render(<Shell bridge={bridge} />));
+  await act(async () => root.render(<Shell bridge={bridge} detached={given.alone} />));
   return { host, action, onAsk };
 }
 
@@ -100,5 +109,44 @@ describe("BUG-000122-sJpO9KMY: the main window with the sidebar elsewhere", () =
     );
     await act(async () => never?.click());
     expect(action).toHaveBeenCalledWith("ask-first-sump");
+  });
+});
+
+describe("BUG-000124-sJpO9KMY: Save Project's shortcut with the sidebar in its own window", () => {
+  /** The sidebar's own window, with one project selected; its store's `save`. */
+  async function sidebarAlone() {
+    const save = vi.fn(async (_id: string) => ({ ok: true }));
+    const { host } = await shown("detached", {
+      alone: true,
+      view: {
+        panels: [{ id: "p1", name: "Shop", dirty: true, sumps: [], metrics: [] }],
+        selected: "p1",
+      },
+      save,
+    });
+    return { host, save };
+  }
+  /** Press a key with this platform's modifier; whether it was handled. */
+  const press = async (key: string) => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      [IS_MAC ? "metaKey" : "ctrlKey"]: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => void document.body.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+
+  it("saves the selected project from the sidebar's window, once", async () => {
+    const { save } = await sidebarAlone();
+    expect(await press("s")).toBe(true);
+    expect(save.mock.calls).toEqual([["p1"]]);
+  });
+
+  it("leaves the main window's other shortcuts alone", async () => {
+    const { save } = await sidebarAlone();
+    expect(await press("w")).toBe(false);
+    expect(save).not.toHaveBeenCalled();
   });
 });

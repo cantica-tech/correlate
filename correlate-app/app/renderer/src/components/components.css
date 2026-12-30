@@ -299,6 +299,27 @@ dialog h2 {
   box-shadow: var(--shadow-md);
   font-size: 12px;
 }
+/* ours: a dialog is never wider than its window. cttc's window is always wide
+   enough; a detached sidebar's, or VS Code's side bar, can be narrower than
+   460px, which put the buttons out of reach (BUG-000123-sJpO9KMY). There
+   the fields shrink, long names break, and the buttons take the lines they need. */
+@media (max-width: 480px) {
+  dialog {
+    min-width: 0;
+    max-width: calc(100vw - 16px);
+    overflow-wrap: anywhere;
+  }
+  dialog input,
+  dialog .ctl input[type="text"],
+  dialog select,
+  dialog textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .dlg-actions {
+    flex-wrap: wrap;
+  }
+}
 /* cttc style.css:1713-1713 */
 .dlg-intro {
   margin: 10px 0 6px;

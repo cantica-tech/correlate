@@ -1184,7 +1184,7 @@
    list box filling the dialog's width, in the dialog's own type. */
 .pn-choices {
   width: 100%;
-  min-width: 260px;
+  min-width: min(260px, 100%);
   font: inherit;
   color: var(--text-primary);
   background: var(--surface-2);
@@ -2249,6 +2249,25 @@ dialog h2 {
   color: var(--text-primary);
   box-shadow: var(--shadow-md);
   font-size: 12px;
+}
+
+/* components/components.css: ours: a dialog is never wider than its window. cttc's window is always wide */
+@media (max-width: 480px) {
+  dialog {
+    min-width: 0;
+    max-width: calc(100vw - 16px);
+    overflow-wrap: anywhere;
+  }
+  dialog input,
+  dialog .ctl input[type="text"],
+  dialog select,
+  dialog textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .dlg-actions {
+    flex-wrap: wrap;
+  }
 }
 
 /* shell/preferences.css: cttc style.css:1613-1701 */

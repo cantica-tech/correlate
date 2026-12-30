@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, type ElectronApplication, type Frame, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { APP, headless, row } from "./harness.js";
+import { APP, cutOff, headless, row } from "./harness.js";
 
 /** VS Code's executable, if there is one. */
 const CODE = [
@@ -229,6 +229,21 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     expect(settings(home).sidebar.dock).toBe("detached");
     expect(existsSync(path.join(home, ".correlate"))).toBe(false);
   });
+
+  it("BUG-000123, BUG-000124: a side bar dialog's buttons are in reach in its window, and ⌘S or Ctrl+S in the side bar saves", async () => {
+    await row(sidebar as unknown as Page, "Shop").focus();
+    await page.keyboard.press("Delete");
+    const asked = await floatWith(app, page, "#dlg-confirm-delete[open]");
+    expect(await cutOff(asked.frame)).toEqual([]);
+    // Clicked, not only seen: Cancel leaves the project.
+    await asked.frame.getByRole("button", { name: "Cancel" }).click();
+    await expect.poll(() => asked.window.isClosed()).toBe(true);
+    await row(sidebar as unknown as Page, "Shop").focus();
+    await page.keyboard.press("ControlOrMeta+s");
+    await expect
+      .poll(() => sidebar.evaluate(() => window.correlate?.status.history()))
+      .toContainEqual(expect.objectContaining({ text: "Saved Shop." }));
+  }, 60_000);
 
   it("TEST-000417: Restart stops the app and starts it again, its projects as they were", async () => {
     const log = () => readdirSync(path.join(home, "data", "logs")).length;

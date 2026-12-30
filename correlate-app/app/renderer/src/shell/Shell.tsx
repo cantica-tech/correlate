@@ -21,7 +21,8 @@ import { EventListDialog } from "../events/EventListDialog.js";
 import { ExportMetricsDialog, type MetricsChoice } from "../exports/ExportMetricsDialog.js";
 import { Lanes } from "../logs/Lanes.js";
 import { Panels, useLogPrefs } from "../logs/Panels.js";
-import { MenuBar } from "../menubar/MenuBar.js";
+import { IS_MAC, MenuBar } from "../menubar/MenuBar.js";
+import { shortcutFor } from "../menubar/menus.js";
 import { AbandonProvider } from "../recording/Abandon.js";
 import { bandsAt, type Recorded, recordedOf } from "../recording/bands.js";
 import { RecoveryDialog } from "../recording/RecoveryDialog.js";
@@ -352,6 +353,20 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         : `${panel.name} was not saved, its changes are kept: ${r.message ?? "the store refused"}`,
     );
   }, [bridge]);
+  /**
+   * Save Project's shortcut in the detached sidebar, whose window has no menu
+   * bar to run it; the other shortcuts act on the main window (BUG-000124-sJpO9KMY).
+   */
+  useEffect(() => {
+    if (!detached) return;
+    const keys = (event: KeyboardEvent) => {
+      if (shortcutFor(event, IS_MAC) !== "save-project") return;
+      event.preventDefault();
+      void saveSelected();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [detached, saveSelected]);
   /**
    * A project tab's Sump becomes the window's (br-SUMP-000010-sJpO9KMY). A
    * recording is bound to its own Sump, so nothing is asked

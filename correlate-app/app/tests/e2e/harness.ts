@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import { _electron, type ElectronApplication, type Frame, type Page } from "playwright-core";
 import { zip } from "../../main/src/analysis/tests/zipWriter.js";
 
 /** The app's folder. */
@@ -128,3 +128,23 @@ export async function bringBack(sidebar: Page): Promise<void> {
       if (!sidebar.isClosed() && !/closed/i.test(error.message)) throw error;
     });
 }
+
+/**
+ * What of the open dialog is cut off by its window's sides, by name; and the
+ * dialog itself, if it scrolls sideways.
+ */
+export const cutOff = (page: Page | Frame): Promise<string[]> =>
+  page.locator("dialog[open]").evaluate((dialog) => {
+    const parts = [
+      dialog,
+      ...dialog.querySelectorAll("button, input, select, textarea, h2, p, li"),
+    ];
+    const out = parts
+      .filter((part) => {
+        const box = part.getBoundingClientRect();
+        return box.width > 0 && (box.left < 0 || box.right > document.documentElement.clientWidth);
+      })
+      .map((part) => `${part.tagName.toLowerCase()} ${part.id || part.textContent?.trim()}`);
+    if (dialog.scrollWidth > dialog.clientWidth) out.push("scrolls sideways");
+    return out;
+  });
