@@ -44,9 +44,6 @@ export type ToFloating =
   | { t: "dialog"; name: string; props: unknown }
   | { t: "relay"; message: RelayMessage };
 
-/** The theme choice, as the app's `nativeTheme.themeSource`. */
-export type ThemeMode = "system" | "light" | "dark";
-
 /** An `ipcRenderer.invoke` of a page. */
 export interface Invoke {
   t: "invoke";
@@ -85,7 +82,7 @@ export type FromPage =
   | FromFloating;
 
 /** From the extension to a page. */
-export type ToPage = Reply | Send | { t: "theme"; mode: ThemeMode } | ToOwner | ToFloating;
+export type ToPage = Reply | Send | ToOwner | ToFloating;
 
 /** What the backend asks VS Code to do for it, and awaits. */
 export interface Calls {
@@ -129,7 +126,6 @@ export type FromBackend =
   | { t: "reload"; id: number }
   | { t: "page"; id: number; message: Reply | Send }
   | { t: "call"; call: number; name: keyof Calls; options: unknown }
-  | { t: "theme"; mode: ThemeMode }
   /** The app is stopping; with `relaunch`, it is to be started again. */
   | { t: "exit"; relaunch: boolean };
 

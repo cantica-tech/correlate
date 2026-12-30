@@ -12,7 +12,6 @@ import path from "node:path";
 import { userName } from "../../main/src/identity/identity.js";
 import { acquireLock, type StoreLock } from "../../main/src/store/lock.js";
 import { ensurePrivateDir, writeSecretFile } from "../../main/src/vault/secure.js";
-import type { ThemeMode } from "./protocol.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -48,7 +47,6 @@ export function appEnv(dir: string, version: string, appPath: string, env: Env =
 
 /** What the extension needs to know before the app starts. */
 export interface Prepared {
-  theme: ThemeMode;
   /** Whether the editor tab has something to ask at once: a first start, or an interrupted recording. */
   asks: boolean;
 }
@@ -70,7 +68,7 @@ export function prepare(dir: string): Prepared {
       if (typeof read !== "object" || read === null || Array.isArray(read)) throw new Error();
       settings = read as Record<string, unknown>;
     } catch {
-      return { theme: "system", asks: interrupted };
+      return { asks: interrupted };
     }
   }
   const logs = path.join(dir, "logs");
@@ -81,9 +79,7 @@ export function prepare(dir: string): Prepared {
     sidebar: { ...(settings.sidebar as object | undefined), dock: "detached" },
   };
   writeSecretFile(file, `${JSON.stringify(next, null, 2)}\n`);
-  const mode = settings.themeMode;
   return {
-    theme: mode === "light" || mode === "dark" ? mode : "system",
     asks: interrupted || settings.docker === undefined,
   };
 }

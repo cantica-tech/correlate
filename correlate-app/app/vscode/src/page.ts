@@ -3,10 +3,11 @@
  * webview (REQ-000133-sJpO9KMY): `contextBridge` and `ipcRenderer` over the
  * webview's messages. Bundled with `preload.cjs`, it runs before the app's
  * renderer, says which page this is (`window.correlateHost`), carries the
- * messages of its floating dialogs (REQ-000134-sJpO9KMY), and applies the
- * app's theme choice, which only Electron's `nativeTheme` could otherwise.
+ * messages of its floating dialogs (REQ-000134-sJpO9KMY), and shows the page
+ * dark or light as VS Code's theme is, whatever the system's.
  */
-import type { FromPage, PageView, Reply, ThemeMode, ToPage } from "./protocol.js";
+import type { FromPage, PageView, Reply, ToPage } from "./protocol.js";
+import { isDark } from "./theme.js";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromPage): void };
 
@@ -69,35 +70,41 @@ export const ipcRenderer = {
   },
 };
 
-/** The theme now: read by `matchMedia` below. */
-let theme: ThemeMode = "system";
-const DARK = "prefers-color-scheme";
+const SCHEME = "prefers-color-scheme";
 const systemMedia = window.matchMedia.bind(window);
-/** The charts ask whether the page is dark: answered with the app's choice. */
+/** Whether the page is dark now: as VS Code's theme, or as the system until VS Code says. */
+let dark = false;
+/** The app's questions about the color scheme, each answered by the same list. */
+const schemes = new Map<string, MediaQueryList>();
+/** The charts ask whether the page is dark, and hear it change: answered with VS Code's theme. */
 window.matchMedia = (query: string) => {
-  const media = systemMedia(query);
-  if (theme === "system" || !query.includes(DARK)) return media;
-  const matches = query.includes("dark") === (theme === "dark");
-  return Object.defineProperty(media, "matches", { value: matches });
+  if (!query.includes(SCHEME)) return systemMedia(query);
+  let list = schemes.get(query);
+  if (!list) {
+    list = systemMedia(query);
+    Object.defineProperty(list, "matches", { get: () => query.includes("dark") === dark });
+    schemes.set(query, list);
+  }
+  return list;
 };
 
-/** Each dark rule block of the app's styles, with its own condition. */
-const darkRules: { rule: CSSMediaRule; own: string }[] = [];
+/** Each dark rule block of the app's styles. */
+const darkRules: CSSMediaRule[] = [];
 for (const sheet of document.styleSheets) {
   if ((sheet.ownerNode as Element | null)?.id !== "correlate-styles") continue;
   for (const rule of sheet.cssRules)
-    if (rule instanceof CSSMediaRule && rule.conditionText.includes(DARK))
-      darkRules.push({ rule, own: rule.conditionText });
+    if (rule instanceof CSSMediaRule && rule.conditionText.includes(SCHEME)) darkRules.push(rule);
 }
 
-/** Show the page in `mode`: "system" follows the system, as in the app. */
-function applyTheme(mode: ThemeMode): void {
-  theme = mode;
-  for (const { rule, own } of darkRules)
-    rule.media.mediaText = mode === "system" ? own : mode === "dark" ? "all" : "not all";
-  document.documentElement.style.colorScheme = mode === "system" ? "light dark" : mode;
+/** Show the page dark or light as VS Code's theme is; what draws by itself hears it. */
+function followTheme(): void {
+  dark = isDark(document.body.classList) ?? systemMedia(`(${SCHEME}: dark)`).matches;
+  for (const rule of darkRules) rule.media.mediaText = dark ? "all" : "not all";
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  for (const list of schemes.values()) list.dispatchEvent(new Event("change"));
 }
-applyTheme((meta("theme") as ThemeMode | undefined) ?? "system");
+followTheme();
+new MutationObserver(followTheme).observe(document.body, { attributeFilter: ["class"] });
 
 window.addEventListener("message", (event: MessageEvent<ToPage>) => {
   const message = event.data;
@@ -107,8 +114,7 @@ window.addEventListener("message", (event: MessageEvent<ToPage>) => {
   } else if (message.t === "send") {
     for (const listener of [...(listeners.get(message.channel) ?? [])])
       listener(undefined, message.value);
-  } else if (message.t === "theme") applyTheme(message.mode);
-  else for (const listener of [...hostListeners]) listener(message);
+  } else for (const listener of [...hostListeners]) listener(message);
 });
 window.addEventListener("error", (event) => {
   vscode.postMessage({

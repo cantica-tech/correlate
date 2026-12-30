@@ -13,7 +13,7 @@ import { doCall } from "./calls.js";
 import { appEnv, dataFolder, prepare, type Taken, takeWindow } from "./data.js";
 import { type FloatEvents, Floats, type FloatWindow } from "./floats.js";
 import { appPage, messagePage } from "./html.js";
-import type { FromBackend, FromPage, PageView, ThemeMode, ViewName } from "./protocol.js";
+import type { FromBackend, FromPage, PageView, ViewName } from "./protocol.js";
 import { Surface } from "./surface.js";
 
 const VIEW = "correlate.sidebar";
@@ -36,7 +36,6 @@ class Correlate {
   private taken: Extract<Taken, { ok: true }> | undefined;
   private starting: Promise<void> | undefined;
   private disposed = false;
-  private theme: ThemeMode = "system";
   /** Why the app does not run here, in place of its pages, and what starts it. */
   private message: { text: string; button?: string } | undefined = { text: "Starting correlate…" };
   private readonly css: string;
@@ -152,7 +151,6 @@ class Correlate {
   private appHtml(webview: vscode.Webview, view: PageView, calls?: number): string {
     return appPage({
       view,
-      theme: this.theme,
       css: this.css,
       scripts: ["preload.js", "bundle.js"].map((name) =>
         webview.asWebviewUri(this.file("page", name)).toString(),
@@ -216,8 +214,7 @@ class Correlate {
       });
     }
     this.taken = taken;
-    const { theme, asks } = prepare(dir);
-    this.theme = theme;
+    const { asks } = prepare(dir);
     const key = await this.vaultKey();
     if (this.disposed) return this.letGo();
     const root = this.context.extensionUri.fsPath;
@@ -267,12 +264,6 @@ class Correlate {
       case "page":
         if (this.floats.toFloats(message.id, message.message)) break;
         (this.main.is(message.id) ? this.main : this.sidebar).toPage(message.message);
-        break;
-      case "theme":
-        this.theme = message.mode;
-        this.main.toPage(message);
-        this.sidebar.toPage(message);
-        this.floats.theme(message.mode);
         break;
       case "call": {
         const { call } = message;

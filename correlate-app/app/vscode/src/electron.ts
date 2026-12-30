@@ -11,16 +11,7 @@ import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import type {
-  Calls,
-  FromBackend,
-  Invoke,
-  Reply,
-  Send,
-  ThemeMode,
-  ToBackend,
-  ViewName,
-} from "./protocol.js";
+import type { Calls, FromBackend, Invoke, Reply, Send, ToBackend, ViewName } from "./protocol.js";
 
 // `main.cjs` reads its command line for files to open: here it has none, and
 // this says so (as `electron .` does, its two first arguments are left out).
@@ -206,10 +197,8 @@ export const Menu = {
 };
 
 export const nativeTheme = {
-  /** The theme choice, applied by each page (`page.ts`). */
-  set themeSource(mode: ThemeMode) {
-    tell({ t: "theme", mode });
-  },
+  /** The app's Mode is not used here: each page follows VS Code's theme (`page.ts`). */
+  set themeSource(_mode: string) {},
 };
 
 /** Nonce and tag lengths of AES-256-GCM, in bytes. */

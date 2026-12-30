@@ -24,6 +24,7 @@ import type {
   ShellBridge,
   ThemeMode,
 } from "./bridge.js";
+import { inVsCode } from "./host.js";
 import { LivePreferences } from "./LivePreferences.js";
 
 /** The panes, as cttc's ids. */
@@ -277,19 +278,22 @@ function PreferencesDialogShown(props: PreferencesDialogProps) {
               <Icon name="appearance" />
               Appearance
             </h2>
-            <fieldset className="keys-box">
-              <legend>Mode</legend>
-              <p className="dlg-section-help muted">
-                Light, dark, or match this computer's system setting.
-              </p>
-              <SegControl
-                label="Mode"
-                id="theme-mode-switch"
-                options={THEMES}
-                value={theme}
-                onChange={onTheme}
-              />
-            </fieldset>
+            {/* In VS Code the pages follow its theme: there is nothing to choose (REQ-000135-sJpO9KMY). */}
+            {inVsCode() ? null : (
+              <fieldset className="keys-box">
+                <legend>Mode</legend>
+                <p className="dlg-section-help muted">
+                  Light, dark, or match this computer's system setting.
+                </p>
+                <SegControl
+                  label="Mode"
+                  id="theme-mode-switch"
+                  options={THEMES}
+                  value={theme}
+                  onChange={onTheme}
+                />
+              </fieldset>
+            )}
             <fieldset className="keys-box">
               <legend>Log highlight color</legend>
               <p className="dlg-section-help muted">

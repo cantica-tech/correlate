@@ -6,7 +6,15 @@
  * it; skipped without one, and on Linux without a display.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, type ElectronApplication, type Frame, type Page } from "playwright-core";
@@ -189,27 +197,49 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     await main.getByRole("tab", { name: /Shop/, includeHidden: true }).waitFor();
   }, 60_000);
 
-  it("TEST-000420: Preferences choose the theme of both pages; VS Code's own entries are left out", async () => {
-    const page1 = () => main.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    const dark = (frame: Frame) =>
-      frame.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  it("TEST-000420, TEST-000425: every page follows VS Code's theme, with no Mode to choose; VS Code's own entries are left out", async () => {
     const dialog = prefs.frame;
+    /** Choose VS Code's theme, as its own settings do. */
+    const choose = (theme: string) => {
+      const user = path.join(home, "code", "User");
+      mkdirSync(user, { recursive: true });
+      const text = JSON.stringify({ "workbench.colorTheme": theme });
+      writeFileSync(path.join(user, "settings.json"), text);
+    };
+    /** Each page's: whether it says it is dark, and its background. */
+    const pages = () =>
+      Promise.all(
+        [main, sidebar, dialog].map((frame) =>
+          frame.evaluate(() => ({
+            dark: matchMedia("(prefers-color-scheme: dark)").matches,
+            page: getComputedStyle(document.documentElement).getPropertyValue("--page").trim(),
+          })),
+        ),
+      );
+    const all = (dark: boolean) => [dark, dark, dark];
+    const wait = { timeout: 15_000 };
+    choose("Visual Studio Dark");
+    await expect.poll(async () => (await pages()).map((p) => p.dark), wait).toEqual(all(true));
+    const night = (await pages()).map((p) => p.page);
+    choose("Visual Studio Light");
+    await expect.poll(async () => (await pages()).map((p) => p.dark), wait).toEqual(all(false));
+    const day = (await pages()).map((p) => p.page);
+    expect(new Set(night).size).toBe(1);
+    expect(new Set(day).size).toBe(1);
+    expect(day[0]).not.toBe(night[0]);
+    choose("Default High Contrast");
+    await expect.poll(async () => (await pages()).map((p) => p.dark), wait).toEqual(all(true));
+    choose("Default High Contrast Light");
+    await expect.poll(async () => (await pages()).map((p) => p.dark), wait).toEqual(all(false));
     await dialog.locator('#dlg-preferences [data-pane="pane-preferences"]').click();
-    await dialog.locator("#theme-mode-switch").getByText("Dark", { exact: true }).click();
-    await expect.poll(() => dark(main)).toBe(true);
-    await expect.poll(() => dark(sidebar)).toBe(true);
-    await expect.poll(() => dark(dialog)).toBe(true);
-    const night = await page1();
-    await dialog.locator("#theme-mode-switch").getByText("Light", { exact: true }).click();
-    await expect.poll(() => dark(sidebar)).toBe(false);
-    await expect.poll(page1).not.toBe(night);
-    expect(settings(home).themeMode).toBe("light");
+    await dialog.locator("#theme-hl-color").waitFor();
+    expect(await dialog.locator("#theme-mode-switch").count()).toBe(0);
     await dialog.locator("#dlg-theme-close").click();
     await expect.poll(() => prefs.window.isClosed()).toBe(true);
     expect(await main.locator("#menubar .menu-label").allTextContents()).toEqual(["File", "Help"]);
     expect(await main.locator('[data-action="quit"], [data-action="restart"]').count()).toBe(0);
     expect(await sidebar.locator("#ab-redock").isVisible()).toBe(false);
-  }, 60_000);
+  }, 90_000);
 
   it("TEST-000423: closing a dialog's window is its Escape, and the dialog opens again when asked", async () => {
     await sidebar.getByRole("button", { name: "Preferences" }).click();

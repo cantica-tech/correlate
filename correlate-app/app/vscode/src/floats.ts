@@ -7,7 +7,7 @@
  * what the app tells its owner, and calls its owner's callbacks through here.
  * Closing the window is the dialog's Escape: the owner is told.
  */
-import type { FromOwner, FromPage, Reply, Send, ThemeMode, ToBackend, ToPage } from "./protocol.js";
+import type { FromOwner, FromPage, Reply, Send, ToBackend, ToPage } from "./protocol.js";
 import type { Surface } from "./surface.js";
 
 /** The first call number of the floating pages: far above any of a window's own. */
@@ -145,11 +145,6 @@ export class Floats {
     }
     if (!TASKS.includes(message.channel)) for (const f of owned) f.window.post(message);
     return false;
-  }
-
-  /** The theme changed: every floating page shows it. */
-  theme(mode: ThemeMode): void {
-    for (const f of this.floats.values()) f.window.post({ t: "theme", mode });
   }
 
   /** The page `owner` is gone or loads again: its dialogs close with it. */

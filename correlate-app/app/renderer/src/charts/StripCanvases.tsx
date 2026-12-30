@@ -14,6 +14,7 @@ import { colorForSlot, resolveColor } from "../correlate/colorSlots.js";
 import { tToX, xToT } from "../correlate/timeMapping.js";
 import { isClick } from "../correlate/zoom.js";
 import { useAppearance } from "../theme/appearance.js";
+import { useDark } from "../theme/useDark.js";
 import { drawCursorMark, drawNowMark } from "./marks.js";
 import { STRIPS } from "./strips.js";
 
@@ -100,6 +101,7 @@ export function StripCanvases(props: StripCanvasesProps) {
   const bands = props.bands ?? NO_BANDS;
   // The Appearance pane's colors: the strips redraw when they change (REQ-000050).
   const look = useAppearance();
+  const dark = useDark();
   const [size, setSize] = useState({ width: 0, height: 0 });
   const boxRef = useRef<HTMLElement>(null);
   const canvases = useRef<(HTMLCanvasElement | null)[]>([]);
@@ -119,7 +121,6 @@ export function StripCanvases(props: StripCanvasesProps) {
     if (!size.width || hidden) return;
     const style = getComputedStyle(document.documentElement);
     const readVar = (name: string) => style.getPropertyValue(name).trim();
-    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
     const stripH = Math.max(
       STRIP_MIN_H,
       Math.floor((size.height - TIME_AXIS_HEIGHT) / STRIPS.length),
@@ -173,7 +174,7 @@ export function StripCanvases(props: StripCanvasesProps) {
       ctx.textBaseline = "top";
       ctx.fillText(strip.title, PLOT_MARGIN_LEFT + 6, 4);
     });
-  }, [size, data, lines, view, cursor, nowT, hidden, bands, look]);
+  }, [size, data, lines, view, cursor, nowT, hidden, bands, look, dark]);
 
   return (
     // A named section is a region; it takes focus so the keyboard can

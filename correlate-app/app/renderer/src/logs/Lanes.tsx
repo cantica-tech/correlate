@@ -18,6 +18,7 @@ import { colorForSlot, resolveColor, type SlotMap } from "../correlate/colorSlot
 import { isClick } from "../correlate/zoom.js";
 import type { SumpRequester } from "../shell/bridge.js";
 import { useAppearance } from "../theme/appearance.js";
+import { useDark } from "../theme/useDark.js";
 import { density } from "./api.js";
 
 /** A lane's height: cttc's `LANE_H`. */
@@ -120,6 +121,7 @@ export function Lanes({
   const drawn = shownView ?? view;
   // The Appearance pane's colors: the lanes redraw when they change (REQ-000050).
   const look = useAppearance();
+  const dark = useDark();
   const downX = useRef<number | null>(null);
   const [counts, setCounts] = useState<Record<string, number[]>>({});
   const [width, setWidth] = useState(0);
@@ -155,7 +157,6 @@ export function Lanes({
   useEffect(() => {
     if (!open || !width) return;
     const style = getComputedStyle(document.documentElement);
-    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
     const ratio = window.devicePixelRatio || 1;
     for (const name of containers) {
       const canvas = canvases.current[name];
@@ -187,7 +188,21 @@ export function Lanes({
       }
       if (nowT !== null && inView(nowT)) drawNowMark(ctx, xAt(nowT, drawn, width), LANE_HEIGHT);
     }
-  }, [open, width, counts, containers, slots, cursorT, cursorLive, nowT, view, drawn, bands, look]);
+  }, [
+    open,
+    width,
+    counts,
+    containers,
+    slots,
+    cursorT,
+    cursorLive,
+    nowT,
+    view,
+    drawn,
+    bands,
+    look,
+    dark,
+  ]);
 
   return (
     <>

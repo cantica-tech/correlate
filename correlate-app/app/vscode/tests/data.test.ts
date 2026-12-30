@@ -44,7 +44,7 @@ describe("TEST-000418-sJpO9KMY: the extension's own data", () => {
   });
 
   it("starts with the sidebar in its own window and the own log in its folder", () => {
-    expect(prepare(dir)).toEqual({ theme: "system", asks: true });
+    expect(prepare(dir)).toEqual({ asks: true });
     expect(settings()).toEqual({
       ownLog: { enabled: true, dir: path.join(dir, "logs") },
       sidebar: { dock: "detached" },
@@ -59,7 +59,7 @@ describe("TEST-000418-sJpO9KMY: the extension's own data", () => {
       sidebar: { dock: "right", width: 300 },
     };
     writeFileSync(file(), JSON.stringify(kept));
-    expect(prepare(dir)).toEqual({ theme: "dark", asks: false });
+    expect(prepare(dir)).toEqual({ asks: false });
     expect(settings()).toEqual({ ...kept, sidebar: { dock: "detached", width: 300 } });
   });
 
@@ -101,7 +101,6 @@ describe("TEST-000420-sJpO9KMY: the pages and the settings", () => {
   it("lets the page connect to nothing (br-CONN-000008-sJpO9KMY)", () => {
     const page = appPage({
       view: "sidebar",
-      theme: "dark",
       css: "",
       scripts: ["a.js"],
       cspSource: "https://x",
@@ -109,7 +108,6 @@ describe("TEST-000420-sJpO9KMY: the pages and the settings", () => {
     expect(page).toContain("default-src 'none'");
     expect(page).toContain("connect-src 'none'");
     expect(page).toContain('name="correlate-view" content="sidebar"');
-    expect(page).toContain('name="correlate-theme" content="dark"');
   });
 
   it("writes a window's name as text", () => {

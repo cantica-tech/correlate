@@ -4,7 +4,7 @@
  * when the app is not running here.
  */
 import { randomBytes } from "node:crypto";
-import type { PageView, ThemeMode } from "./protocol.js";
+import type { PageView } from "./protocol.js";
 
 /** Text made safe in an element or a quoted attribute. */
 export function escapeHtml(text: string): string {
@@ -14,8 +14,7 @@ export function escapeHtml(text: string): string {
 /** What the app's page needs. */
 export interface PageOptions {
   view: PageView;
-  theme: ThemeMode;
-  /** The app's styles (`bundle.css`), written in the page so that its theme can be chosen. */
+  /** The app's styles (`bundle.css`), written in the page so that its theme can follow VS Code's. */
   css: string;
   /** The page's scripts, in order, as addresses the webview can load. */
   scripts: string[];
@@ -29,7 +28,7 @@ export interface PageOptions {
  * The app's page. As in the app, it can load its own files and connect to
  * nothing (br-CONN-000008-sJpO9KMY).
  */
-export function appPage({ view, theme, css, scripts, cspSource, calls = 0 }: PageOptions): string {
+export function appPage({ view, css, scripts, cspSource, calls = 0 }: PageOptions): string {
   const nonce = randomBytes(16).toString("base64");
   const csp = [
     "default-src 'none'",
@@ -45,7 +44,6 @@ export function appPage({ view, theme, css, scripts, cspSource, calls = 0 }: Pag
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="${csp}" />
     <meta name="correlate-view" content="${view}" />
-    <meta name="correlate-theme" content="${theme}" />
     <meta name="correlate-calls" content="${calls}" />
     <title>correlate</title>
     <style nonce="${nonce}">html, body { padding: 0; }</style>
