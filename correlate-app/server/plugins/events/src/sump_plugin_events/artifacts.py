@@ -5,8 +5,13 @@ polls or downloads to make them.
 - A **snapshot** is the N minutes before the firing, taken at once from the
   Sump's streams; a **recording** is the N minutes after it, pending until
   then (kept in Redis, so a restart does not lose it), completed from the
-  streams, failed only if a full stream no longer holds its start.
-  One recording at a time per event (decided in FEAT-000047-sJpO9KMY).
+  streams, failed only if a full stream no longer holds its start; an
+  **around** recording is the N minutes before and the N after, pending
+  until its end, its start kept as a snapshot's is (REQ-000131-sJpO9KMY).
+- One pending recording per event: a later firing while it is pending
+  extends its end to N minutes after that firing, so it always holds N
+  minutes after the last one, but never past `MAX_SPAN_MS` from its start
+  (decided 2026-12-30 in FEAT-000047-sJpO9KMY).
 - Each is a `.recording` (`archive.py`) in the Sump's artifact folder, named
   by the Sump from its id alone, never from a request (cttc bug 27).
 - Each is kept 24 h from its end; marked safe, for a chosen time of up to 30
@@ -36,6 +41,10 @@ logger = logging.getLogger(__name__)
 #: How long an artifact is kept by default, and at most when safe (ms).
 TTL_MS = 24 * 3600 * 1000
 MAX_KEEP_MS = 30 * 24 * 3600 * 1000
+#: The longest a recording's window is extended to, from its start (ms).
+MAX_SPAN_MS = 4 * 3600 * 1000
+#: The actions whose artifact is pending until its end.
+PENDING_KINDS = ("recording", "around")
 #: How often expired artifacts are swept (ms).
 SWEEP_EVERY_MS = 3600 * 1000
 #: The artifacts' ids, and each one's record.
@@ -110,15 +119,16 @@ class Artifacts:
         if action.kind == "none":
             return None, None
         minutes_ms = int(action.minutes * 60_000)
-        if action.kind == "recording":
+        if action.kind in PENDING_KINDS:
             pending = [
                 a
                 for a in await self.of_event(event.id)
-                if a["kind"] == "recording" and a["status"] == "pending"
+                if a["kind"] in PENDING_KINDS and a["status"] == "pending"
             ]
             if pending:
-                return None, "a recording of this event is still running"
-            start, end = at, at + minutes_ms
+                return await self._extend(pending[0], at + minutes_ms)
+            start = at if action.kind == "recording" else at - minutes_ms
+            end = at + minutes_ms
         else:
             start, end = at - minutes_ms, at
         record = {
@@ -146,6 +156,20 @@ class Artifacts:
         if action.kind == "snapshot":
             await self._build(record, at)
         return record["id"], None
+
+    async def _extend(self, record: dict[str, Any], end: int) -> tuple[str, str]:
+        """A later firing: `record` now ends at `end`, at most `MAX_SPAN_MS`
+        from its start (REQ-000131-sJpO9KMY); its id, and what happened."""
+        end = min(end, record["from"] + MAX_SPAN_MS)
+        if end <= record["to"]:
+            longest = record["to"] - record["from"] >= MAX_SPAN_MS
+            why = "at its longest (4 h)" if longest else "already past this firing's minutes"
+            return record["id"], f"in the recording still running, {why}"
+        record["to"] = end
+        record["extended"] = int(record.get("extended", 0)) + 1
+        await self._save(record)
+        until = datetime.fromtimestamp(end / 1000, UTC).strftime("%H:%M:%S")
+        return record["id"], f"the recording still running now ends at {until} UTC"
 
     async def complete_due(self, now: int) -> list[dict[str, Any]]:
         """Complete (or fail) every pending recording whose time is up."""
@@ -253,8 +277,9 @@ class Artifacts:
 
 async def window_warnings(redis: Any, event: Event, maxlen: int | None) -> list[str]:
     """For a snapshot event: the watched streams whose cap, at their current
-    rate, holds less than the event's window (Item 49, instead of a buffer)."""
-    if not maxlen or event.action.kind != "snapshot":
+    rate, holds less than the event's window (Item 49, instead of a buffer);
+    for an around event, its minutes before (REQ-000131-sJpO9KMY)."""
+    if not maxlen or event.action.kind not in ("snapshot", "around"):
         return []
     window_ms = event.action.minutes * 60_000
     sources = sorted(

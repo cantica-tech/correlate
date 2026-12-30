@@ -16,5 +16,11 @@ a condition.
   bounded stream `sump:events:firings`.
 - The evaluation loop is a background task, supervised by the Sump: a crash
   restarts it with backoff and never stops the Sump (`br-PLUGIN-000006`).
+- A firing's action makes an artifact, a `.recording` the Sump keeps:
+  a snapshot of the N minutes before it, complete at once; a recording of
+  the N minutes after it; or a recording around it, N minutes before and
+  N after (REQ-000131-sJpO9KMY). A recording or around artifact is pending
+  until its end. A firing while one is pending makes no new one: its end
+  moves to N minutes after that firing, at most 4 h after its start.
 
 The HTTP API and ownership come with Item 46, actions with Item 47.

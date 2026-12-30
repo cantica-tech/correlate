@@ -21,6 +21,7 @@ from fastapi import FastAPI, Request
 from sump_plugin_events.archive import manifest_hash
 from sump_plugin_events.artifacts import (
     MAX_KEEP_MS,
+    MAX_SPAN_MS,
     SWEEP_EVERY_MS,
     TTL_MS,
     ArtifactRefused,
@@ -102,6 +103,7 @@ def read(path: Path) -> tuple[dict[str, Any], zipfile.ZipFile]:
         ({"kind": "snapshot", "minutes": 61}, "at most 60"),
         ({"kind": "recording", "minutes": 121}, "at most 120"),
         ({"kind": "recording", "minutes": "ten"}, "must be a number"),
+        ({"kind": "around", "minutes": 61}, "at most 60"),
     ],
 )
 async def test_an_action_the_sump_could_not_run_is_refused(
@@ -114,7 +116,8 @@ async def test_an_action_the_sump_could_not_run_is_refused(
 async def test_actions_default_to_cttcs_minutes(sump: Sump) -> None:
     snap = await sump.event({"kind": "snapshot"})
     rec = await sump.event({"kind": "recording"})
-    assert (snap.action.minutes, rec.action.minutes) == (5.0, 10.0)
+    around = await sump.event({"kind": "around"})
+    assert (snap.action.minutes, rec.action.minutes, around.action.minutes) == (5.0, 10.0, 5.0)
     assert (await sump.event(None)).action.kind == "none"
 
 
@@ -147,15 +150,17 @@ async def test_a_recording_waits_survives_a_restart_and_completes(sump: Sump) ->
     [first] = await sump.engine.tick()
     record = await sump.artifacts.get(first["artifact"])
     assert record is not None and record["status"] == "pending"
-    # Fired again while it records: noted, no second recording.
+    # Fired again while it records, at once: no second recording, and its
+    # end already past this firing's minutes (REQ-000131-sJpO9KMY).
     await sump.metric("self/web", 10)
     await sump.engine.tick()
     await sump.metric("self/web", 99)
     [second] = await sump.engine.tick()
     assert (second["artifact"], second["note"]) == (
-        "",
-        "a recording of this event is still running",
+        first["artifact"],
+        "in the recording still running, already past this firing's minutes",
     )
+    assert len(await sump.artifacts.of_event(first["event"])) == 1
     # The Sump restarts: a new engine and store on the same Redis and folder.
     sump.artifacts = Artifacts(sump.redis, sump.folder)
     sump.engine = Engine(sump.redis, sump.store, lambda: sump.now, sump.artifacts)
@@ -272,3 +277,83 @@ async def test_an_artifact_leaves_out_what_is_hidden_from_its_owner(sump: Sump) 
     assert all("db" not in n for n in files)
     series = json.loads(archive.read(files["stats@self"]))["series"]
     assert list(series) == ["web"]
+
+
+EXC = {"type": "log", "pattern": r"Traceback \(most recent call last\)"}
+
+
+async def test_an_around_recording_holds_the_minutes_before_and_after_its_firing(
+    sump: Sump,
+) -> None:
+    """TEST-000409-sJpO9KMY: pending from N minutes before to N after, then complete."""
+    event = await sump.event({"kind": "around", "minutes": 5}, conditions=[EXC])
+    await sump.log("self/web", "long before", ago_ms=8 * MIN)
+    await sump.log("self/web", "just before", ago_ms=2 * MIN)
+    fired_at = int(sump.now)
+    await sump.log(
+        "self/web", "boom\nTraceback (most recent call last):\n  File x\nZeroDivisionError"
+    )
+    [firing] = await sump.engine.tick()
+    record = await sump.artifacts.get(firing["artifact"])
+    assert record is not None
+    assert (record["kind"], record["status"], record["event"]) == ("around", "pending", event.id)
+    assert (record["from"], record["to"]) == (fired_at - 5 * MIN, fired_at + 5 * MIN)
+    # Not before its end.
+    sump.now += 3 * MIN
+    await sump.log("self/web", "just after")
+    await sump.engine.tick()
+    assert (await sump.artifacts.get(record["id"]))["status"] == "pending"
+    sump.now += 7 * MIN
+    await sump.log("self/web", "long after")
+    await sump.engine.tick()
+    done = await sump.artifacts.get(record["id"])
+    assert done is not None and done["status"] == "complete"
+    manifest, archive = read(sump.folder / f"{done['id']}.recording")
+    assert (manifest["segments"][0]["from"], manifest["segments"][0]["to"]) == (
+        fired_at - 5 * MIN,
+        fired_at + 5 * MIN,
+    )
+    files = {s["name"]: s["file"] for s in manifest["segments"][0]["sources"]}
+    text = archive.read(files["web"]).decode()
+    assert "just before" in text and "ZeroDivisionError" in text and "just after" in text
+    assert "long before" not in text and "long after" not in text
+
+
+async def test_a_later_firing_extends_a_pending_recording_at_most_four_hours(
+    sump: Sump,
+) -> None:
+    """TEST-000410-sJpO9KMY: a later firing moves the end to N minutes after it,
+    never past four hours from the start; one artifact all along."""
+    event = await sump.event({"kind": "recording", "minutes": 10})
+    t0 = int(sump.now)
+    first, note = await sump.artifacts.on_firing(event, t0)
+    assert note is None
+    # Four minutes on: it ends ten minutes after the later firing.
+    again, note = await sump.artifacts.on_firing(event, t0 + 4 * MIN)
+    assert again == first
+    assert note is not None and note.startswith("the recording still running now ends at ")
+    record = await sump.artifacts.get(first)
+    assert record is not None and (record["from"], record["to"]) == (t0, t0 + 14 * MIN)
+    assert record["extended"] == 1
+    # Near four hours: capped there, then said to be at its longest.
+    await sump.artifacts.on_firing(event, t0 + 235 * MIN)
+    record = await sump.artifacts.get(first)
+    assert record is not None and record["to"] == t0 + MAX_SPAN_MS
+    same, note = await sump.artifacts.on_firing(event, t0 + 239 * MIN)
+    assert (same, note) == (first, "in the recording still running, at its longest (4 h)")
+    assert len(await sump.artifacts.of_event(event.id)) == 1
+    # Once complete, a later firing starts a new one.
+    await sump.artifacts.complete_due(t0 + MAX_SPAN_MS)
+    later, note = await sump.artifacts.on_firing(event, t0 + MAX_SPAN_MS + MIN)
+    assert later != first and note is None
+
+
+async def test_an_around_event_is_extended_by_a_later_firing_too(sump: Sump) -> None:
+    """TEST-000410-sJpO9KMY: the around window keeps its start, its end moves."""
+    event = await sump.event({"kind": "around", "minutes": 2}, conditions=[EXC])
+    t0 = int(sump.now)
+    first, _ = await sump.artifacts.on_firing(event, t0)
+    again, _ = await sump.artifacts.on_firing(event, t0 + MIN)
+    record = await sump.artifacts.get(first)
+    assert again == first
+    assert record is not None and (record["from"], record["to"]) == (t0 - 2 * MIN, t0 + 3 * MIN)

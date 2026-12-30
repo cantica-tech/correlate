@@ -107,9 +107,11 @@ export function EventFormDialog(props: EventFormDialogProps) {
   const [trigger, setTrigger] = useState<"conditions" | "once" | "cron">("conditions");
   const [onceAt, setOnceAt] = useState("");
   const [cron, setCron] = useState("0 2 * * *");
-  const [kind, setKind] = useState<"snapshot" | "recording">("snapshot");
+  const [kind, setKind] = useState<"snapshot" | "recording" | "around">("snapshot");
   const [minutes, setMinutes] = useState("5");
   const [duration, setDuration] = useState("10");
+  /** An around action's minutes, on each side of the firing (REQ-000131-sJpO9KMY). */
+  const [around, setAround] = useState("5");
   const [safe, setSafe] = useState(false);
   const [keepDays, setKeepDays] = useState("7");
   const [busy, setBusy] = useState(false);
@@ -129,10 +131,12 @@ export function EventFormDialog(props: EventFormDialogProps) {
     setTrigger(sched?.kind === "once" ? "once" : sched?.kind === "cron" ? "cron" : "conditions");
     setOnceAt(sched?.kind === "once" && sched.at ? localInput(sched.at) : "");
     setCron(sched?.kind === "cron" && sched.cron ? sched.cron : "0 2 * * *");
-    const k = e?.action.kind === "recording" ? "recording" : "snapshot";
+    const k =
+      e?.action.kind === "recording" || e?.action.kind === "around" ? e.action.kind : "snapshot";
     setKind(k);
     setMinutes(k === "snapshot" && e ? String(e.action.minutes) : "5");
     setDuration(k === "recording" && e ? String(e.action.minutes) : "10");
+    setAround(k === "around" && e ? String(e.action.minutes) : "5");
     setSafe((e?.action.keep_days ?? 0) > 0);
     setKeepDays(e && e.action.keep_days > 0 ? String(e.action.keep_days) : "7");
   }, [open, editing, activeStream, request]);
@@ -164,7 +168,7 @@ export function EventFormDialog(props: EventFormDialogProps) {
             : { kind: "none", tz: localZone() },
       action: {
         kind,
-        minutes: Number(kind === "snapshot" ? minutes : duration),
+        minutes: Number(kind === "snapshot" ? minutes : kind === "around" ? around : duration),
         keep_days: safe ? Number(keepDays) : 0,
       },
     };
@@ -396,12 +400,14 @@ export function EventFormDialog(props: EventFormDialogProps) {
         <select
           id="event-action-kind"
           value={kind}
-          onChange={(e) =>
-            setKind(e.currentTarget.value === "recording" ? "recording" : "snapshot")
-          }
+          onChange={(e) => {
+            const v = e.currentTarget.value;
+            setKind(v === "recording" || v === "around" ? v : "snapshot");
+          }}
         >
           <option value="snapshot">Take a snapshot</option>
           <option value="recording">Start a recording</option>
+          <option value="around">Record around it</option>
         </select>
       </label>
       <label className="ctl" id="event-action-minutes-row" hidden={kind !== "snapshot"}>
@@ -424,6 +430,18 @@ export function EventFormDialog(props: EventFormDialogProps) {
           step="1"
           value={duration}
           onChange={(e) => setDuration(e.currentTarget.value)}
+        />
+      </label>
+      <label className="ctl" id="event-action-around-row" hidden={kind !== "around"}>
+        Before and after (minutes){" "}
+        <input
+          id="event-action-around"
+          type="number"
+          min="1"
+          max="60"
+          step="1"
+          value={around}
+          onChange={(e) => setAround(e.currentTarget.value)}
         />
       </label>
       <label className="ctl block">

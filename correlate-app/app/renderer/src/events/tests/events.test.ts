@@ -90,6 +90,7 @@ describe("REQ-000046-sJpO9KMY: the events API from the app", () => {
     expect(conditionsText(event)).toBe("cpu > 80 OR log ~ /ERROR|FATAL/");
     expect(conditionsText({ ...event, match: "all" })).toBe("cpu > 80 AND log ~ /ERROR|FATAL/");
     expect(actionText({ kind: "recording", minutes: 10, keep_days: 0 })).toBe("record 10m");
+    expect(actionText({ kind: "around", minutes: 5, keep_days: 0 })).toBe("record ±5m");
     expect(actionText(event.action)).toBe("snapshot (last 5m)");
   });
 
@@ -235,6 +236,21 @@ describe("REQ-000047-sJpO9KMY: the form's trigger", () => {
       conditions: [],
       schedule: { kind: "cron", cron: "15 3 * * 1", tz: localZone() },
     });
+    await f.done();
+  });
+
+  it("TEST-000411-sJpO9KMY: Record around it sends an around action with its minutes, its row alone shown", async () => {
+    const f = await form();
+    const row = (id: string) => f.$<HTMLElement>(`#${id}`).hidden;
+    expect(row("event-action-around-row")).toBe(true);
+    await act(async () => enter(f.$("#event-action-kind"), "around"));
+    expect(row("event-action-around-row")).toBe(false);
+    expect(row("event-action-minutes-row")).toBe(true);
+    expect(row("event-action-duration-row")).toBe(true);
+    expect(f.$<HTMLInputElement>("#event-action-around").value).toBe("5");
+    await act(async () => enter(f.$("#event-action-around"), "2"));
+    await f.create();
+    expect(f.posted()).toMatchObject({ action: { kind: "around", minutes: 2, keep_days: 0 } });
     await f.done();
   });
 

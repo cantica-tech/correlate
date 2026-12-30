@@ -71,16 +71,18 @@ class LogCondition:
 
 Condition = MetricCondition | LogCondition
 
-#: An action's minutes, by kind: (default, most) (decided in FEAT-000047-sJpO9KMY).
-ACTION_MINUTES = {"snapshot": (5.0, 60.0), "recording": (10.0, 120.0)}
+#: An action's minutes, by kind: (default, most) (decided in FEAT-000047-sJpO9KMY);
+#: an `around` action's minutes are on each side of its firing (REQ-000131-sJpO9KMY).
+ACTION_MINUTES = {"snapshot": (5.0, 60.0), "recording": (10.0, 120.0), "around": (5.0, 60.0)}
 
 
 @dataclass
 class Action:
     """What a firing does on the Sump (REQ-000045-sJpO9KMY): nothing, a snapshot
-    of the minutes before it, or a recording of the minutes after."""
+    of the minutes before it, a recording of the minutes after, or a recording
+    around it, its minutes before and after (REQ-000131-sJpO9KMY)."""
 
-    kind: Literal["none", "snapshot", "recording"] = "none"
+    kind: Literal["none", "snapshot", "recording", "around"] = "none"
     minutes: float = 0.0
     #: Days each artifact is kept; 0, the default 24 h (REQ-000046-sJpO9KMY).
     keep_days: float = 0.0

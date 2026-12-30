@@ -12,9 +12,13 @@ export type Condition =
   | { type: "metric"; metric: "cpu" | "mem" | "net"; op: string; threshold: number }
   | { type: "log"; pattern: string };
 
-/** What a firing does. */
+/**
+ * What a firing does: nothing, a snapshot of the minutes before it, a
+ * recording of the minutes after, or a recording around it, its minutes
+ * before and after (REQ-000131-sJpO9KMY).
+ */
 export interface Action {
-  kind: "none" | "snapshot" | "recording";
+  kind: "none" | "snapshot" | "recording" | "around";
   minutes: number;
   keep_days: number;
 }
@@ -63,7 +67,7 @@ export interface SumpEvent extends EventSpec {
 export interface Artifact {
   id: string;
   event: string;
-  kind: "snapshot" | "recording";
+  kind: "snapshot" | "recording" | "around";
   status: "pending" | "complete" | "failed";
   from: number;
   to: number;
@@ -179,9 +183,10 @@ export function localZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
-/** cttc's summary of an action: `snapshot (last 5m)`, `record 10m`. */
+/** cttc's summary of an action: `snapshot (last 5m)`, `record 10m`, `record ±5m`. */
 export function actionText(action: Action): string {
   if (action.kind === "snapshot") return `snapshot (last ${action.minutes}m)`;
   if (action.kind === "recording") return `record ${action.minutes}m`;
+  if (action.kind === "around") return `record ±${action.minutes}m`;
   return "no action";
 }
