@@ -9,20 +9,16 @@ copies them to the distribution repository's checkout (`--publish-dir`,
 - `correlate/v<version>/manifest.json`: the version, the Sump image, and each
   file's system, architecture, size, SHA-256 and download link: the
   installers, and the Sump image saved per architecture (for `docker load`);
-- `correlate/v<version>/*.zip.001`, `.002`, ...: each of those files zipped,
-  the zip cut into numbered pieces under GitHub's 100 MB (one `*.zip` when
-  it fits); 7-Zip opens `.001` directly, `cat` joins them elsewhere;
-- `correlate/v<version>/README.md`: how to install it, and open the zips;
+- `correlate/v<version>/README.md`: how to install it;
 - `correlate/README.md`: the index of every version, made again from the
   manifests; and a line for `correlate/` in the repository's README.
 
 GitHub refuses files over 100 MB in git, and every installer is larger, so
-the files whole are the assets of a release `correlate-v<version>` of the
-distribution repository, which the manifests link to; in git they are the
-zips' pieces. The image files come from the release workflow; for a version
-built before it saved them, `--image-dir` gives them (`docker save`). The
-pieces are an ordinary zip cut in order, not a `zip -s` split archive:
-macOS's `zip` 3.0 joins those wrongly.
+the files are only the assets of a release `correlate-v<version>` of the
+distribution repository, which the manifests link to; git holds none of
+them (up to 0.1.8 it held them zipped too, in pieces, about 775 MB a
+version). The image files come from the release workflow; for a version
+built before it saved them, `--image-dir` gives them (`docker save`).
 
 Without `--push` the files are written and nothing is committed, pushed or
 released. With it they are committed ("Deploy release: correlate-app
@@ -42,7 +38,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
 from typing import cast
 
@@ -61,8 +56,6 @@ INSTALLER = re.compile(
 #: The Sump image saved for one architecture, as the release workflow names it.
 IMAGE_FILE = re.compile(r"^correlate-sump-(?P<version>[0-9.]+)-linux-(?P<arch>amd64|arm64)\.tar$")
 SYSTEMS = {"mac": "macOS", "win": "Windows", "linux": "Linux"}
-#: A zip's largest piece in git: under GitHub's 100 MB, with room.
-PART = 95 * 1024 * 1024
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -117,34 +110,9 @@ def describe(path: Path, version: str) -> dict[str, object]:
     }
 
 
-def split_zip(source: Path, into: Path) -> list[dict[str, object]]:
-    """`source` zipped into `into`, the zip cut into pieces of at most `PART`
-    bytes (`<name>.zip.001`, `.002`, ...; `<name>.zip` alone when it fits);
-    the pieces, in the order to join them."""
-    name = source.name + ".zip"
-    for old in [*into.glob(name + ".[0-9][0-9][0-9]"), into / name]:
-        old.unlink(missing_ok=True)
-    whole = into / (name + ".tmp")
-    with zipfile.ZipFile(whole, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-        z.write(source, source.name)
-    if whole.stat().st_size <= PART:
-        whole.rename(into / name)
-        pieces = [into / name]
-    else:
-        pieces = []
-        with whole.open("rb") as f:
-            for n, block in enumerate(iter(lambda: f.read(PART), b""), start=1):
-                piece = into / f"{name}.{n:03d}"
-                piece.write_bytes(block)
-                pieces.append(piece)
-        whole.unlink()
-    return [{"file": p.name, "size": p.stat().st_size, "sha256": sha256(p)} for p in pieces]
-
-
 def manifest(
     version: str,
     files: list[dict[str, object]],
-    archives: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     return {
         "id": "correlate-app",
@@ -157,8 +125,6 @@ def manifest(
         "sumpImage": f"{IMAGE}:{version}",
         "release": f"{FOLDER}-v{version}",
         "files": sorted(files, key=lambda f: (str(f["kind"]), str(f["system"]), str(f["arch"]))),
-        # Each file zipped in this folder: its parts, in the order to join them.
-        "archives": archives or [],
     }
 
 
@@ -166,13 +132,6 @@ def _row(f: dict[str, object]) -> str:
     """One installer's line in a version's README."""
     size = int(str(f["size"])) // 1048576
     return f"| {f['system']} | `{f['arch']}` | [`{f['file']}`]({f['url']}) | {size} MB |"
-
-
-def _zip_row(a: dict[str, object]) -> str:
-    """One zipped file's line: its parts, linked in this folder."""
-    parts = cast("list[dict[str, object]]", a["parts"])
-    links = ", ".join(f"[`{p['file']}`]({p['file']})" for p in parts)
-    return f"| `{a['of']}` | {links} |"
 
 
 #: The first version whose app installs a Sump from a local image file (REQ-000058-sJpO9KMY).
@@ -221,8 +180,8 @@ flowchart LR
 
 1. **Get the image file for the host's architecture.** On the host,
    `uname -m` says which: `x86_64` takes `{amd64}`, `aarch64` takes
-   `{arm64}`. Download it from this release, or join and unzip its pieces
-   here (see below). Gzipping it is optional (`gzip {amd64}`): `docker load`
+   `{arm64}`. Download it from this release.
+   Gzipping it is optional (`gzip {amd64}`): `docker load`
    reads `.tar` and `.tar.gz` alike. A file you make yourself must hold
    exactly one named image: `docker save {m["sumpImage"]} | gzip >
    correlate-sump-{version}.tar.gz`, from the image's name, not its ID.
@@ -277,8 +236,6 @@ def version_readme(m: dict[str, object]) -> str:
     files = cast("list[dict[str, object]]", m["files"])
     rows = "\n".join(_row(f) for f in files if f["kind"] == "installer")
     images = "\n".join(_row(f) for f in files if f["kind"] == "sump-image")
-    archives = cast("list[dict[str, object]]", m.get("archives", []))
-    zips = "\n".join(_zip_row(a) for a in archives)
     image_part = (
         f"""
 The Sump image, saved per architecture, to load where the registry cannot be
@@ -289,24 +246,6 @@ reached (`docker load -i <file>`; then the app provisions it as usual):
 {images}
 """
         if images
-        else ""
-    )
-    zip_part = (
-        f"""
-## The zips in this folder
-
-Each file above, zipped; a zip over 95 MB is cut into numbered pieces
-(`.001`, `.002`, ...). Download every piece of one file into one folder,
-then open its `.001` with 7-Zip, which joins them; or join them and unzip:
-`cat <name>.zip.0* > <name>.zip && unzip <name>.zip` (macOS, Linux), or
-`copy /b <name>.zip.001+<name>.zip.002 <name>.zip` (Windows, every piece in
-order).
-
-| File | Pieces |
-| ---- | ----- |
-{zips}
-"""
-        if zips
         else ""
     )
     return f"""# correlate-app {version}
@@ -323,7 +262,7 @@ The installers may be unsigned; the system then asks before opening them.
 On macOS, right-click the app and choose Open (or allow it in System
 Settings, Privacy & Security). On Windows, choose More info, then Run anyway.
 On Linux, make the AppImage executable (`chmod +x`) and run it.
-{sump_guide(m)}{zip_part}"""
+{sump_guide(m)}"""
 
 
 def index_readme(folder: Path) -> str:
@@ -449,10 +388,7 @@ def publish(
         folder = publish_dir / FOLDER
         target = folder / f"v{version}"
         target.mkdir(parents=True, exist_ok=True)
-        archives: list[dict[str, object]] = [
-            {"of": p.name, "parts": split_zip(p, target)} for p in installers
-        ]
-        m = manifest(version, [describe(p, version) for p in installers], archives)
+        m = manifest(version, [describe(p, version) for p in installers])
         (target / "manifest.json").write_text(json.dumps(m, indent=2) + "\n", encoding="utf-8")
         (target / "README.md").write_text(version_readme(m), encoding="utf-8")
         (folder / "README.md").write_text(index_readme(folder), encoding="utf-8")

@@ -84,8 +84,8 @@ tasks:
         4. `task release:wait`: follows that build to its end.
         5. `task release:publish`: copies the installers and the Sump image files (one per architecture, for
            docker load) to the distribution repository's checkout (PUBLISH_DIR, default ../cantica-tech):
-           correlate/v<version>/ (manifest.json, README.md, each file zipped in pieces under 100 MB) and the
-           index, committed and pushed, the files whole the assets of its release correlate-v<version>.
+           correlate/v<version>/ (manifest.json, README.md) and the index, committed and pushed, the files
+           themselves the assets of its release correlate-v<version>, never in git.
         6. Once only: the Sump image's package public (github.com/orgs/cantica-tech/packages, correlate-sump,
            Package settings, Change visibility), so Docker pulls it without logging in.
         `task release` runs 3 to 5 in a row.
@@ -129,7 +129,7 @@ tasks:
           -q '"draft: \(.isDraft); " + ([.assets[].name] | join(", "))'
 
   release:publish:
-    desc: "Copy v<version>'s installers and Sump image files to the distribution repository (PUBLISH_DIR, default ../cantica-tech): correlate/v<version>/ with each zipped (in pieces under 100 MB) and its index, committed and pushed, the files whole the assets of its release correlate-v<version>. IMAGE_DIR gives image files the release lacks; task release:publish -- --replace redoes a version"
+    desc: "Copy v<version>'s installers and Sump image files to the distribution repository (PUBLISH_DIR, default ../cantica-tech): correlate/v<version>/ with its manifest, README and index, committed and pushed, the files themselves the assets of its release correlate-v<version>, never in git. IMAGE_DIR gives image files the release lacks; task release:publish -- --replace redoes a version"
     preconditions:
       - sh: test -d "{{.PUBLISH_DIR}}/.git"
         msg: "{{.PUBLISH_DIR}} is not a checkout of cantica-tech/cantica-tech (set PUBLISH_DIR)."
