@@ -30,3 +30,7 @@ you close it. **correlate: Restart** stops correlate and starts it again.
 - **On Linux**, correlate asks for a passphrase to protect your SSH keys.
 - In a remote window (SSH, container, WSL), correlate runs on your own
   computer.
+
+## License
+
+Apache License 2.0.

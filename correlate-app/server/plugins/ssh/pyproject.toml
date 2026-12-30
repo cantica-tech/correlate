@@ -8,6 +8,7 @@ name = "correlate-sump-plugin-ssh"
 version = "0.1.0"
 description = "correlate-app Sump plugin: local and SSH transports, Docker hosts as data streams"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.13"
 # The Sump's plugin core, and paramiko: SSH in Python, never the ssh binary.
 dependencies = ["correlate-sump", "paramiko>=3.5"]

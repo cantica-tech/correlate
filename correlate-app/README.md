@@ -79,3 +79,7 @@ then builds the installers and the Sump image), follows that build, and
 publishes the installers to the distribution repository's checkout
 (`../cantica-tech`, `correlate/v<version>/` and the release
 `correlate-v<version>` there).
+
+## License
+
+Apache License 2.0: see [LICENSE](../LICENSE) and [NOTICE](../NOTICE).

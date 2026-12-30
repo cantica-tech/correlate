@@ -67,6 +67,9 @@ async function main() {
   copyFileSync(path.join(SOURCE, "media/activity.svg"), path.join(OUT, "activity.svg"));
   copyFileSync(path.join(ROOT, "resources/icon.png"), path.join(OUT, "icon.png"));
   copyFileSync(path.join(SOURCE, "README.md"), path.join(OUT, "README.md"));
+  // The license and its notice go with the extension.
+  for (const name of ["LICENSE", "NOTICE"])
+    copyFileSync(path.join(ROOT, "../..", name), path.join(OUT, name));
   const { version } = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));
   const manifest = JSON.parse(readFileSync(path.join(SOURCE, "package.json"), "utf8"));
   writeFileSync(

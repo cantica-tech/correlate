@@ -7,6 +7,7 @@ name = "correlate-sump"
 version = "0.1.14"
 description = "correlate-app's Sump: the containerized telemetry and log collector"
 readme = "README.md"
+license = "Apache-2.0"
 # Python 3.13, pinned by .python-version (br-BUILD-000003).
 requires-python = ">=3.13"
 # fastapi: plugins contribute routes to the Sump's FastAPI app.

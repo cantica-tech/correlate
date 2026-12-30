@@ -8,6 +8,7 @@ name = "correlate-sump-plugin-events"
 version = "0.1.0"
 description = "correlate-app Sump plugin: events evaluated on the Sump's live streams"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.13"
 # The Sump's plugin core and its Redis client.
 # tzdata: the IANA zones where the system has none (Windows), for schedules.

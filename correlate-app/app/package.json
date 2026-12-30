@@ -1,6 +1,7 @@
 {
   "name": "correlate-app",
   "version": "0.1.14",
+  "license": "Apache-2.0",
   "private": true,
   "description": "correlate-app: correlate container telemetry with service logs on a shared, clickable timeline",
   "type": "module",
@@ -20,7 +21,7 @@
     "test": "vitest run --exclude \"tests/e2e/**\" --exclude \"tests/parity/**\" && npm run test:electron",
     "test:electron": "vitest run tests/e2e tests/parity --no-file-parallelism",
     "build:vscode": "node build/build-vscode.js",
-    "package:vscode": "npm run build:vscode && cd vscode/dist && vsce package --no-dependencies --skip-license --out ../../dist/",
+    "package:vscode": "npm run build:vscode && cd vscode/dist && vsce package --no-dependencies --out ../../dist/",
     "css": "node build/cttc-css.js",
     "stamp": "node build/stamp.js",
     "package": "npm run build && npm run stamp && electron-builder --publish never",
