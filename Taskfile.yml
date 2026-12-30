@@ -12,6 +12,10 @@
 #   task release:wait        follow that build to its end
 #   task release:publish     copy its installers to the distribution repository
 #
+# and, on its own, the VS Code extension's publication (REQ-000133-sJpO9KMY):
+#
+#   task publish:vscode-extension   put a release's VSIX on the VS Code Marketplace
+#
 # Run `task --list` to see every task.
 
 version: "3"
@@ -40,6 +44,9 @@ vars:
   SOURCE_REPO: cantica-tech/correlate
   #: The distribution repository's checkout (cantica-tech/cantica-tech).
   PUBLISH_DIR: '{{.PUBLISH_DIR | default "../cantica-tech"}}'
+  #: The keychain item holding the Marketplace publishing app's sign-in, JSON {tenant, clientId, secret}: the
+  #: Microsoft Entra app that is a member of the CanticaTech publisher. The same one catalyst-ui publishes with.
+  MARKETPLACE_KEYCHAIN_SERVICE: '{{.MARKETPLACE_KEYCHAIN_SERVICE | default "catalyst-marketplace-publisher"}}'
 
 tasks:
   default:
@@ -89,6 +96,7 @@ tasks:
         6. Once only: the Sump image's package public (github.com/orgs/cantica-tech/packages, correlate-sump,
            Package settings, Change visibility), so Docker pulls it without logging in.
         `task release` runs 3 to 5 in a row.
+      (The VS Code Marketplace is separate, after 4 and only when the owner asks: task publish:vscode-extension.)
       CHECKLIST
 
   release:tag:
@@ -147,3 +155,35 @@ tasks:
       - task: release:tag
       - task: release:wait
       - task: release:publish
+
+  publish:vscode-extension:
+    desc: "Publish v<version>'s VS Code extension to the VS Code Marketplace: the .vsix the Release workflow built and attached to the release v<version> (br-BUILD-000008), never a local build. Signs in with Microsoft Entra ID (vsce --azure-credential): as the publishing app whose sign-in the macOS keychain item MARKETPLACE_KEYCHAIN_SERVICE holds (default catalyst-marketplace-publisher), else as whatever Azure sign-in the environment has (AZURE_CLIENT_ID/AZURE_TENANT_ID/AZURE_CLIENT_SECRET, az login). The identity must be a member of the CanticaTech publisher at marketplace.visualstudio.com/manage"
+    dir: correlate-app/app
+    prompt: "Publish the VS Code extension {{.VERSION}} to the VS Code Marketplace, for everyone?"
+    vars:
+      VSIX: correlate-{{.VERSION}}.vsix
+    preconditions:
+      - sh: test -x node_modules/.bin/vsce
+        msg: "vsce is not installed: run task app:install first."
+      - sh: gh release view {{.TAG}} -R {{.SOURCE_REPO}} --json assets -q '.assets[].name' | grep -qxF '{{.VSIX}}'
+        msg: "The release {{.TAG}} of {{.SOURCE_REPO}} has no {{.VSIX}}: release this version first (task release:checklist)."
+    cmds:
+      - |
+        set -e
+        DIR="$(mktemp -d)"
+        trap 'rm -rf "$DIR"' EXIT
+        gh release download {{.TAG}} -R {{.SOURCE_REPO}} -p '{{.VSIX}}' -D "$DIR"
+        # The app's sign-in goes to vsce through the environment, never the command line or the terminal.
+        if command -v security >/dev/null 2>&1 \
+          && ITEM="$(security find-generic-password -s "{{.MARKETPLACE_KEYCHAIN_SERVICE}}" -w 2>/dev/null)"; then
+          command -v jq >/dev/null 2>&1 || { echo "jq is needed to read the keychain item." >&2; exit 1; }
+          AZURE_TENANT_ID="$(printf '%s' "$ITEM" | jq -er '.tenant')"
+          AZURE_CLIENT_ID="$(printf '%s' "$ITEM" | jq -er '.clientId')"
+          AZURE_CLIENT_SECRET="$(printf '%s' "$ITEM" | jq -er '.secret')"
+          export AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET
+          unset ITEM
+          echo "Signing in to the Marketplace as the publishing app $AZURE_CLIENT_ID."
+        else
+          echo "No keychain item {{.MARKETPLACE_KEYCHAIN_SERVICE}}: signing in to the Marketplace with the environment's Azure sign-in."
+        fi
+        npx --no-install vsce publish --packagePath "$DIR/{{.VSIX}}" --azure-credential

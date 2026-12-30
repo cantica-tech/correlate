@@ -20,7 +20,7 @@
     "test": "vitest run --exclude \"tests/e2e/**\" --exclude \"tests/parity/**\" && npm run test:electron",
     "test:electron": "vitest run tests/e2e tests/parity --no-file-parallelism",
     "build:vscode": "node build/build-vscode.js",
-    "package:vscode": "npm run build:vscode && cd vscode/dist && vsce package --no-dependencies --skip-license --allow-missing-repository --out ../../dist/",
+    "package:vscode": "npm run build:vscode && cd vscode/dist && vsce package --no-dependencies --skip-license --out ../../dist/",
     "css": "node build/cttc-css.js",
     "stamp": "node build/stamp.js",
     "package": "npm run build && npm run stamp && electron-builder --publish never",

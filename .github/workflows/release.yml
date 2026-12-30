@@ -3,7 +3,9 @@
 #
 # On a `v<version>` tag: the checks, the tag against the app's and the Sump's
 # one version, the installers built each on its own system (NSIS for Windows
-# x64, DMGs for macOS arm64 and x64, an AppImage for Linux x64), the Sump
+# x64, DMGs for macOS arm64 and x64, an AppImage for Linux x64), the VS Code
+# extension (one VSIX for every system; `task publish:vscode-extension` puts it
+# on the Marketplace, REQ-000133-sJpO9KMY), the Sump
 # image built for amd64 and arm64 and pushed as
 # ghcr.io/cantica-tech/correlate-sump:<version>, then a draft GitHub Release with
 # the installers, for the user to publish.
@@ -134,6 +136,10 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: correlate-app/app
         run: xvfb-run -a npx vitest run tests/package
+      # One VSIX serves every system, so one runner builds it.
+      - name: Build the VS Code extension
+        if: runner.os == 'Linux'
+        run: task app:vsix
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-${{ runner.os }}
@@ -142,6 +148,7 @@ jobs:
             correlate-app/app/dist/*.dmg
             correlate-app/app/dist/*.exe
             correlate-app/app/dist/*.AppImage
+            correlate-app/app/dist/*.vsix
 
   # The Sump image for amd64 and arm64 (br-BUILD-000009), pushed only on a tag.
   image:
@@ -222,7 +229,8 @@ jobs:
           correlate-app $VERSION.
 
           Installers: Windows x64 (NSIS), macOS for Apple silicon and Intel
-          (DMG), Linux x64 (AppImage). The Sump it provisions is
+          (DMG), Linux x64 (AppImage). The VS Code extension is the \`.vsix\`
+          (Extensions: Install from VSIX…). The Sump the app provisions is
           \`$IMAGE:$VERSION\`, for amd64 and arm64; the same image is attached as a
           file per architecture, for \`docker load -i <file>\` where the registry
           cannot be reached.

@@ -2,7 +2,11 @@
   "name": "correlate",
   "displayName": "correlate",
   "description": "Correlate container telemetry with service logs on a shared, clickable timeline, inside VS Code",
-  "publisher": "canticatech",
+  "publisher": "CanticaTech",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cantica-tech/correlate.git"
+  },
   "private": true,
   "engines": {
     "vscode": "^1.150.0"

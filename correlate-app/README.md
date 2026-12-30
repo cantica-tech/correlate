@@ -59,6 +59,12 @@ extension; a new use of an Electron API in `main.cjs` needs its counterpart in
 `app/tests/e2e/vscode.test.ts` runs it in an installed VS Code
 (`CORRELATE_VSCODE` names another) and is skipped without one.
 
+`task publish:vscode-extension` puts a release's VSIX on the VS Code
+Marketplace as `CanticaTech.correlate`. It publishes the file the Release
+workflow attached to `v<version>`, never a local build, and signs in with the
+keychain item that catalyst-ui publishes with. It is not part of
+`task release`.
+
 ## Versions and releases
 
 The app and the Sump carry one version (`app/package.json` and
