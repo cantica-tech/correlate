@@ -14,7 +14,8 @@ build from the commit to be tagged. Windows and Linux rely on CI.
    the parent with the app's own flow (the sub-Sump first, the parent kept
    when that fails), runs events, their artifacts, the log panels, Ship Logs,
    snapshots, captures and exports against a real Sump, and removes
-   everything it made. It must pass.
+   everything it made. It must pass. Its files run one at a time: about 9
+   minutes, or up to half an hour on a busy computer.
 
 ## With VoiceOver
 

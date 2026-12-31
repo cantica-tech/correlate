@@ -60,7 +60,9 @@ tasks:
     cmds:
       - task: :server:up
       - defer: { task: ":server:down" }
-      - npx vitest run tests/smoke
+      # One file at a time: each starts Sumps of its own, and on a busy
+      # computer several starting together do not answer within their 60 s.
+      - npx vitest run tests/smoke --no-file-parallelism
     env:
       SUMP_SMOKE: "1"
 
