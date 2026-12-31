@@ -20,6 +20,11 @@ const VIEW = "correlate.sidebar";
 const PANEL = "correlate.main";
 /** A floating dialog's editor (REQ-000134-sJpO9KMY). */
 const DIALOG = "correlate.dialog";
+/** What makes a floating dialog's window look and act as a window of its own. */
+const COMPACT_ON_TOP = [
+  "workbench.action.enableCompactAuxiliaryWindow",
+  "workbench.action.enableWindowAlwaysOnTop",
+];
 /** Where the vault's key is in VS Code's secret storage. */
 const VAULT_KEY = "vaultKey";
 /** How long, and how often, to wait for a window being reloaded to let go, in ms. */
@@ -128,6 +133,12 @@ class Correlate {
     this.floating = this.floating
       .then(async () => {
         await vscode.commands.executeCommand("workbench.action.newEmptyEditorWindow");
+        // A window of its own, as the desktop app's dialogs are: compact (no
+        // tabs, no editor title) and on top. Both act on the focused window,
+        // the one just made, so they come before anything else; a VS Code
+        // without them shows the dialog all the same.
+        for (const command of COMPACT_ON_TOP)
+          await vscode.commands.executeCommand(command).then(undefined, () => {});
         const made = vscode.window.createWebviewPanel(
           DIALOG,
           "correlate",

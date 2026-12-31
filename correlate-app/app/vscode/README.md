@@ -18,11 +18,15 @@ you close it. **correlate: Restart** stops correlate and starts it again.
 
 - **Settings** are in correlate's own Preferences, on the sidebar's toolbar.
   VS Code's settings have none for correlate.
-- **Dialogs open in windows of their own**, which you can move anywhere.
-  Closing one cancels it, as Escape does.
-- **Its data is its own.** Projects, keys and preferences are in
-  `~/.correlate-vscode`, apart from the correlate desktop app's. To bring a
-  project over, export it there, import it here, then reconnect its Sumps.
+- **Dialogs open in windows of their own**, compact (no tabs) and kept on
+  top, which you can move anywhere. Closing one cancels it, as Escape does.
+- **Its projects are the desktop app's.** It opens the projects the
+  correlate desktop app saved, in `~/.correlate`, one app at a time: while
+  the other has them they are read-only, and taken over once it closes. A
+  Sump set up in the desktop app asks for **Reconnect…** once here, as this
+  extension has keys of its own. Its keys, preferences and what it has open
+  are in `~/.correlate-vscode`; projects it had there before come in once,
+  with their metrics.
 - **On a Sump you are another user**: your user name followed by `-vscode`.
   A Sump the desktop app installed can be used here, but not removed.
 - **One VS Code window at a time** can have correlate open. Another one says
