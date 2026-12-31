@@ -15,20 +15,12 @@ import { type FloatEvents, Floats, type FloatWindow } from "./floats.js";
 import { appPage, messagePage } from "./html.js";
 import type { FloatSize, FromBackend, FromPage, PageView, ViewName } from "./protocol.js";
 import { Surface } from "./surface.js";
+import { openWindow, PLACEHOLDER, settle, type Workbench } from "./window.js";
 
 const VIEW = "correlate.sidebar";
 const PANEL = "correlate.main";
 /** A floating dialog's editor (REQ-000134-sJpO9KMY). */
 const DIALOG = "correlate.dialog";
-/** What makes a floating dialog's window look and act as a window of its own. */
-const COMPACT_ON_TOP = [
-  "workbench.action.enableCompactAuxiliaryWindow",
-  "workbench.action.enableWindowAlwaysOnTop",
-];
-/** The scheme of the empty document that opens a floating window, closed once its dialog is there. */
-const PLACEHOLDER = "correlate-dialog";
-/** VS Code's own number for "a new window" in place of an editor column. */
-const NEW_WINDOW = -3;
 /** Where the vault's key is in VS Code's secret storage. */
 const VAULT_KEY = "vaultKey";
 /** How long, and how often, to wait for a window being reloaded to let go, in ms. */
@@ -68,6 +60,13 @@ class Correlate {
     (calls, events, size) => this.openFloat(calls, events, size),
     (message) => this.backend?.send(message),
   );
+  /** What making a dialog's window takes from VS Code (REQ-000138-sJpO9KMY). */
+  private readonly workbench: Workbench = {
+    run: (command, ...args) => vscode.commands.executeCommand(command, ...args),
+    groups: () => vscode.window.tabGroups.all.length,
+    closePlaceholders,
+    log: (line) => this.output.appendLine(line),
+  };
   /** Floating windows are made one after the other: each opens in the window made just before it. */
   private floating: Promise<unknown> = Promise.resolve();
 
@@ -146,8 +145,11 @@ class Correlate {
     let closed = false;
     this.floating = this.floating
       .then(async () => {
-        const sized = size !== undefined && (await this.openSized(size));
-        if (!sized) await this.openPlain();
+        const sized = await openWindow(
+          this.workbench,
+          size,
+          vscode.Uri.from({ scheme: PLACEHOLDER, path: "/correlate" }),
+        );
         const made = vscode.window.createWebviewPanel(
           DIALOG,
           "correlate",
@@ -158,12 +160,7 @@ class Correlate {
             localResourceRoots: [this.file("page")],
           },
         );
-        // The window has its dialog: what held it open can go.
-        // Compact again: VS Code leaves that as a second editor opens.
-        if (sized) {
-          await closePlaceholders();
-          await vscode.commands.executeCommand(COMPACT_ON_TOP[0]).then(undefined, () => {});
-        }
+        if (sized) await settle(this.workbench);
         if (closed) return made.dispose();
         panel = made;
         made.iconPath = this.file("icon.png");
@@ -186,42 +183,6 @@ class Correlate {
         panel?.dispose();
       },
     };
-  }
-
-  /**
-   * An empty window of `size` (REQ-000138-sJpO9KMY), compact and on top from
-   * the start, over the middle of VS Code's: false if this VS Code cannot.
-   * Only an editor opened in a new window says that window's size, so an empty
-   * placeholder is; the command is the one VS Code's own `vscode.openWith`
-   * runs, called by its own name as that one drops the size.
-   */
-  private async openSized(size: FloatSize): Promise<boolean> {
-    const before = vscode.window.tabGroups.all.length;
-    try {
-      await vscode.commands.executeCommand(
-        "_workbench.openWith",
-        vscode.Uri.from({ scheme: PLACEHOLDER, path: "/correlate" }),
-        "default",
-        [NEW_WINDOW, { auxiliary: { bounds: size, compact: true, alwaysOnTop: true } }],
-      );
-    } catch (error) {
-      this.output.appendLine(`correlate could not size a dialog's window: ${error}`);
-    }
-    if (vscode.window.tabGroups.all.length > before) return true;
-    // Opened, if at all, in a window that was there: not the dialog's.
-    await closePlaceholders();
-    return false;
-  }
-
-  /**
-   * An empty window of VS Code's own size, made compact and on top: both act
-   * on the focused window, the one just made. A VS Code without them shows
-   * the dialog all the same.
-   */
-  private async openPlain(): Promise<void> {
-    await vscode.commands.executeCommand("workbench.action.newEmptyEditorWindow");
-    for (const command of COMPACT_ON_TOP)
-      await vscode.commands.executeCommand(command).then(undefined, () => {});
   }
 
   /** The app's page for `view`. */
