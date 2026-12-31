@@ -208,7 +208,8 @@ export interface StoreIpcDeps {
     local: () => string | null;
     remote: (
       remote: { target: string; sshPort: number; sumpPort: number },
-      options: { keyPem?: string; name: string },
+      /** `id`: the catalog ID to use, a Sump the other app set up (REQ-000137-sJpO9KMY). */
+      options: { keyPem?: string; name: string; id?: string },
     ) => Promise<{ ok: true; id: string } | { ok: false; step: string; message: string }>;
     label: (id: string) => string | undefined;
     keyFile: (file: string) => string;
@@ -642,10 +643,18 @@ export function registerStoreIpc(
       const r = deps.reconnect;
       if (!r) throw new Error("Reconnecting is not available here.");
       const { project, sump } = found;
+      // Set up by the other app sharing the store (REQ-000137-sJpO9KMY): taken
+      // on here under its own ID, the store left as it is, as the other app
+      // still uses it.
+      const here = sump.state === "active";
       let catalogId: string | null;
       // An orphaned sub-Sump is reached as an ordinary remote Sump (FR-000341-sJpO9KMY).
       if (sump.state === "orphaned" && !sump.remote)
         throw new Error(`Where ${sump.label} runs is not known here, so it cannot be reconnected.`);
+      if (here && !sump.remote)
+        throw new Error(
+          `Where ${sump.label} runs is not in the projects yet: open them once in the other correlate app, which records it, then Reconnect… here.`,
+        );
       if (!sump.remote) {
         catalogId = r.local();
         if (!catalogId)
@@ -675,11 +684,17 @@ export function registerStoreIpc(
           ...(typeof sshPort === "number" ? { sshPort } : {}),
         };
         catalogId = r.known(remote);
+        if (here && catalogId && catalogId !== sump.id)
+          throw new Error(
+            `This app already has the Sump at ${remote.target} as another entry: remove that one from its project first, then Reconnect… ${sump.label}.`,
+          );
+        if (here) catalogId = null;
         if (!catalogId) {
           const keyFile = field(m, "keyFile");
           const keyPem = field(m, "keyPem");
           const answer = await r.remote(remote, {
             name: sump.label,
+            ...(here ? { id: sump.id } : {}),
             keyPem:
               typeof keyFile === "string" && keyFile
                 ? r.keyFile(keyFile)
@@ -693,6 +708,11 @@ export function registerStoreIpc(
         }
       }
       const label = r.label(catalogId) ?? sump.label;
+      if (here) {
+        workspace.adoptedHere(project.id, sump.id);
+        await deps.monitor?.pass([sump.id]);
+        return { message: `${label} is reconnected in ${project.name}.` };
+      }
       workspace.relinkSump(project.id, sump.id, catalogId, label);
       // An orphan reconnected is an ordinary Sump now: its old child entry
       // is retired, unless something still holds it (FR-000341-sJpO9KMY).

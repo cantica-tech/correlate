@@ -57,10 +57,12 @@ encrypted with a key held by the system.
 
 Each message appears in the status bar and stays in its history.
 
-- `Another correlate-app is using the project store: it is open read-only here.`
+- `Another correlate app has the projects: they are read-only here until it closes.`
 
-  Another copy of the app holds the store's lock. Use the other window, or
-  quit it; changes here are refused until then.
+  Another copy of the app, or the VS Code extension, which shares the
+  projects, holds the store's lock. Use the other one, or quit it; changes
+  here are refused until then. The projects are read again as it changes
+  them, and taken over once it lets go, which the status bar says.
 
 - `The project store is open read-only: another correlate-app uses it.`
 

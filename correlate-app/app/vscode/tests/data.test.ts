@@ -5,7 +5,7 @@
  * app's, none VS Code's.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appEnv, dataFolder, prepare, takeWindow, vsCodeUser } from "../src/data.js";
@@ -34,6 +34,11 @@ describe("TEST-000418-sJpO9KMY: the extension's own data", () => {
     expect(env.CORRELATE_CATALOG).toBe(path.join("/d", "catalog.db"));
     expect(env.CORRELATE_USER_DATA).toBe(path.join("/d", "user-data"));
     expect(env.CORRELATE_USER).toBe("ana-vscode");
+    // The projects are the desktop app's (REQ-000137-sJpO9KMY).
+    expect(env.CORRELATE_STORE_DIR).toBe(path.join(homedir(), ".correlate"));
+    expect(
+      appEnv("/d", "1.2.3", "/ext", { CORRELATE_VSCODE_STORE: "/shared" }).CORRELATE_STORE_DIR,
+    ).toBe("/shared");
     expect(env.CORRELATE_RELEASES_URL).toBeUndefined();
   });
 

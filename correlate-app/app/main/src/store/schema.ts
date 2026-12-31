@@ -338,6 +338,30 @@ export function hierarchyProblem(
 }
 
 /**
+ * A session (what was open) as a store or an app's own session file holds
+ * it; nothing there is lost by reading it: unknown tabs are left out, and an
+ * active tab out of range is the first.
+ */
+export function parseSession(raw: unknown): StoreSession {
+  const sess = raw == null ? {} : obj(raw, "the session");
+  const tabs = list(sess.tabs, "the tabs").flatMap((t) => {
+    const o = obj(t, "a tab");
+    if (o.kind !== "project" && o.kind !== "metric" && o.kind !== "sumplog") return [];
+    const tab: StoreTab = { kind: o.kind, id: str(o.id, "a tab's id") };
+    if (typeof o.stream === "string" && o.stream) tab.stream = o.stream;
+    return [tab];
+  }) as StoreTab[];
+  const active = Number(sess.active ?? 0);
+  return {
+    panels: list(sess.panels, "the panels").filter((p): p is string => typeof p === "string"),
+    tabs,
+    active:
+      Number.isInteger(active) && active >= 0 && active < Math.max(tabs.length, 1) ? active : 0,
+    ...(typeof sess.selected === "string" ? { selected: sess.selected } : {}),
+  };
+}
+
+/**
  * Read a store's text, and the version it was written as (1 is migrated to
  * 2 as it is read, nothing else changing; FR-000323-sJpO9KMY). Throws
  * `StoreFormatError` when it is not a store this app reads.
@@ -372,26 +396,11 @@ export function parseStoreVersioned(text: string): { data: StoreData; from: numb
       sumps.set(s.id, p.name);
     }
   }
-  const sess = r.session == null ? {} : obj(r.session, "the session");
-  const tabs = list(sess.tabs, "the tabs").flatMap((t) => {
-    const o = obj(t, "a tab");
-    if (o.kind !== "project" && o.kind !== "metric" && o.kind !== "sumplog") return [];
-    const tab: StoreTab = { kind: o.kind, id: str(o.id, "a tab's id") };
-    if (typeof o.stream === "string" && o.stream) tab.stream = o.stream;
-    return [tab];
-  }) as StoreTab[];
-  const active = Number(sess.active ?? 0);
   const data: StoreData = {
     schema: STORE_SCHEMA,
     version: STORE_VERSION,
     projects,
-    session: {
-      panels: list(sess.panels, "the panels").filter((p): p is string => typeof p === "string"),
-      tabs,
-      active:
-        Number.isInteger(active) && active >= 0 && active < Math.max(tabs.length, 1) ? active : 0,
-      ...(typeof sess.selected === "string" ? { selected: sess.selected } : {}),
-    },
+    session: parseSession(r.session),
     migrated: list(r.migrated, "the migrations").map((m, i) => {
       const o = obj(m, `migration ${i + 1}`);
       return {

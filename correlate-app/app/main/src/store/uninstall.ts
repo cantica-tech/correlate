@@ -249,6 +249,17 @@ export async function deleteSump(
       message: `${stored.label} left ${owner.name}; it was never connected here, so nothing was uninstalled.${along}`,
     };
   }
+  // Set up by the other app sharing the store and not reconnected here
+  // (REQ-000137-sJpO9KMY): nothing here to uninstall it with; it only leaves
+  // the project, which is the other app's too.
+  if (workspace.elsewhere(stored)) {
+    store.commitSumps(owner.id, (sumps) => sumps.filter((s) => s.id !== sump && s.parent !== sump));
+    deps.changed();
+    return {
+      ok: true,
+      message: `${stored.label} left ${owner.name}, in the other correlate app too; it keeps running on its host, and nothing was uninstalled.`,
+    };
+  }
   if (options.takeOut) return takeOut(workspace, owner.name, stored, children, deps);
   // A kept Sump only leaves the project, unless its deployer removes it
   // (br-SUMP-000016-sJpO9KMY); the Sump's own check refuses it anyway.

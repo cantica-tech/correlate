@@ -1,10 +1,13 @@
 /**
  * The extension's own data (REQ-000133-sJpO9KMY, FR-000417-sJpO9KMY):
- * `~/.correlate-vscode`, never the desktop app's `~/.correlate`, whose keys
- * only that app can decrypt and which two running copies would overwrite. The
- * app is pointed at it with the variables it already reads. It logs in to
- * Sumps under a user name of its own, so a Sump the desktop app uses too has
- * two users, and is not removed as if it had one.
+ * `~/.correlate-vscode`, apart from the desktop app's `~/.correlate`, whose
+ * keys only that app can decrypt. The projects are the exception
+ * (REQ-000137-sJpO9KMY): the project store is the desktop app's, in
+ * `~/.correlate`, shared one app at a time (its lock opens it read-only in
+ * the second), each app keeping what it has open in a session file of its
+ * own. The app is pointed at all of it with the variables it already reads.
+ * It logs in to Sumps under a user name of its own, so a Sump the desktop app
+ * uses too has two users, and is not removed as if it had one.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -25,6 +28,11 @@ export function dataFolder(env: Env = process.env): string {
   return env.CORRELATE_VSCODE_DATA || path.join(homedir(), ".correlate-vscode");
 }
 
+/** The project store's folder, the desktop app's; `CORRELATE_VSCODE_STORE` names another (tests). */
+export function storeFolder(env: Env = process.env): string {
+  return env.CORRELATE_VSCODE_STORE || path.join(homedir(), ".correlate");
+}
+
 /** The user name the extension logs in to Sumps as: the app's, then `-vscode`. */
 export function vsCodeUser(env: Env = process.env): string {
   return `${userName(env).slice(0, MAX_NAME - SUFFIX.length)}${SUFFIX}`;
@@ -39,6 +47,7 @@ export function appEnv(dir: string, version: string, appPath: string, env: Env =
     CORRELATE_SETTINGS: path.join(dir, "settings.json"),
     CORRELATE_CATALOG: path.join(dir, "catalog.db"),
     CORRELATE_USER_DATA: path.join(dir, "user-data"),
+    CORRELATE_STORE_DIR: storeFolder(env),
     CORRELATE_USER: vsCodeUser(env),
     CORRELATE_VSCODE_VERSION: version,
     CORRELATE_VSCODE_APP: appPath,

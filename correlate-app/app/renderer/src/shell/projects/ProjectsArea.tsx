@@ -249,7 +249,11 @@ function sumpMark(s: PanelSumpView): { mark?: string; state?: string } {
   const parts = [
     s.recording ? "recording" : null,
     s.problem,
-    s.state === "needs-reconnect" ? "needs reconnecting" : null,
+    s.elsewhere
+      ? "set up in the other correlate app: Reconnect… to use it here"
+      : s.state === "needs-reconnect"
+        ? "needs reconnecting"
+        : null,
     // Another version than the app's (FR-000391-sJpO9KMY).
     s.needsUpgrade && !s.problem ? "needs upgrading" : null,
     s.selected ? "selected" : null,
@@ -1209,25 +1213,30 @@ export function ProjectsArea({
       : splitChildren(panel, sump);
     confirm({
       title: removeKept ? `Remove ${sump.label} from Its Host?` : `Delete ${sump.label}?`,
-      steps: imported
+      steps: sump.elsewhere
         ? [
-            `${sump.label} came in with an imported project and was never connected here, so nothing is uninstalled from its host.`,
-            ...(children.length > 0
-              ? [`Its sub-Sumps, never connected here either, leave with it.`]
-              : []),
-            `${sump.label} leaves ${panel.name}.`,
+            `${sump.label} was set up in the other correlate app, which shares these projects, and is not connected here, so nothing is uninstalled from its host.`,
+            `${sump.label} leaves ${panel.name}, in the other correlate app too.`,
           ]
-        : [
-            ...(sump.recording ? [abandonLine(sump.label)] : []),
-            ...(choosable.length > 0
-              ? [
-                  `Each sub-Sump below is handled first, in turn, through ${sump.label}: uninstalled, or kept running on its own, as chosen.`,
-                ]
-              : []),
-            ...out.map((c) => outLine(c, panel.name)),
-            `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed${children.length > 0 ? ", only once every sub-Sump is done" : ""}.`,
-            `${sump.label} leaves ${panel.name}.`,
-          ],
+        : imported
+          ? [
+              `${sump.label} came in with an imported project and was never connected here, so nothing is uninstalled from its host.`,
+              ...(children.length > 0
+                ? [`Its sub-Sumps, never connected here either, leave with it.`]
+                : []),
+              `${sump.label} leaves ${panel.name}.`,
+            ]
+          : [
+              ...(sump.recording ? [abandonLine(sump.label)] : []),
+              ...(choosable.length > 0
+                ? [
+                    `Each sub-Sump below is handled first, in turn, through ${sump.label}: uninstalled, or kept running on its own, as chosen.`,
+                  ]
+                : []),
+              ...out.map((c) => outLine(c, panel.name)),
+              `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed${children.length > 0 ? ", only once every sub-Sump is done" : ""}.`,
+              `${sump.label} leaves ${panel.name}.`,
+            ],
       button: removeKept ? `Remove ${sump.label}` : `Delete ${sump.label}`,
       run: async (chosen) => {
         if (!store?.deleteSump) return say("Deleting a Sump is not available here.");

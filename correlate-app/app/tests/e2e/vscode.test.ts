@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, type ElectronApplication, type Frame, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parseStore } from "../../main/src/store/schema.js";
+import { ProjectStore } from "../../main/src/store/store.js";
 import { APP, cutOff, headless, row } from "./harness.js";
 
 /** VS Code's executable, if there is one. */
@@ -36,6 +38,9 @@ function start(home: string, profile = "code"): Promise<ElectronApplication> {
     HOME: home,
     USERPROFILE: home,
     CORRELATE_VSCODE_DATA: path.join(home, "data"),
+    // The desktop app's project store, which the extension shares
+    // (REQ-000137-sJpO9KMY): a throwaway one, never the user's.
+    CORRELATE_VSCODE_STORE: path.join(home, "desktop"),
   } as Record<string, string>;
   // The test may itself run inside VS Code, whose variables would mislead this one.
   for (const name of Object.keys(env))
@@ -241,12 +246,27 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     expect(await sidebar.locator("#ab-redock").isVisible()).toBe(false);
   }, 90_000);
 
-  it("TEST-000423: closing a dialog's window is its Escape, and the dialog opens again when asked", async () => {
+  it("TEST-000423, TEST-000429: a dialog's window is compact and on top; closing it is its Escape, and the dialog opens again when asked", async () => {
     await sidebar.getByRole("button", { name: "Preferences" }).click();
     const again = await floatWith(app, page, "#dlg-preferences[open]");
+    // TEST-000429 (REQ-000136): a window of its own, compact and on top: no
+    // tabs and no status bar, and it alone is always on top.
+    await expect
+      .poll(() => again.window.locator(".part.statusbar").isVisible(), { timeout: 15_000 })
+      .toBe(false);
+    expect(await again.window.locator(".tabs-and-actions-container .tab").count()).toBe(0);
+    const onTop = await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().map((w) => w.isAlwaysOnTop()),
+    );
+    expect(onTop.filter(Boolean)).toHaveLength(1);
+    expect(await page.evaluate(() => document.querySelector(".part.statusbar") !== null)).toBe(
+      true,
+    );
     await again.window.close();
     // VS Code takes its time to close a window under load.
     await expect.poll(() => main.locator(".floating-shade").count(), { timeout: 15_000 }).toBe(0);
+    // Gone, so the next float found is the new one, not this one closing.
+    await expect.poll(() => again.window.isClosed(), { timeout: 15_000 }).toBe(true);
     // Dismissed: asked again, it opens again.
     await sidebar.getByRole("button", { name: "Preferences" }).click();
     const third = await floatWith(app, page, "#dlg-preferences[open]");
@@ -254,9 +274,12 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     await expect.poll(() => third.window.isClosed(), { timeout: 15_000 }).toBe(true);
   }, 60_000);
 
-  it("TEST-000418: everything is kept in the extension's folder, none in the desktop app's", async () => {
-    expect(existsSync(path.join(home, "data", "store.yaml"))).toBe(true);
+  it("TEST-000418, REQ-000137: the projects are the desktop app's store, everything else the extension's own", async () => {
+    expect(existsSync(path.join(home, "desktop", "store.yaml"))).toBe(true);
+    expect(existsSync(path.join(home, "data", "store.yaml"))).toBe(false);
+    expect(existsSync(path.join(home, "data", "session.yaml"))).toBe(true);
     expect(existsSync(path.join(home, "data", "catalog.db"))).toBe(true);
+    expect(existsSync(path.join(home, "desktop", "catalog.db"))).toBe(false);
     expect(settings(home).sidebar.dock).toBe("detached");
     expect(existsSync(path.join(home, ".correlate"))).toBe(false);
   });
@@ -303,3 +326,57 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     }
   }, 200_000);
 });
+
+describe.skipIf(!CODE || headless)(
+  "REQ-000137-sJpO9KMY: the projects the desktop app saved",
+  () => {
+    it("TEST-000430: shows them in VS Code, a Sump set up there needing Reconnect… and left active in the store", async () => {
+      const home = mkdtempSync(path.join(tmpdir(), "cvs-shared-"));
+      mkdirSync(path.join(home, "extensions"));
+      // The desktop app's store, as it saves it.
+      const desktop = new ProjectStore({ dir: path.join(home, "desktop") });
+      desktop.open();
+      const saved = desktop.create("Saved in Desktop");
+      desktop.addSump(saved.id, {
+        id: "cat-desktop",
+        label: "ops@box",
+        state: "active",
+        remote: { target: "ops@box", sshPort: 22, sumpPort: 8765 },
+        streams: [],
+        events: [],
+      });
+      desktop.save(saved.id);
+      // Open there, as the desktop app keeps it.
+      desktop.setSession({ ...desktop.session(), panels: [saved.id], selected: saved.id });
+      const app = await start(home);
+      try {
+        const page = await open(app);
+        const docker = await floatWith(app, page, "#dlg-docker-question[open]");
+        await docker.frame.getByRole("button", { name: "Never Use Docker Here" }).click();
+        const sidebar = await frameWith(page, "#action-bar .pn-toolbar");
+        // A first start's question for a project name, if any, is let go.
+        const named = sidebar.getByRole("textbox", { name: "New project name" });
+        if (
+          await named.waitFor({ timeout: 5_000 }).then(
+            () => true,
+            () => false,
+          )
+        )
+          await named.press("Escape");
+        const project = row(sidebar as unknown as Page, "Saved in Desktop");
+        await project.waitFor({ timeout: 30_000 });
+        await project.click();
+        const sump = sidebar.locator('[role="treeitem"][aria-label*="ops@box"]').first();
+        await expect
+          .poll(() => sump.getAttribute("aria-label"), { timeout: 30_000 })
+          .toMatch(/set up in the other correlate app: Reconnect… to use it here/);
+        const store = parseStore(readFileSync(path.join(home, "desktop", "store.yaml"), "utf8"));
+        expect(store.projects[0]?.sumps[0]).toMatchObject({ id: "cat-desktop", state: "active" });
+        expect(existsSync(path.join(home, "data", "store.yaml"))).toBe(false);
+      } finally {
+        await quit(app, home);
+        rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+      }
+    }, 200_000);
+  },
+);

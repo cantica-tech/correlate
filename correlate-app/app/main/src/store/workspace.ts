@@ -28,6 +28,7 @@ import {
   type StoreProject,
   type StoreSump,
   type StoreTab,
+  type SumpRemote,
   type Track,
   type Tracks,
 } from "./schema.js";
@@ -92,6 +93,12 @@ export interface PanelSump {
   events: PanelNamed[];
   /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
   remote?: { target: string; sshPort: number; sumpPort: number };
+  /**
+   * Set up by the other app sharing the store, and not reconnected here yet
+   * (REQ-000137-sJpO9KMY): shown as `needs-reconnect`, which it is not in
+   * the store, where the other app still uses it.
+   */
+  elsewhere?: true;
   /**
    * It answers as another Sump (br-PROJ-000008-sJpO9KMY): disabled, with
    * Revalidate and Use This Sump…; `problem` says why.
@@ -208,6 +215,17 @@ export interface WorkspaceDeps {
   windowSump?: () => string | null;
   /** A Sump's name, as the catalog has it. */
   sumpLabel?: (id: string) => string | undefined;
+  /**
+   * Whether this app's catalog has the Sump (REQ-000137-sJpO9KMY): in a store
+   * shared with another app, a Sump that app set up is this one's only once
+   * reconnected here. Every Sump is known when left out.
+   */
+  known?: (id: string) => boolean;
+  /**
+   * A remote Sump's address as the catalog has it, kept in the store so the
+   * other app sharing it can reconnect (REQ-000137-sJpO9KMY); never a key.
+   */
+  describe?: (id: string) => SumpRemote | undefined;
   exists?: (file: string) => boolean;
 }
 
@@ -409,7 +427,7 @@ export class Workspace {
       mode,
       why:
         mode === "read-only"
-          ? "Another correlate-app is using the project store: it is read-only here."
+          ? "Another correlate app is using the projects (the desktop app or the VS Code extension): they are read-only here until it closes."
           : mode === "unavailable"
             ? "The project store cannot be used: the status bar says why."
             : null,
@@ -718,6 +736,21 @@ export class Workspace {
   ): PanelSump {
     if (s.parent !== undefined) return this.childView(s);
     if (s.state === "orphaned") return this.orphanView(s);
+    if (this.elsewhere(s))
+      return {
+        id: s.id,
+        label: s.label,
+        state: "needs-reconnect",
+        selected,
+        live: null,
+        problem: null,
+        recording: false,
+        stale: true,
+        streams: s.streams.map((n) => ({ ...n })),
+        events: s.events.map((n) => ({ ...n })),
+        ...(s.remote ? { remote: { ...s.remote } } : {}),
+        elsewhere: true,
+      };
     // Its sub-Sumps' reports, by the stream each collects.
     const collectors = new Map<string, SumpShownState>();
     for (const c of siblings) {
@@ -912,7 +945,9 @@ export class Workspace {
       (id) =>
         this.store
           .get(id)
-          ?.sumps.filter((s) => s.parent === undefined && s.state !== "orphaned")
+          ?.sumps.filter(
+            (s) => s.parent === undefined && s.state !== "orphaned" && !this.elsewhere(s),
+          )
           .map((s) => s.id) ?? [],
     );
   }
@@ -1440,6 +1475,7 @@ export class Workspace {
       const sump = project.sumps.find((s) => s.id === id);
       if (sump?.parent !== undefined) continue;
       if (sump?.state === "needs-reconnect" || sump?.state === "orphaned") return { project, sump };
+      if (sump && this.elsewhere(sump)) return { project, sump };
     }
     // A sub-Sump just detached, in no project any more (FR-000339-sJpO9KMY).
     const detached = this.justDetached.get(id);
@@ -1482,6 +1518,58 @@ export class Workspace {
       }),
     );
     this.setSelectedSump(projectId, catalogId);
+  }
+
+  /**
+   * Whether `s` is a Sump the other app sharing the store set up and this
+   * one has not reconnected (REQ-000137-sJpO9KMY): active in the store, a
+   * top Sump, and not in this app's catalog.
+   */
+  elsewhere(s: StoreSump): boolean {
+    return (
+      s.state === "active" &&
+      s.parent === undefined &&
+      this.deps.known !== undefined &&
+      !this.deps.known(s.id)
+    );
+  }
+
+  /**
+   * Keep every remote top Sump's address in the store, as the catalog has
+   * it, so the other app sharing the store can reconnect to it
+   * (REQ-000137-sJpO9KMY); written only when one is missing or changed, and
+   * only when the store can change. Whether any was written.
+   */
+  recordRemotes(): boolean {
+    const describe = this.deps.describe;
+    if (!describe || this.store.mode !== "writable") return false;
+    let wrote = false;
+    for (const project of this.store.list()) {
+      const due = project.sumps.filter((s) => {
+        if (s.parent !== undefined || s.state !== "active") return false;
+        const address = describe(s.id);
+        return address !== undefined && JSON.stringify(address) !== JSON.stringify(s.remote);
+      });
+      if (due.length === 0) continue;
+      const ids = new Set(due.map((s) => s.id));
+      this.store.commitSumps(project.id, (sumps) =>
+        sumps.map((s) => {
+          const address = ids.has(s.id) ? describe(s.id) : undefined;
+          return address ? { ...s, remote: address } : s;
+        }),
+      );
+      wrote = true;
+    }
+    return wrote;
+  }
+
+  /**
+   * A Sump the other app set up, reconnected here under its own ID
+   * (REQ-000137-sJpO9KMY): the store is left as it is, the other app still
+   * using it; it becomes the project's selected Sump.
+   */
+  adoptedHere(projectId: string, id: string): void {
+    this.setSelectedSump(projectId, id);
   }
 
   /** The active tab's project's selected Sump. */

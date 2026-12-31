@@ -18,7 +18,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import {
   type EntryPlace,
   MetricFolders,
@@ -33,6 +33,7 @@ import {
   hierarchyProblem,
   type MigrationRecord,
   newId,
+  parseSession,
   parseStore,
   parseStoreVersioned,
   STORE_VERSION,
@@ -86,6 +87,12 @@ const DEFAULT_IO: StoreIo = { write: writeDurable };
 export interface StoreOptions {
   /** The data folder: `store.yaml`, `metrics/` and `pending-ops.json` are in it. */
   dir: string;
+  /**
+   * The app's own file for what is open (its tabs and panels), when the
+   * store is shared with another app (the VS Code extension and the desktop
+   * app): each keeps its own, and `store.yaml`'s session is left as it is.
+   */
+  sessionFile?: string;
   now?: () => Date;
   io?: StoreIo;
 }
@@ -109,9 +116,13 @@ export class ProjectStore {
   /** Unsaved content changes, per project ID. */
   private readonly working = new Map<string, StoreProject>();
   private modeValue: StoreMode = "writable";
+  /** `StoreOptions.sessionFile`, and what it holds (read at `open`). */
+  private readonly sessionFile: string | undefined;
+  private ownSession: StoreSession = emptyStore().session;
 
   constructor(options: StoreOptions) {
     this.file = path.join(options.dir, STORE_FILE);
+    this.sessionFile = options.sessionFile;
     this.metrics = new MetricFolders(path.join(options.dir, METRICS_DIR));
     this.pending = new PendingOps(path.join(options.dir, PENDING_FILE));
     this.now = options.now ?? (() => new Date());
@@ -134,7 +145,7 @@ export class ProjectStore {
     if (options.readOnly)
       problems.push({
         kind: "read-only",
-        text: "Another correlate-app is using the project store: it is open read-only here.",
+        text: "Another correlate app has the projects: they are read-only here until it closes.",
       });
     this.committed = emptyStore();
     this.lastText = null;
@@ -178,7 +189,23 @@ export class ProjectStore {
       problems.push(...this.replay());
       this.metrics.cleanPartials();
     }
+    this.ownSession = this.readOwnSession();
     return problems;
+  }
+
+  /**
+   * The app's own session file, read. None yet (its first start on the
+   * shared store) is what the other app has open, from `store.yaml`; an
+   * unreadable one is nothing open.
+   */
+  private readOwnSession(): StoreSession {
+    if (!this.sessionFile) return emptyStore().session;
+    if (!existsSync(this.sessionFile)) return clone(this.committed.session);
+    try {
+      return parseSession(parse(readFileSync(this.sessionFile, "utf8"), { maxAliasCount: 0 }));
+    } catch {
+      return emptyStore().session;
+    }
   }
 
   /** Every project, unsaved changes included, in the store's order. */
@@ -523,7 +550,16 @@ export class ProjectStore {
 
   /** What was open (the panels and the selection), as last kept. */
   session(): StoreSession {
-    return clone(this.committed.session);
+    if (!this.sessionFile) return clone(this.committed.session);
+    // Projects the other app removed meanwhile are no longer open here.
+    const known = new Set(this.committed.projects.map((p) => p.id));
+    const own = this.ownSession;
+    return clone({
+      ...own,
+      panels: own.panels.filter((id) => known.has(id)),
+      tabs: own.tabs.filter((t) => t.kind !== "project" || known.has(t.id)),
+      ...(own.selected && !known.has(own.selected) ? { selected: null } : {}),
+    });
   }
 
   /**
@@ -538,6 +574,13 @@ export class ProjectStore {
       active: session.active,
       ...(session.selected && known.has(session.selected) ? { selected: session.selected } : {}),
     };
+    if (this.sessionFile) {
+      // The app's own file: kept even while the shared store is read-only.
+      if (JSON.stringify(next) === JSON.stringify(this.ownSession)) return;
+      this.io.write(this.sessionFile, stringify(next, { lineWidth: 0 }));
+      this.ownSession = next;
+      return;
+    }
     if (this.modeValue !== "writable") {
       this.committed = { ...this.committed, session: next };
       return;

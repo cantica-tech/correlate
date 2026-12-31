@@ -571,6 +571,11 @@ export interface PanelSumpView {
   /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
   remote?: { target: string; sshPort: number; sumpPort: number };
   /**
+   * Set up by the other app sharing the projects, not reconnected here yet
+   * (REQ-000137-sJpO9KMY); shown as `needs-reconnect`.
+   */
+  elsewhere?: true;
+  /**
    * It answers as another Sump (br-PROJ-000008-sJpO9KMY): disabled, with
    * Revalidate and Use This Sump…; `problem` says why.
    */

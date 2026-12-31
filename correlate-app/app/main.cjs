@@ -567,7 +567,14 @@ app.whenReady().then(() => {
   // opened (read-only if another process has it), the `.correlator` projects
   // not migrated yet migrated once each, every problem and migration told in
   // the status bar; then the panels the sidebar shows, over it.
-  const storeDir = path.dirname(defaultSettingsPath(process.env));
+  // The app's own folder, and the project store's: the same, unless
+  // CORRELATE_STORE_DIR names a store shared with another app (the VS Code
+  // extension uses the desktop app's `~/.correlate`), which then keeps
+  // what it has open in a session file of its own.
+  const ownDir = path.dirname(defaultSettingsPath(process.env));
+  const storeDir = process.env.CORRELATE_STORE_DIR
+    ? path.resolve(process.env.CORRELATE_STORE_DIR)
+    : ownDir;
   const sumpLabel = (id) => {
     const entry = catalog?.get(id);
     return entry ? (entry.sshTarget ?? entry.name) : undefined;
@@ -575,7 +582,10 @@ app.whenReady().then(() => {
   const legacy = settings.part("projects");
   const projectStore = startStore({
     dataDir: storeDir,
-    defaultProject: path.join(storeDir, "default.correlator"),
+    ...(storeDir !== ownDir
+      ? { sessionFile: path.join(ownDir, "session.yaml"), mergeFrom: ownDir }
+      : {}),
+    defaultProject: path.join(ownDir, "default.correlator"),
     recent: Array.isArray(legacy?.recent) ? legacy.recent.filter((f) => typeof f === "string") : [],
     labelOf: sumpLabel,
     notify: (text) => notifications.add(text),
@@ -584,7 +594,7 @@ app.whenReady().then(() => {
   // Who answers at each Sump's address (br-PROJ-000008, FEAT-000078):
   // identities kept in sump-ids.yaml beside the store, checked on each
   // /health; a Sump answering as another one is shown disabled.
-  const identities = new IdentityCheck(new SumpIds(path.join(storeDir, SUMP_IDS_FILE)), {
+  const identities = new IdentityCheck(new SumpIds(path.join(ownDir, SUMP_IDS_FILE)), {
     changed: () => storeChanged?.(),
     notify: (text) => notifications.add(text),
   });
@@ -604,6 +614,17 @@ app.whenReady().then(() => {
           needsUpgrade: false,
         }
       : withState;
+  };
+  // A remote Sump's address as the catalog has it (an archive's, and the
+  // store's for the other app sharing it, REQ-000137); never a key.
+  const describeSump = (id) => {
+    const entry = catalog?.get(id);
+    if (entry?.kind !== "remote" || !entry.sshTarget) return undefined;
+    const target =
+      entry.sshTarget.includes("@") || !entry.user
+        ? entry.sshTarget
+        : `${entry.user}@${entry.sshTarget}`;
+    return { target, sshPort: entry.sshPort ?? 22, sumpPort: entry.sumpPort };
   };
   workspace = new Workspace(projectStore.store, {
     // A project is not deleted while a recording runs on one of its Sumps.
@@ -628,8 +649,36 @@ app.whenReady().then(() => {
       return id === null ? null : (activeSumps?.get(id) ?? null);
     },
     sumpLabel,
+    // A store shared with the other app (REQ-000137): its Sumps this app has
+    // no entry for need Reconnect… here; every remote Sump's address is kept.
+    known: (id) => !catalog || catalog.get(id) !== undefined,
+    describe: describeSump,
   });
-  storeChanged = () => broadcast(STORE_CHANGED_EVENT, workspace.view());
+  storeChanged = () => {
+    workspace.recordRemotes();
+    broadcast(STORE_CHANGED_EVENT, workspace.view());
+  };
+  workspace.recordRemotes();
+  // Read-only, another app has the projects (REQ-000137): what it changes is
+  // read again, and they are taken over once it lets go.
+  if (projectStore.store.mode === "read-only") {
+    const retry = setInterval(() => {
+      if (projectStore.store.mode !== "read-only") return clearInterval(retry);
+      if (projectStore.retake()) {
+        clearInterval(retry);
+        notifications.add(
+          "The other correlate app let go of the projects: they can be changed here again.",
+        );
+        workspace.recordRemotes();
+        storeChanged();
+        return;
+      }
+      const before = JSON.stringify(projectStore.store.list());
+      workspace.refresh();
+      if (JSON.stringify(projectStore.store.list()) !== before) storeChanged();
+    }, 10_000);
+    retry.unref?.();
+  }
   // The tabs of the last run (REQ-000080): those whose project or file is
   // gone left out, said once.
   for (const text of workspace.restoreTabs()) notifications.add(text);
@@ -761,7 +810,7 @@ app.whenReady().then(() => {
             sumpPort: remote.sumpPort,
             name: options.name,
           },
-          { keyPem: options.keyPem },
+          { keyPem: options.keyPem, ...(options.id ? { id: options.id } : {}) },
         ),
       label: (id) => catalog?.get(id)?.name,
       keyFile: (file) => readKeyFile(file),
@@ -836,15 +885,7 @@ app.whenReady().then(() => {
         : await dialog.showOpenDialog(options);
       return r.canceled ? null : (r.filePaths[0] ?? null);
     },
-    describeSump: (id) => {
-      const entry = catalog?.get(id);
-      if (entry?.kind !== "remote" || !entry.sshTarget) return undefined;
-      const target =
-        entry.sshTarget.includes("@") || !entry.user
-          ? entry.sshTarget
-          : `${entry.user}@${entry.sshTarget}`;
-      return { target, sshPort: entry.sshPort ?? 22, sumpPort: entry.sumpPort };
-    },
+    describeSump,
     // `.correlator` files the OS hands the app: migrated once each (br-PROJ-000003).
     migrate: (files) =>
       migrate(
@@ -1171,7 +1212,9 @@ app.whenReady().then(() => {
     isRetired: (id) => catalog?.get(id)?.retiredAt !== undefined,
     hostState: async (id) => {
       const entry = catalog?.get(id);
-      if (!entry) return "gone";
+      // In a store shared with the other app (REQ-000137), a Sump this app
+      // has no entry for may be that app's own uninstall: left to it.
+      if (!entry) return storeDir === ownDir ? "gone" : "unknown";
       // A sub-Sump: asked of its parent, never reached directly (FR-000322).
       if (entry.kind === "child")
         return childHostState(
@@ -1214,7 +1257,7 @@ app.whenReady().then(() => {
   // Sump templates (FEAT-000096): templates.yaml beside the store, for every
   // project; saved from a Sump and set up on a new one through its session.
   const templatesCtx = {
-    store: new TemplateStore(path.join(storeDir, TEMPLATES_FILE)),
+    store: new TemplateStore(path.join(ownDir, TEMPLATES_FILE)),
     call: remoteCtx.sumpCall,
     sumpOf: (id) => catalog?.get(id),
     notify: (text) => notifications.add(text),

@@ -11,13 +11,21 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { acquireLock, LOCK_FILE, type StoreLock } from "./lock.js";
+import { mergeLines, mergeOwnStore } from "./merge.js";
 import { type MigrationReport, migrate, reportLines } from "./migrate.js";
 import { ProjectStore, type StoreProblem } from "./store.js";
 
 /** What starting the store needs. */
 export interface StartStoreOptions {
-  /** The app's data folder (`~/.correlate`). */
+  /** The store's folder (`~/.correlate`, shared by the VS Code extension). */
   dataDir: string;
+  /** The app's own session file, when the store is shared (`StoreOptions.sessionFile`). */
+  sessionFile?: string;
+  /**
+   * The app's own folder, when the store is shared: a store it kept there
+   * before is brought in once, when the shared one is writable (`mergeOwnStore`).
+   */
+  mergeFrom?: string;
   /** `default.correlator`. */
   defaultProject: string;
   /** The Recent list's project files. */
@@ -38,6 +46,12 @@ export interface RunningStore {
   report: MigrationReport;
   /** Save what is unsaved and release the lock; the problem if saving failed. */
   close(): StoreProblem | null;
+  /**
+   * Opened read-only because another process held the lock (the other app
+   * sharing the store, REQ-000137-sJpO9KMY): take the lock if it is free
+   * now and open the store writable again. Whether it is writable now.
+   */
+  retake(): boolean;
 }
 
 /** Start the store; never throws, so the app starts even when the store cannot. */
@@ -50,7 +64,10 @@ export function startStore(options: StartStoreOptions): RunningStore {
   } catch (error) {
     options.notify(`The project store's lock could not be taken: ${(error as Error).message}`);
   }
-  const store = new ProjectStore({ dir: options.dataDir });
+  const store = new ProjectStore({
+    dir: options.dataDir,
+    ...(options.sessionFile ? { sessionFile: options.sessionFile } : {}),
+  });
   try {
     for (const problem of store.open({ readOnly: !lock.held })) options.notify(problem.text);
   } catch (error) {
@@ -64,15 +81,38 @@ export function startStore(options: StartStoreOptions): RunningStore {
     Object.assign(report, migrate(store, sources, { labelOf: options.labelOf }));
     for (const line of reportLines(report)) options.notify(line);
   }
+  const merge = () => {
+    if (!options.mergeFrom || store.mode !== "writable") return;
+    for (const line of mergeLines(mergeOwnStore(store, options.mergeFrom))) options.notify(line);
+  };
+  merge();
   options.log?.(`project store: ${store.file}, ${store.mode}, ${store.list().length} project(s)`);
-  return {
+  const running: RunningStore = {
     store,
     lock,
     report,
     close: () => {
       const problem = store.flush();
-      lock.release();
+      running.lock.release();
       return problem;
     },
+    retake: () => {
+      if (running.lock.held) return true;
+      if (store.mode !== "read-only") return false;
+      let taken: StoreLock;
+      try {
+        taken = acquireLock(path.join(options.dataDir, LOCK_FILE));
+      } catch {
+        return false;
+      }
+      if (!taken.held) return false;
+      running.lock = taken;
+      for (const problem of store.open({ readOnly: false })) options.notify(problem.text);
+      merge();
+      // `open` changed the mode, which the check above narrowed.
+      const mode: string = store.mode;
+      return mode === "writable";
+    },
   };
+  return running;
 }

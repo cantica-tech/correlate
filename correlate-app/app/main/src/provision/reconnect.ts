@@ -155,11 +155,16 @@ export async function reconnectRemote(
     joining?: boolean;
     /** A private Sump's access key: joined through its `POST /join` (FR-000377-sJpO9KMY). */
     accessKey?: string;
+    /**
+     * The catalog ID to record it under: the one the project store already
+     * has, for a Sump the other app sharing the store set up (REQ-000137-sJpO9KMY).
+     */
+    id?: string;
   } = {},
 ): Promise<ReconnectResult> {
   const doing = options.joining || options.accessKey ? "joining" : "reconnecting";
   const log = ctx.logger ?? console;
-  const id = randomUUID();
+  const id = options.id ?? randomUUID();
   const sshKeyId = options.keyPem ? sshKeyIdFor(id) : "identity";
   const host = hostPart(details.sshTarget);
   const at = details.sshTarget.lastIndexOf("@");
