@@ -7,7 +7,7 @@
  * what the app tells its owner, and calls its owner's callbacks through here.
  * Closing the window is the dialog's Escape: the owner is told.
  */
-import type { FromOwner, FromPage, Reply, Send, ToBackend, ToPage } from "./protocol.js";
+import type { FloatSize, FromOwner, FromPage, Reply, Send, ToBackend, ToPage } from "./protocol.js";
 import type { Surface } from "./surface.js";
 
 /** The first call number of the floating pages: far above any of a window's own. */
@@ -17,6 +17,9 @@ export const CALLS_EACH = 1_000_000;
 
 /** The channels of a page's own tasks, never a floating dialog's (`surface.ts`). */
 const TASKS: readonly string[] = ["sidebar:run", "sidebar:ask"];
+
+/** A page's word that it opened a dialog. */
+type FloatMessage = Extract<FromOwner, { t: "float" }>;
 
 /** A floating dialog's window, as VS Code gives it. */
 export interface FloatWindow {
@@ -54,8 +57,8 @@ export class Floats {
   private count = 0;
 
   constructor(
-    /** Open a window for a floating dialog whose calls start at `calls`. */
-    private readonly open: (calls: number, events: FloatEvents) => FloatWindow,
+    /** Open a window of `size` for a floating dialog whose calls start at `calls`. */
+    private readonly open: (calls: number, events: FloatEvents, size?: FloatSize) => FloatWindow,
     private readonly toBackend: (message: ToBackend) => void,
   ) {}
 
@@ -65,7 +68,7 @@ export class Floats {
     const f = this.floats.get(message.session);
     switch (message.t) {
       case "float":
-        if (!f) this.start(owner, message.session, message.name, message.props);
+        if (!f) this.start(owner, message);
         else if (f.owner === owner) {
           f.name = message.name;
           f.props = message.props;
@@ -85,18 +88,19 @@ export class Floats {
     return true;
   }
 
-  private start(owner: Surface, session: string, name: string, props: unknown): void {
+  private start(owner: Surface, { session, name, props, size }: FloatMessage): void {
     const base = FLOAT_CALLS + ++this.count * CALLS_EACH;
     const f = { session, owner, name, props, base, loads: 0, closing: false } as Float;
     this.floats.set(session, f);
-    f.window = this.open(base, {
+    const events: FloatEvents = {
       message: (message) => this.fromFloating(f, message),
       closed: () => {
         if (f.closing || this.floats.get(session) !== f) return;
         this.floats.delete(session);
         f.owner.toPage({ t: "dismissed", session });
       },
-    });
+    };
+    f.window = this.open(base, events, size);
   }
 
   /** From a floating dialog's page. */

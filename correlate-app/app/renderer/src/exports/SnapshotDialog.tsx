@@ -257,4 +257,5 @@ function SliceView({ slice, headed }: { slice: Snapshot["slices"][number]; heade
 export const SnapshotDialog = floating("SnapshotDialog", SnapshotDialogShown, {
   open: (p) => p.at !== null,
   dismiss: (p) => p.onClose(),
+  size: { width: 760, height: 600 },
 });

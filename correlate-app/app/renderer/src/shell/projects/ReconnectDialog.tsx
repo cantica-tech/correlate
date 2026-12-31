@@ -174,4 +174,5 @@ function ReconnectDialogShown({ bridge, sump, onClose, say }: ReconnectDialogPro
 export const ReconnectDialog = floating("ReconnectDialog", ReconnectDialogShown, {
   open: (p) => p.sump !== null,
   dismiss: (p) => p.onClose(),
+  size: { width: 620, height: 560 },
 });

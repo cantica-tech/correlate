@@ -381,4 +381,5 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
 export const StreamsDialog = floating("StreamsDialog", StreamsDialogShown, {
   open: (p) => p.mode !== null,
   dismiss: (p) => p.onClose(),
+  size: { width: 640, height: 620 },
 });

@@ -17,14 +17,16 @@ function setup() {
   const windows: {
     calls: number;
     events: FloatEvents;
+    size?: { width: number; height: number };
     post: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn>;
     title?: string;
   }[] = [];
-  const floats = new Floats((calls, events) => {
+  const floats = new Floats((calls, events, size) => {
     const w = {
       calls,
       events,
+      size,
       post: vi.fn(),
       close: vi.fn(),
       title: undefined as string | undefined,
@@ -95,6 +97,14 @@ describe("TEST-000423-sJpO9KMY: floating dialogs in the extension", () => {
     expect(windows[0].post).not.toHaveBeenCalledWith(
       expect.objectContaining({ channel: "sidebar:run" }),
     );
+  });
+
+  it("TEST-000431-sJpO9KMY: opens the window at the size the page gives", () => {
+    const { floats, owner, windows } = setup();
+    const size = { width: 640, height: 480 };
+    floats.fromOwner(owner, { t: "float", session: "a", name: "D", props: {}, size });
+    floats.fromOwner(owner, { t: "float", session: "b", name: "D", props: {} });
+    expect(windows.map((w) => w.size)).toEqual([size, undefined]);
   });
 
   it("relays calls between the dialog and its page", () => {

@@ -2226,6 +2226,32 @@ dialog h2 {
 .floating-page dialog::backdrop {
   background: transparent;
 }
+/* That window is the dialog (REQ-000138-sJpO9KMY): the dialog fills it,
+   with no frame of its own, and scrolls with its buttons in reach. A question
+   it asks in turn stays a modal over it. */
+.floating-page #root > dialog:first-of-type {
+  box-sizing: border-box;
+  width: 100vw;
+  min-width: 0;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.floating-page #root > dialog:first-of-type > .dlg-actions:last-child,
+.floating-page #root > dialog:first-of-type > form > .dlg-actions:last-child {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0;
+  background: var(--surface-1);
+}
+.floating-page .mac-settings {
+  height: 100vh;
+  max-height: none;
+}
 .floating-shade {
   position: fixed;
   inset: 0;

@@ -169,4 +169,5 @@ function PromoteDialogShown({ bridge, open, onClose, onPromoted }: PromoteDialog
 export const PromoteDialog = floating("PromoteDialog", PromoteDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
+  size: { width: 620, height: 520 },
 });

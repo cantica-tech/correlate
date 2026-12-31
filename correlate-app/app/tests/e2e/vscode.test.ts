@@ -259,6 +259,16 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
       BrowserWindow.getAllWindows().map((w) => w.isAlwaysOnTop()),
     );
     expect(onTop.filter(Boolean)).toHaveLength(1);
+    // TEST-000431 (REQ-000138): the window is the dialog: its size, filled by
+    // it, and nothing else open in it.
+    const size = await (await app.browserWindow(again.window)).evaluate((w) => w.getBounds());
+    expect(size).toMatchObject({ width: 760, height: 640 });
+    const beside = await again.frame.locator("#dlg-preferences").evaluate((dialog) => {
+      const box = dialog.getBoundingClientRect();
+      return [box.x, box.y, innerWidth - box.width, innerHeight - box.height];
+    });
+    expect(beside).toEqual([0, 0, 0, 0]);
+    expect(await page.locator(".tab", { hasText: "correlate-dialog" }).count()).toBe(0);
     expect(await page.evaluate(() => document.querySelector(".part.statusbar") !== null)).toBe(
       true,
     );

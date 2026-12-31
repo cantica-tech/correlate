@@ -18,7 +18,7 @@ you close it. **correlate: Restart** stops correlate and starts it again.
 
 - **Settings** are in correlate's own Preferences, on the sidebar's toolbar.
   VS Code's settings have none for correlate.
-- **Dialogs open in windows of their own**, compact (no tabs) and kept on
+- **Dialogs open in windows of their own**, sized to the dialog and kept on
   top, which you can move anywhere. Closing one cancels it, as Escape does.
 - **Its projects are the desktop app's.** It opens the projects the
   correlate desktop app saved, in `~/.correlate`, one app at a time: while

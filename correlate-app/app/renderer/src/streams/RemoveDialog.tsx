@@ -129,4 +129,5 @@ function RemoveDialogShown({ bridge, open, onClose, onRemoved, stream }: RemoveD
 export const RemoveDialog = floating("RemoveDialog", RemoveDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
+  size: { width: 600, height: 400 },
 });

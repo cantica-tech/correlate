@@ -18,7 +18,7 @@ import {
 } from "react";
 import { AbandonContext, type ConfirmAbandon, needsAsking } from "../recording/abandonContext.js";
 import type { ShellBridge } from "../shell/bridge.js";
-import type { HostMessage } from "../shell/host.js";
+import type { FloatSize, HostMessage } from "../shell/host.js";
 import { type VaultGateApi, VaultGateContext } from "../shell/vaultGate.js";
 import { NotCarried, Relay, type RelayMessage } from "./relay.js";
 
@@ -28,6 +28,24 @@ export interface FloatingWays<P> {
   open(props: P): boolean;
   /** What closing its window does: what its Escape does. */
   dismiss(props: P): void;
+  /** How big its window opens, in CSS pixels; `FLOAT_SIZE` when not given. */
+  size?: FloatSize;
+}
+
+/** The window of a dialog that gives no size of its own: a question and its buttons. */
+export const FLOAT_SIZE: FloatSize = { width: 560, height: 340 };
+/** What the screen keeps beside a floating window, in CSS pixels. */
+const SCREEN_MARGIN = 40;
+
+/** `size`, no bigger than the screen has room for; a dialog longer than that scrolls. */
+export function fitScreen(
+  size: FloatSize,
+  room: { availWidth: number; availHeight: number },
+): FloatSize {
+  // A page without a screen (jsdom) says 0: the size stays as it is.
+  const fit = (wanted: number, there: number) =>
+    there > SCREEN_MARGIN ? Math.min(wanted, there - SCREEN_MARGIN) : wanted;
+  return { width: fit(size.width, room.availWidth), height: fit(size.height, room.availHeight) };
 }
 
 /** Every floating dialog, by name: what the floating window renders. */
@@ -126,7 +144,8 @@ function FloatOut<P extends object>({
       else if (message.t === "reset") relay.reset();
       else if (message.t === "dismissed") ways.dismiss(latest.current);
     });
-    h.post({ t: "float", session: id, name, props: JSON.parse(sent) });
+    const size = fitScreen(ways.size ?? FLOAT_SIZE, window.screen);
+    h.post({ t: "float", session: id, name, props: JSON.parse(sent), size });
     return () => {
       sessions.delete(id);
       session.current = null;

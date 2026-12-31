@@ -7,10 +7,16 @@
 
 import type { RelayMessage } from "../floating/relay.js";
 
+/** The size of a floating dialog's window, in CSS pixels (REQ-000138-sJpO9KMY). */
+export interface FloatSize {
+  width: number;
+  height: number;
+}
+
 /**
  * What a page and the extension say about floating dialogs
  * (REQ-000134-sJpO9KMY, `floating/floating.tsx`). A page that opens a dialog
- * sends `float` (again as its props change), `unfloat` when it closes and
+ * sends `float` (with its window's size the first time, and again as its props change), `unfloat` when it closes and
  * `raise` to bring it forward, and hears `dismissed` when its window was
  * closed and `reset` when that window's page started again. The floating
  * window's page sends `floating` when it is ready and `title`, and hears
@@ -18,7 +24,7 @@ import type { RelayMessage } from "../floating/relay.js";
  * the extension, without it between the extension and the floating page.
  */
 export type HostMessage =
-  | { t: "float"; session: string; name: string; props: unknown }
+  | { t: "float"; session: string; name: string; props: unknown; size?: FloatSize }
   | { t: "unfloat"; session: string }
   | { t: "raise"; session: string }
   | { t: "dismissed"; session: string }

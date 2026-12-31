@@ -90,4 +90,5 @@ function RecoveryDialogShown({
 export const RecoveryDialog = floating("RecoveryDialog", RecoveryDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onLater(),
+  size: { width: 600, height: 440 },
 });

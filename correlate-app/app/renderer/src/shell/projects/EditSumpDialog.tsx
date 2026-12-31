@@ -133,4 +133,5 @@ function EditSumpDialogShown({ bridge, sump, onClose, say, onChanged }: EditSump
 export const EditSumpDialog = floating("EditSumpDialog", EditSumpDialogShown, {
   open: (p) => p.sump !== null,
   dismiss: (p) => p.onClose(),
+  size: { width: 600, height: 460 },
 });

@@ -159,4 +159,5 @@ function EventListDialogShown(props: EventListDialogProps) {
 export const EventListDialog = floating("EventListDialog", EventListDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
+  size: { width: 640, height: 480 },
 });

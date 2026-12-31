@@ -416,4 +416,5 @@ function PreferencesDialogShown(props: PreferencesDialogProps) {
 export const PreferencesDialog = floating("PreferencesDialog", PreferencesDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
+  size: { width: 760, height: 640 },
 });

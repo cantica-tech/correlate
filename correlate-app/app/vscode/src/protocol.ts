@@ -16,13 +16,19 @@ export type PageView = ViewName | "dialog";
  */
 export type RelayMessage = { k: "call" | "return"; call: number; [more: string]: unknown };
 
+/** How big a floating dialog's window opens, in CSS pixels (REQ-000138-sJpO9KMY). */
+export interface FloatSize {
+  width: number;
+  height: number;
+}
+
 /**
  * What a page says about the dialogs it floats (REQ-000134-sJpO9KMY,
  * `renderer/src/floating/floating.tsx`): open or change one (`float`), close
  * it (`unfloat`), bring it forward (`raise`), or call into it (`relay`).
  */
 export type FromOwner =
-  | { t: "float"; session: string; name: string; props: unknown }
+  | { t: "float"; session: string; name: string; props: unknown; size?: FloatSize }
   | { t: "unfloat"; session: string }
   | { t: "raise"; session: string }
   | { t: "relay"; session: string; message: RelayMessage };
