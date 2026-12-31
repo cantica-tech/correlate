@@ -7,7 +7,7 @@
  */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { IS_MAC } from "../../menubar/MenuBar.js";
 import type { ShellBridge } from "../bridge.js";
 import { Shell } from "../Shell.js";
@@ -90,12 +90,24 @@ async function shown(dock: "left" | "detached", given: Given = {}) {
   return { host, action, onAsk };
 }
 
+/**
+ * The first drawing of the whole window costs seconds on a busy computer, the
+ * next ones little: paid here, so that no test's own limit has to hold it.
+ */
+beforeAll(async () => {
+  await shown("left");
+  end();
+  end = () => {};
+}, 60_000);
+
 describe("BUG-000122-sJpO9KMY: the main window with the sidebar elsewhere", () => {
-  it("has the sidebar, which answers the File menu, only when it is docked", async () => {
+  it("has the sidebar, which answers the File menu, when it is docked", async () => {
     const docked = await shown("left");
     expect(docked.host.querySelector("#action-bar")).not.toBeNull();
     expect(docked.onAsk).toHaveBeenCalled();
-    end();
+  });
+
+  it("has no sidebar, and nothing answering the File menu, when it is detached", async () => {
     const detached = await shown("detached");
     expect(detached.host.querySelector("#main-content")).not.toBeNull();
     expect(detached.host.querySelector("#action-bar")).toBeNull();
