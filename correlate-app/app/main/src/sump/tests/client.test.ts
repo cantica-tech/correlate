@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { download, request, stream, sumpUrl } from "../client.js";
 import {
   REQUEST_TIMEOUT_MS,
@@ -8,7 +8,7 @@ import {
   SumpTimeoutError,
 } from "../errors.js";
 import type { SumpEvent } from "../sse.js";
-import { neverAnswers, serve, since, stallsAfterFirstChunk, type TestServer } from "./servers.js";
+import { neverAnswers, serve, stallsAfterFirstChunk, type TestServer } from "./servers.js";
 
 // br-CONN-000005-sJpO9KMY, br-CONN-000009-sJpO9KMY (REQ-000007-sJpO9KMY
 // Requirement 2): every Sump call is time-bounded.
@@ -17,6 +17,7 @@ const quiet = { warn: () => {} };
 let server: TestServer | undefined;
 
 afterEach(async () => {
+  vi.useRealTimers();
   await server?.close();
   server = undefined;
 });
@@ -49,10 +50,18 @@ describe("br-CONN-000005-sJpO9KMY: request", () => {
   it("fails with a total timeout naming the Sump, the call and the limit", async () => {
     server = await serve(neverAnswers);
     const { lines, logger } = recorder();
-    const start = performance.now();
-    const error = await request(server.sump, "GET", "/health", { timeoutMs: 100, logger }).catch(
+    // The test's own clock, so that a slow machine changes nothing: the call
+    // fails at the limit it was given, not before it, nor at the default one.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const failed = request(server.sump, "GET", "/health", { timeoutMs: 100, logger }).catch(
       (e: unknown) => e,
     );
+    vi.advanceTimersByTime(99);
+    expect(lines).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(lines).toHaveLength(1);
+    vi.useRealTimers();
+    const error = await failed;
     expect(error).toBeInstanceOf(SumpTimeoutError);
     expect(error).toMatchObject({
       sump: "test",
@@ -61,7 +70,6 @@ describe("br-CONN-000005-sJpO9KMY: request", () => {
       limit: "total",
       limitMs: 100,
     });
-    expect(since(start)).toBeLessThan(2_000);
     expect(lines).toEqual([(error as Error).message]);
   });
 

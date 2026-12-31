@@ -43,8 +43,3 @@ export function stallsAfterFirstChunk(contentType: string, first: string): Reque
     res.write(first);
   };
 }
-
-/** Milliseconds since `start`. */
-export function since(start: number): number {
-  return performance.now() - start;
-}
