@@ -64,7 +64,15 @@ async function main() {
   ]);
   for (const name of ["bundle.js", "bundle.css"])
     copyFileSync(path.join(ROOT, "renderer/dist", name), path.join(OUT, "page", name));
-  copyFileSync(path.join(SOURCE, "media/activity.svg"), path.join(OUT, "activity.svg"));
+  // The activity bar's icon is the app's own correlator icon, framed to its
+  // drawing so that it fills the button as VS Code's own icons do.
+  const correlator = readFileSync(path.join(ROOT, "renderer/src/icons/correlator.svg"), "utf8");
+  if (!correlator.includes('viewBox="0 0 64 64"'))
+    throw new Error("correlator.svg's viewBox changed: frame the activity bar icon again");
+  writeFileSync(
+    path.join(OUT, "activity.svg"),
+    correlator.replace('viewBox="0 0 64 64"', 'viewBox="12 10.5 42 42"'),
+  );
   copyFileSync(path.join(ROOT, "resources/icon.png"), path.join(OUT, "icon.png"));
   copyFileSync(path.join(SOURCE, "README.md"), path.join(OUT, "README.md"));
   // The license and its notice go with the extension.
