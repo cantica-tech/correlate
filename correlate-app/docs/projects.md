@@ -1,8 +1,9 @@
 # Projects, Sumps and metrics
 
-This guide is for people who use correlate-app. It explains how the sidebar
-organizes your work: projects, their Log Sumps, their metric files, and the
-tabs that show them.
+This guide is for people who use correlate, the desktop app or the VS Code
+extension. It explains how the sidebar organizes your work: projects, their
+Log Sumps, their metric files, and the tabs that show them. Where the
+extension differs, an "In VS Code" note says so.
 
 ## Projects
 
@@ -73,6 +74,10 @@ deployer.
 - Its deployer cannot leave a kept Sump. Turn Keep on Host off first.
 
 ## Updates and Sump upgrades
+
+In VS Code, VS Code updates the extension: there is no **Update to** and no
+Check for Updates…. Reload the window to run the new version. Sumps are
+upgraded as below.
 
 The app checks for a newer published release when it starts, then once a
 day. **Help > Check for Updates…** checks whenever you like. A draft
@@ -154,6 +159,9 @@ Projects and metric files open in tabs above the view.
   but does not poll its Sump.
 - Your tabs and the active one come back the next time you start the app.
 
+In VS Code these tabs are inside correlate's editor tab. Ctrl+Tab and Ctrl+W
+are VS Code's own there and act on its editors.
+
 ### Recording
 
 The app records one thing at a time. The recording items (File > Start,
@@ -174,9 +182,9 @@ Pause and Stop Recording, and the chart's ⏺ ⏸ ⏹) act on the active tab:
 
 1. **Project**: its name, checked as New Project checks it.
 1. **Log Sump**: install one on a host over SSH, install one on this
-   computer (not offered when Docker is not used here), or join one running
-   on a host. A Sump template can fill the ports, the image, the data
-   streams and the events.
+   computer (offered only when Docker may be used here and answers; the page
+   says why otherwise), or join one running on a host. A Sump template can
+   fill the ports, the image, the data streams and the events.
 1. **Data streams**: what the Sump's own stream follows, and the streams to
    add, over SSH or from a log-sump, with the containers each follows.
 1. **Events**: those a template or a script brings. Add more with New

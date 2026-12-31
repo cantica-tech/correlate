@@ -309,6 +309,37 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
       .toContainEqual(expect.objectContaining({ text: "Saved Shop." }));
   }, 60_000);
 
+  it("TEST-000436, TEST-000437: the version is in the sidebar's title; About and Help open from the Command Palette", async () => {
+    const { version } = JSON.parse(readFileSync(path.join(APP, "package.json"), "utf8"));
+    await expect
+      .poll(() => page.locator(".part.sidebar .title-label").textContent(), { timeout: 15_000 })
+      .toContain(`Projects (${version})`);
+    const run = async (command: string) => {
+      await page.keyboard.press("F1");
+      await page.locator(".quick-input-widget input").first().fill(`>correlate: ${command}`);
+      await page.keyboard.press("Enter");
+    };
+    // The app's own About. A modal message is the system's: answered here as OK.
+    await app.evaluate(({ dialog }) => {
+      const asked: string[] = [];
+      Object.assign(globalThis, { asked });
+      dialog.showMessageBox = (async (...args: unknown[]) => {
+        asked.push(JSON.stringify(args[args.length - 1]));
+        return { response: 0, checkboxChecked: false };
+      }) as never;
+    });
+    await run("About");
+    await expect
+      .poll(() => app.evaluate(() => (globalThis as { asked?: string[] }).asked?.join()), {
+        timeout: 15_000,
+      })
+      .toContain(`Version ${version}`);
+    await run("Help");
+    const start = await frameWith(page, "h1#getting-started");
+    await start.locator('a[href*="projects.md"]').first().click();
+    await frameWith(page, "h1#projects-sumps-and-metrics");
+  }, 90_000);
+
   it("TEST-000417: Restart stops the app and starts it again, its projects as they were", async () => {
     const log = () => readdirSync(path.join(home, "data", "logs")).length;
     const before = log();

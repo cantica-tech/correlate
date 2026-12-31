@@ -1,0 +1,43 @@
+# Getting started
+
+correlate shows your containers' telemetry and your services' logs on one
+shared, clickable timeline. It runs as a desktop app, correlate-app, and as
+an extension of VS Code. This guide is for both.
+
+## Start
+
+1. On the first start, answer whether correlate may use Docker on this
+   computer. You can change the answer later in Preferences > Settings.
+1. Create a project with the first button of the sidebar's toolbar.
+1. Choose **New Log Sump…** on the project's menu. A Log Sump collects the logs
+   and telemetry of the containers on its host, which you reach over SSH.
+1. Open the project with a double click. Its charts and logs follow live.
+
+**File > Setup Wizard…** does all of this in one dialog, page by page.
+
+## The guides
+
+- [Projects, Sumps and metrics](projects.md): projects, Log Sumps, metric
+  files, tabs, recording, the setup wizard, import and export, and updates.
+- [The project store](store-recovery.md): where your data is, how to back it
+  up, what each message about it means, and how to go back to an earlier
+  release.
+
+## Which version you have
+
+The version is at the foot of the left column in Preferences. Click it, or
+choose **Help > About correlate-app**, for the build, its commit and your
+Sump's version. **Copy** there puts them on the clipboard for a bug report.
+
+## In VS Code
+
+- The version that runs is in the sidebar's title. After an update it
+  stays the old one until you reload the window.
+- **correlate: Help** and **correlate: About** are in the Command Palette and
+  on the sidebar's **…** menu.
+- **correlate: Open** opens the editor tab again after you close it, and
+  **correlate: Restart** stops correlate and starts it again.
+- Dialogs open in windows of their own.
+- Of the Ctrl and ⌘ shortcuts these guides name, only Save Project's (Ctrl+S,
+  ⌘S on macOS) works: VS Code has the others.
+- VS Code updates the extension, so there is no Check for Updates….

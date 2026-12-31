@@ -18,11 +18,17 @@ import { Surface } from "./surface.js";
 import { openWindow, PLACEHOLDER, settle, type Workbench } from "./window.js";
 
 const VIEW = "correlate.sidebar";
+/** The view's name, as in `package.json`. */
+const VIEW_NAME = "Projects";
 const PANEL = "correlate.main";
 /** A floating dialog's editor (REQ-000134-sJpO9KMY). */
 const DIALOG = "correlate.dialog";
 /** Where the vault's key is in VS Code's secret storage. */
 const VAULT_KEY = "vaultKey";
+/** The guide help opens on, in the extension's `help` folder (REQ-000140-sJpO9KMY). */
+const HELP = "help.md";
+/** The number of the extension's own calls to the app: no page has it, so no page takes the reply. */
+const OWN_CALL = -1;
 /** How long, and how often, to wait for a window being reloaded to let go, in ms. */
 const TAKE_MS = 6_000;
 const TAKE_EVERY_MS = 250;
@@ -81,6 +87,11 @@ class Correlate {
     return new Surface(view, (message) => this.backend?.send(message), reveal);
   }
 
+  /** The version of the extension that runs. */
+  private get version(): string {
+    return String(this.context.extension.packageJSON.version);
+  }
+
   /** A file of the extension. */
   private file(...parts: string[]): vscode.Uri {
     return vscode.Uri.joinPath(this.context.extensionUri, ...parts);
@@ -89,6 +100,10 @@ class Correlate {
   /** VS Code opened the side bar's view. */
   openView(view: vscode.WebviewView): void {
     this.view = view;
+    // The version that runs, which an update leaves as it was until VS Code
+    // reloads. In the title: VS Code hides a view's description while the view
+    // is alone in the side bar, as this one is.
+    view.title = `${VIEW_NAME} (${this.version})`;
     view.onDidDispose(() => {
       if (this.view !== view) return;
       this.view = undefined;
@@ -127,6 +142,7 @@ class Correlate {
   private listen(webview: vscode.Webview, surface: Surface): void {
     webview.onDidReceiveMessage((message: FromPage) => {
       if (message.t === "start") void this.start();
+      else if (message.t === "help") void this.showHelp();
       else if (!this.floats.fromOwner(surface, message)) surface.fromPage(message);
     });
   }
@@ -256,10 +272,9 @@ class Correlate {
     const key = await this.vaultKey();
     if (this.disposed) return this.letGo();
     const root = this.context.extensionUri.fsPath;
-    const version = String(this.context.extension.packageJSON.version);
     this.backend = new Backend({
       file: this.file("main.cjs").fsPath,
-      env: appEnv(dir, version, root),
+      env: appEnv(dir, this.version, root),
       key,
       onMessage: (message) => this.fromBackend(message),
       onOutput: (text) => this.output.append(text),
@@ -338,6 +353,36 @@ class Correlate {
     });
   }
 
+  /**
+   * The app's About (REQ-000140-sJpO9KMY), started for it if needed: its
+   * version, build and Sump. When it cannot run here, the version alone.
+   */
+  async about(): Promise<void> {
+    await this.start();
+    if (this.backend)
+      this.main.fromPage({
+        t: "invoke",
+        call: OWN_CALL,
+        channel: "menu:action",
+        args: ["about"],
+      });
+    else void vscode.window.showInformationMessage(`correlate ${this.version}`);
+  }
+
+  /**
+   * The guides (REQ-000140-sJpO9KMY), in VS Code's Markdown preview, whose
+   * links lead from one to the next; as text where the preview is turned off.
+   */
+  async showHelp(): Promise<void> {
+    const guide = this.file("help", HELP);
+    try {
+      await vscode.commands.executeCommand("markdown.showPreview", guide);
+    } catch (error) {
+      this.output.appendLine(`correlate could not preview its help: ${error}`);
+      await vscode.window.showTextDocument(guide);
+    }
+  }
+
   /** Let another window have correlate. */
   private letGo(): void {
     this.taken?.release();
@@ -378,6 +423,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("correlate.open", () => here.showPanel()),
     vscode.commands.registerCommand("correlate.restart", () => here.restart()),
+    vscode.commands.registerCommand("correlate.help", () => here.showHelp()),
+    vscode.commands.registerCommand("correlate.about", () => here.about()),
   );
 }
 

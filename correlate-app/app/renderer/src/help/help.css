@@ -1,0 +1,86 @@
+/*
+ * The help window's pages (REQ-000140-sJpO9KMY, build/build-help.js): the
+ * guides as text, with the app's design tokens (br-STYLE-000001-sJpO9KMY),
+ * light or dark as the app is.
+ */
+@import "../theme/tokens.css";
+
+body {
+  display: flex;
+  margin: 0;
+  background: var(--page);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.55;
+}
+nav {
+  position: sticky;
+  top: 0;
+  box-sizing: border-box;
+  flex: 0 0 200px;
+  height: 100vh;
+  padding: 16px 8px;
+  overflow-y: auto;
+  background: var(--surface-2);
+  border-right: 1px solid var(--border);
+}
+nav ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+nav a {
+  display: block;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+nav a:hover {
+  background: var(--surface-3);
+}
+nav a[aria-current="page"] {
+  font-weight: 600;
+  background: var(--surface-3);
+}
+main {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 720px;
+  padding: 8px 32px 48px;
+}
+h1 {
+  font-size: 24px;
+}
+h2 {
+  margin-top: 32px;
+  font-size: 18px;
+}
+h3 {
+  margin-top: 24px;
+  font-size: 15px;
+}
+main a {
+  color: var(--accent);
+}
+code {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+pre {
+  padding: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+pre code {
+  padding: 0;
+  background: none;
+}
+li {
+  margin: 4px 0;
+}

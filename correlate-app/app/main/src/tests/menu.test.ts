@@ -48,6 +48,7 @@ function fakes() {
     relaunch: record("relaunch"),
     exit: (code) => void done.push(`exit ${code}`),
     showAboutPanel: record("about"),
+    showHelp: record("help"),
   };
   return { done, window, app };
 }
@@ -75,6 +76,7 @@ describe("REQ-000023-sJpO9KMY: the menu's actions", () => {
       "exit 0",
       "quit",
       "about",
+      "help",
     ]);
   });
 
@@ -131,6 +133,18 @@ describe("REQ-000023-sJpO9KMY: the native menu", () => {
       "paste",
       "selectAll",
     ]);
+  });
+
+  it("TEST-000436-sJpO9KMY: has a Help menu that opens the guides, on macOS", () => {
+    let shown = 0;
+    const menu = nativeMenuTemplate("darwin", "correlate-app", undefined, () => {
+      shown++;
+    });
+    const help = menu?.[2];
+    expect(help?.role).toBe("help");
+    expect(help?.submenu?.map((i) => i.label)).toEqual(["correlate-app Help"]);
+    help?.submenu?.[0]?.click?.();
+    expect(shown).toBe(1);
   });
 
   it.each(["win32", "linux"])("is none on %s, as cttc", (platform) => {

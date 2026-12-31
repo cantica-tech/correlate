@@ -188,6 +188,7 @@ export const MENUS: readonly Menu[] = [
     id: "help",
     label: "Help",
     items: [
+      { action: "help", label: "correlate-app Help" },
       { action: "about", label: "About correlate-app" },
       { action: "check-updates", label: "Check for Updates…" },
       "separator",

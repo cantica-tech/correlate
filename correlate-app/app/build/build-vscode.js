@@ -13,6 +13,7 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "no
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { copyGuides } from "./build-help.js";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SOURCE = path.join(ROOT, "vscode");
@@ -75,6 +76,8 @@ async function main() {
   );
   copyFileSync(path.join(ROOT, "resources/icon.png"), path.join(OUT, "icon.png"));
   copyFileSync(path.join(SOURCE, "README.md"), path.join(OUT, "README.md"));
+  // The guides, for its Help command (REQ-000140-sJpO9KMY).
+  copyGuides(path.join(OUT, "help"));
   // The license and its notice go with the extension.
   for (const name of ["LICENSE", "NOTICE"])
     copyFileSync(path.join(ROOT, "../..", name), path.join(OUT, name));

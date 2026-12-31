@@ -838,6 +838,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         setUpdateOpen(true);
         return void bridge.update?.check();
       }
+      // In VS Code the guides open in its own preview (REQ-000140-sJpO9KMY).
+      if (name === "help" && inVsCode()) return window.correlateHost?.post?.({ t: "help" });
       // Ctrl+W closes the active tab, and the window only with no tab left (design section 6).
       if (name === "close" && activeKeyRef.current) return void closeTab(activeKeyRef.current);
       void bridge.menu.action(name);

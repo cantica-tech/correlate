@@ -5,7 +5,7 @@
  *
  * - The menu bar in the window asks for an action by name on `menu:action`;
  *   it runs on the window that asked, or on the app. Only known names run.
- * - On macOS a minimal native menu (the app menu and Edit, with their
+ * - On macOS a minimal native menu (the app menu, Edit and Help, with their
  *   standard roles), so ⌘C, ⌘V and the others work in fields and the macOS
  *   menu bar behaves as expected (decided in FEAT-000024-sJpO9KMY); no
  *   native menu elsewhere, as cttc.
@@ -33,6 +33,7 @@ export const MENU_ACTIONS = [
   "restart",
   "quit",
   "about",
+  "help",
 ] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 
@@ -68,11 +69,13 @@ export interface MenuApp {
   relaunch(): void;
   exit(code?: number): void;
   showAboutPanel(): void;
+  /** Open the guides (REQ-000140-sJpO9KMY). */
+  showHelp(): void;
 }
 
 /** What each action does to the window that asked. */
 const ON_WINDOW: Record<
-  Exclude<MenuAction, "quit" | "about" | "restart">,
+  Exclude<MenuAction, "quit" | "about" | "help" | "restart">,
   (w: MenuWindow) => void
 > = {
   undo: (w) => w.webContents.undo(),
@@ -92,9 +95,10 @@ const ON_WINDOW: Record<
 };
 
 /** What each action does to the app. */
-const ON_APP: Record<"quit" | "about" | "restart", (a: MenuApp) => void> = {
+const ON_APP: Record<"quit" | "about" | "help" | "restart", (a: MenuApp) => void> = {
   quit: (a) => a.quit(),
   about: (a) => a.showAboutPanel(),
+  help: (a) => a.showHelp(),
   restart: (a) => {
     a.relaunch();
     a.exit(0);
@@ -107,7 +111,7 @@ export function runMenuAction(name: unknown, window: MenuWindow | null, app: Men
     throw new Error(`no menu action ${JSON.stringify(name)}`);
   }
   const action = name as MenuAction;
-  if (action === "quit" || action === "about" || action === "restart") {
+  if (action === "quit" || action === "about" || action === "help" || action === "restart") {
     ON_APP[action](app);
   } else if (window) {
     ON_WINDOW[action](window);
@@ -127,12 +131,14 @@ export interface MenuItemTemplate {
 /**
  * The native menu: on macOS the app menu and Edit, elsewhere none. `about`,
  * when given, is the app's own About (REQ-000051-sJpO9KMY) in place of
- * Electron's panel.
+ * Electron's panel; `help`, when given, adds the Help menu, which opens the
+ * guides (REQ-000140-sJpO9KMY).
  */
 export function nativeMenuTemplate(
   platform: string,
   appName: string,
   about?: () => void,
+  help?: () => void,
 ): MenuItemTemplate[] | null {
   if (platform !== "darwin") return null;
   return [
@@ -160,6 +166,9 @@ export function nativeMenuTemplate(
         { role: "selectAll" },
       ],
     },
+    ...(help
+      ? [{ label: "Help", role: "help", submenu: [{ label: `${appName} Help`, click: help }] }]
+      : []),
   ];
 }
 

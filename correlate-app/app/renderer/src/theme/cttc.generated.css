@@ -2392,6 +2392,22 @@ dialog h2 {
   background: var(--accent);
   color: #fff;
 }
+
+/* shell/preferences.css: ours: the running version, at the foot of the column (REQ-000140-sJpO9KMY). */
+.mac-settings-version {
+  margin-top: auto;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.mac-settings-version:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
 .mac-settings-content {
   flex: 1 1 auto;
   min-width: 0;

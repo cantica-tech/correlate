@@ -1,8 +1,8 @@
 # The project store: backup, recovery and rollback
 
-This guide is for whoever has to fix a correlate-app install: where its data
-lives, how to back it up, what each message about it means, and how to go
-back to the previous release.
+This guide is for whoever has to fix a correlate install, the desktop app's
+or the VS Code extension's: where its data lives, how to back it up, what
+each message about it means, and how to go back to an earlier release.
 
 ## Where things are
 
@@ -26,11 +26,25 @@ back to the previous release.
 `store.yaml` holds no secret. The keys stay in the vault, protected by the
 system's keychain.
 
+### In VS Code
+
+The extension uses the same project store, metric files and lock, in
+`~/.correlate`. Everything else is its own, in `~/.correlate-vscode`
+(Windows: `%USERPROFILE%\.correlate-vscode`):
+
+- **What it has open**: `session.yaml`.
+- **The Sump catalog**: `catalog.db`.
+- **Settings**: `settings.json`.
+- **The key vault**: `user-data/vault`. The key that protects it is in
+  VS Code's secret storage; on Linux, a passphrase protects it instead.
+- **Its logs**: `logs/`, unless you chose another folder in Preferences.
+
 ## Backup
 
-1. Quit correlate-app. At quit it saves unsaved changes and releases the
-   lock.
-1. Copy the whole `~/.correlate` folder.
+1. Quit correlate-app, and close the VS Code window that has correlate open.
+   At quit each saves unsaved changes and releases the lock.
+1. Copy the whole `~/.correlate` folder, and `~/.correlate-vscode` if you use
+   the extension.
 
 To restore, quit the app and put the folder back. The vault is separate:
 back it up with the rest of your user data, never alone, since it is
@@ -127,18 +141,25 @@ Each message appears in the status bar and stays in its history.
   Sumps stay as the dialog lists. Fix the cause (often a Sump host that cannot
   be reached), then delete again.
 
-## Rollback to the previous release
+## Rollback to an earlier release
 
-The release before the project store kept projects in `.correlator`
-files. The migration to the store only reads them, so they are exactly as
-they were.
+1. Quit correlate-app, and copy the whole `~/.correlate` folder.
+1. Install the earlier release. In VS Code, choose **Install Specific
+   Version…** on the extension's menu in the Extensions view, then reload the
+   window.
 
-1. Quit correlate-app.
-1. Install the previous release.
-1. It opens `~/.correlate/default.correlator` and your recent `.correlator`
-   files as before.
+What it shows depends on that release:
 
-What you did after the migration is not in those files: new projects,
-moved or renamed metric files, imported archives and tabs. The previous
-release does not read `store.yaml`. Keep the `~/.correlate` folder: a
-later upgrade picks the store up again where you left it.
+- **0.1.3 or later** reads the same project store: your projects, metric
+  files and tabs are there. If a later release ever changes the store's
+  version, the earlier one leaves the store alone and shows no project, as
+  under "Messages and what to do".
+- **0.1.2 or earlier** does not read the store. It opens
+  `~/.correlate/default.correlator` and your recent `.correlator` files,
+  which the store's migration only read. What you did since is not in them:
+  new projects, moved or renamed metric files, imported archives and tabs.
+  Keep `~/.correlate`: a later release picks the store up again where you
+  left it.
+
+A Sump newer than the app is never taken back: see
+[Updates and Sump upgrades](projects.md#updates-and-sump-upgrades).

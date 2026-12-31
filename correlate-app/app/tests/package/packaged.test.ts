@@ -75,6 +75,12 @@ describe.skipIf(!executable)("br-BUILD-000010-sJpO9KMY: the packaged app", () =>
         return fs.readFileSync(`${electronApp.getAppPath()}/build-info.json`, "utf8");
       });
       expect(JSON.parse(stamp as string).version).toBe(VERSION);
+      // The guides Help opens (REQ-000140-sJpO9KMY), in the archive too.
+      const help = await app.evaluate(({ app: electronApp }) => {
+        const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
+        return fs.readdirSync(`${electronApp.getAppPath()}/renderer/dist/help`);
+      });
+      expect(help).toEqual(expect.arrayContaining(["help.html", "help.css"]));
     } finally {
       await app.close();
       rmSync(home, { recursive: true, force: true });

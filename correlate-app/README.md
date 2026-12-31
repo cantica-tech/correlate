@@ -60,8 +60,12 @@ component is wrapped with `floating()`, saying when it is open, what its
 Escape does and, if it is more than a short question, its window's size.
 Install a build with **Extensions: Install from VSIX…**; its
 [README](app/vscode/README.md) says how it differs from the desktop app.
-`app/tests/e2e/vscode.test.ts` runs it in an installed VS Code
-(`CORRELATE_VSCODE` names another) and is skipped without one.
+The guides in `docs/` that `app/build/build-help.js` lists are the help of
+both apps: the desktop app shows them as pages in a window, the extension in
+VS Code's Markdown preview. They have one text, with "In VS Code" notes where
+the two differ. `app/tests/e2e/vscode.test.ts` runs the extension in an
+installed VS Code (`CORRELATE_VSCODE` names another) and is skipped without
+one.
 
 `task publish:vscode-extension` puts a release's VSIX on the VS Code
 Marketplace as `CanticaTech.correlate`. It publishes the file the Release

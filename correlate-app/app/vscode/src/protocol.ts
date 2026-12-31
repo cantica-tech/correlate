@@ -84,6 +84,8 @@ export type FromPage =
   | { t: "problem"; message: string; source: string; line: number }
   /** Start, or start again: a message page's button. */
   | { t: "start" }
+  /** Open the guides: the Help menu's Help (REQ-000140-sJpO9KMY). */
+  | { t: "help" }
   | FromOwner
   | FromFloating;
 

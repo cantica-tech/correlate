@@ -13,6 +13,9 @@ the Primary Side Bar, their charts and logs in an editor tab.
 
 **correlate: Open** in the Command Palette opens the editor tab again after
 you close it. **correlate: Restart** stops correlate and starts it again.
+**correlate: Help** opens the guides, and **correlate: About** says the
+version, build and Sump; both are on the sidebar's **…** menu too, and the
+version that runs is in the sidebar's title.
 
 ## What to know
 

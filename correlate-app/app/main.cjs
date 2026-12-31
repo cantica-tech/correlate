@@ -201,6 +201,8 @@ app.on("open-file", (event, file) => {
 inbox.push(filesFromArgv(process.argv, process.cwd(), Boolean(process.defaultApp)));
 /** The main window, the one the sidebar's actions act on (REQ-000021). */
 let mainWindow = null;
+/** The guides' window, while it is open (REQ-000140). */
+let helpWindow = null;
 /** The Sumps by id, with their tokens, for About (set once the catalog is open). */
 let aboutSumps = null;
 /** The app's own log (REQ-048), from the start of `whenReady`. */
@@ -280,6 +282,48 @@ async function showAbout() {
   if (response === 1) clipboard.writeText(`${app.name}\n${text}`);
 }
 
+/**
+ * Help (REQ-000140): the guides, built into the app by `build/build-help.js`,
+ * in one window of their own beside the main one. Its pages run no script and
+ * reach nothing: a link out of the guides opens in the browser, web addresses
+ * only. In VS Code the page asks the extension instead, which has its own.
+ */
+function showHelp() {
+  if (helpWindow) {
+    if (helpWindow.isMinimized()) helpWindow.restore();
+    helpWindow.focus();
+    return;
+  }
+  const window = new BrowserWindow({
+    width: 940,
+    height: 760,
+    title: "correlate-app Help",
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      javascript: false,
+    },
+  });
+  helpWindow = window;
+  window.on("closed", () => {
+    helpWindow = null;
+  });
+  const outside = (url) => {
+    if (/^https?:/.test(url)) void shell.openExternal(url);
+  };
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    outside(url);
+    return { action: "deny" };
+  });
+  window.webContents.on("will-navigate", (event) => {
+    if (event.url.startsWith("file:")) return;
+    event.preventDefault();
+    outside(event.url);
+  });
+  window.loadFile(path.join(__dirname, "renderer", "dist", "help", "help.html"));
+}
+
 /** Create the main window. */
 function createWindow() {
   const window = new BrowserWindow({
@@ -302,6 +346,8 @@ function createWindow() {
       mainWindow = null;
       // The detached sidebar goes with the main window, and stays detached.
       sidebar?.shutDown();
+      // So does help: it is no reason to keep the app running.
+      helpWindow?.close();
     }
   });
   attachFieldMenu(window);
@@ -369,8 +415,13 @@ app.whenReady().then(() => {
   registerSumpLogIpc(ipcMain, sumpLogs, broadcast);
   nativeTheme.themeSource = settings.themeMode();
   // cttc's menu bar is drawn in the window; on macOS a minimal native menu
-  // (app menu and Edit) keeps the system shortcuts working (REQ-000023).
-  const nativeMenu = nativeMenuTemplate(process.platform, app.name, () => void showAbout());
+  // (app menu, Edit and Help) keeps the system shortcuts working (REQ-000023).
+  const nativeMenu = nativeMenuTemplate(
+    process.platform,
+    app.name,
+    () => void showAbout(),
+    showHelp,
+  );
   Menu.setApplicationMenu(nativeMenu ? Menu.buildFromTemplate(nativeMenu) : null);
   // The menus' About is the app's own (REQ-051), not Electron's panel.
   const menuApp = {
@@ -378,6 +429,7 @@ app.whenReady().then(() => {
     relaunch: () => app.relaunch(),
     exit: (code) => app.exit(code),
     showAboutPanel: () => void showAbout(),
+    showHelp,
   };
   registerMenuIpc(ipcMain, (event) => BrowserWindow.fromWebContents(event.sender), menuApp);
   // The data-stream picker opens on the stream last edited on each Sump (REQ-000026).

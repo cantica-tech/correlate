@@ -59,7 +59,31 @@
         "command": "correlate.restart",
         "title": "Restart",
         "category": "correlate"
+      },
+      {
+        "command": "correlate.help",
+        "title": "Help",
+        "category": "correlate"
+      },
+      {
+        "command": "correlate.about",
+        "title": "About",
+        "category": "correlate"
       }
-    ]
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "correlate.help",
+          "when": "view == correlate.sidebar",
+          "group": "1_help@1"
+        },
+        {
+          "command": "correlate.about",
+          "when": "view == correlate.sidebar",
+          "group": "1_help@2"
+        }
+      ]
+    }
   }
 }

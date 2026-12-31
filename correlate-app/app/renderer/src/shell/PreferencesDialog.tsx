@@ -9,7 +9,8 @@
  * Ship Logs, the status bar's message time, and Hard Reset (the system asks;
  * preferences only). Appearance previews its colors and styles as they are
  * picked; Save keeps them, Cancel (or closing) puts them back, Reset picks
- * cttc's defaults.
+ * cttc's defaults. The running version is under the panes and opens About
+ * (REQ-000140-sJpO9KMY).
  */
 import { useEffect, useRef, useState } from "react";
 import { Dialog, SegControl, Switch } from "../components/index.js";
@@ -46,7 +47,8 @@ const NOW_STYLES = [
 export interface PreferencesDialogProps {
   open: boolean;
   onClose: () => void;
-  bridge: Pick<ShellBridge, "appearance" | "preferences" | "logs">;
+  bridge: Pick<ShellBridge, "appearance" | "preferences" | "logs"> &
+    Partial<Pick<ShellBridge, "menu" | "update">>;
   theme: ThemeMode;
   onTheme: (mode: ThemeMode) => void;
   statusBar: boolean;
@@ -78,6 +80,8 @@ function PreferencesDialogShown(props: PreferencesDialogProps) {
   const [pane, setPane] = useState<Pane>("pane-settings");
   const [ownLog, setOwnLog] = useState<OwnLogState | null>(null);
   const [docker, setDocker] = useState<DockerChoice | null>(null);
+  /** The running version, once known: no line for it until then. */
+  const [version, setVersion] = useState<string | null>(null);
   const [draft, setDraft] = useState<Appearance>(appearance());
   /** The appearance as saved: Cancel puts it back. */
   const saved = useRef<Appearance>(appearance());
@@ -90,6 +94,7 @@ function PreferencesDialogShown(props: PreferencesDialogProps) {
     setDraft(appearance());
     void bridge.preferences?.ownLog().then(setOwnLog);
     void bridge.preferences?.docker?.().then(setDocker);
+    void bridge.update?.state().then((s) => setVersion(s.appVersion));
   }, [open, bridge]);
 
   /** Preview a change to the appearance. */
@@ -147,6 +152,17 @@ function PreferencesDialogShown(props: PreferencesDialogProps) {
               {label}
             </button>
           ))}
+          {version ? (
+            <button
+              type="button"
+              id="preferences-version"
+              className="mac-settings-version"
+              title="About correlate-app"
+              onClick={() => void bridge.menu?.action("about")}
+            >
+              Version {version}
+            </button>
+          ) : null}
         </nav>
         <div className="mac-settings-content">
           <div id="pane-settings" className="mac-settings-pane" hidden={pane !== "pane-settings"}>

@@ -33,13 +33,15 @@ export type HostMessage =
   | { t: "relay"; message: RelayMessage }
   | { t: "floating" }
   | { t: "title"; title: string }
+  /** The Help menu's Help: the extension opens the guides (REQ-000140-sJpO9KMY). */
+  | { t: "help" }
   | { t: "dialog"; name: string; props: unknown };
 
 /** What the VS Code extension says about the page it hosts. */
 export interface CorrelateHost {
   /** The Primary Side Bar's page, the editor tab's, or a floating dialog's window. */
   view: "sidebar" | "main" | "dialog";
-  /** Tell the extension about floating dialogs. */
+  /** Tell the extension about floating dialogs, or that Help was asked for. */
   post?(message: HostMessage): void;
   /** Hear the extension about them; the returned function stops it. */
   onMessage?(listener: (message: HostMessage) => void): () => void;

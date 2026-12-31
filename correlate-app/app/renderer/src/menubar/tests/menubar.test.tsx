@@ -60,6 +60,7 @@ describe("REQ-000023-sJpO9KMY: the menus", () => {
       "Toggle Full Screen",
       "Minimize",
       "Close",
+      "correlate-app Help",
       "About correlate-app",
       "Check for Updates…",
       "Toggle Developer Tools",
