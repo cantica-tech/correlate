@@ -1,6 +1,8 @@
+import type { ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { download, request, stream, sumpUrl } from "../client.js";
 import {
+  DOWNLOAD_IDLE_MS,
   REQUEST_TIMEOUT_MS,
   STREAM_IDLE_MS,
   SumpCallError,
@@ -17,6 +19,7 @@ const quiet = { warn: () => {} };
 let server: TestServer | undefined;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   await server?.close();
   server = undefined;
@@ -26,6 +29,42 @@ afterEach(async () => {
 function recorder() {
   const lines: string[] = [];
   return { lines, logger: { warn: (line: string) => lines.push(line) } };
+}
+
+/**
+ * A Sump whose answer the test sends piece by piece, with the clock the
+ * client's limits run on moved by the test alone: a slow machine makes it wait
+ * longer and changes nothing. `idleMs` is the idle limit of the call under
+ * test, whose timer says when the client has taken a piece.
+ */
+async function answersByHand(idleMs: number) {
+  let answer: ServerResponse | undefined;
+  server = await serve((_req, res) => {
+    res.writeHead(200);
+    res.flushHeaders();
+    answer = res;
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  /** How often the client has started its idle limit. */
+  const starts = () => timers.mock.calls.filter(([, ms]) => ms === idleMs).length;
+  /** Let the network and the client run until they have started it `times` times. */
+  const started = async (times: number) => {
+    while (starts() < times) await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  return {
+    sump: server.sump,
+    /** The client has the answer's start and waits for its first piece. */
+    ready: () => started(2),
+    /** Send a piece, and wait until the client has taken it. */
+    send: async (piece: string) => {
+      const before = starts();
+      answer?.write(piece);
+      await started(before + 1);
+    },
+    end: () => answer?.end(),
+  };
 }
 
 describe("br-CONN-000005-sJpO9KMY: request", () => {
@@ -118,34 +157,39 @@ describe("br-CONN-000005-sJpO9KMY: request", () => {
 
 describe("br-CONN-000005-sJpO9KMY: download", () => {
   it("completes a long but steady download", async () => {
-    server = await serve((_req, res) => {
-      res.writeHead(200);
-      let n = 0;
-      const timer = setInterval(() => {
-        res.write(`${n}`);
-        n += 1;
-        if (n === 6) {
-          clearInterval(timer);
-          res.end();
-        }
-      }, 40);
-    });
+    const sump = await answersByHand(DOWNLOAD_IDLE_MS);
     const chunks: string[] = [];
-    await download(server.sump, "/export", (c) => void chunks.push(new TextDecoder().decode(c)), {
-      idleMs: 150,
-    });
+    const done = download(
+      sump.sump,
+      "/export",
+      (c) => void chunks.push(new TextDecoder().decode(c)),
+    );
+    await sump.ready();
+    // Six waits, each just inside the limit: far past it all together.
+    for (let n = 0; n < 6; n += 1) {
+      vi.advanceTimersByTime(DOWNLOAD_IDLE_MS - 1);
+      await sump.send(`${n}`);
+    }
+    sump.end();
+    await done;
     expect(chunks.join("")).toBe("012345");
   });
 
   it("fails with an idle timeout when the bytes stop", async () => {
-    server = await serve(stallsAfterFirstChunk("application/octet-stream", "abc"));
+    const sump = await answersByHand(DOWNLOAD_IDLE_MS);
+    const { lines, logger } = recorder();
     const chunks: Uint8Array[] = [];
-    const error = await download(server.sump, "/export", (c) => void chunks.push(c), {
-      idleMs: 100,
-      logger: quiet,
-    }).catch((e: unknown) => e);
+    const failed = download(sump.sump, "/export", (c) => void chunks.push(c), { logger }).catch(
+      (e: unknown) => e,
+    );
+    await sump.ready();
+    await sump.send("abc");
+    vi.advanceTimersByTime(DOWNLOAD_IDLE_MS - 1);
+    expect(lines).toEqual([]);
+    vi.advanceTimersByTime(1);
+    const error = await failed;
     expect(error).toBeInstanceOf(SumpTimeoutError);
-    expect(error).toMatchObject({ limit: "idle", limitMs: 100 });
+    expect(error).toMatchObject({ limit: "idle", limitMs: DOWNLOAD_IDLE_MS });
     expect(chunks).toHaveLength(1);
   });
 });
@@ -156,23 +200,18 @@ describe("br-CONN-000009-sJpO9KMY: stream", () => {
   });
 
   it("delivers events and stays open on heartbeats alone", async () => {
-    server = await serve((_req, res) => {
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write('event: log\nid: 1\ndata: {"a":1}\n\n');
-      // 8 beats 100 ms apart outlast the 500 ms idle limit, so only the
-      // heartbeats keep the stream open; the 5x margin absorbs a slow CI runner.
-      let beats = 0;
-      const timer = setInterval(() => {
-        res.write(": keep-alive\n\n");
-        beats += 1;
-        if (beats === 8) {
-          clearInterval(timer);
-          res.end("data: last\n\n");
-        }
-      }, 100);
-    });
+    const sump = await answersByHand(STREAM_IDLE_MS);
     const events: SumpEvent[] = [];
-    const open = stream(server.sump, "/live", (e) => events.push(e), { idleMs: 500 });
+    const open = stream(sump.sump, "/live", (e) => events.push(e));
+    await sump.ready();
+    await sump.send('event: log\nid: 1\ndata: {"a":1}\n\n');
+    // Only the heartbeats keep it open: each comes just inside the limit.
+    for (let beat = 0; beat < 8; beat += 1) {
+      vi.advanceTimersByTime(STREAM_IDLE_MS - 1);
+      await sump.send(": keep-alive\n\n");
+    }
+    await sump.send("data: last\n\n");
+    sump.end();
     await open.done;
     expect(events).toEqual([
       { event: "log", id: "1", data: '{"a":1}' },
@@ -181,13 +220,17 @@ describe("br-CONN-000009-sJpO9KMY: stream", () => {
   });
 
   it("fails a silent stream with an idle timeout", async () => {
-    server = await serve(stallsAfterFirstChunk("text/event-stream", "data: one\n\n"));
+    const sump = await answersByHand(STREAM_IDLE_MS);
+    const { lines, logger } = recorder();
     const events: SumpEvent[] = [];
-    const open = stream(server.sump, "/live", (e) => events.push(e), {
-      idleMs: 100,
-      logger: quiet,
-    });
-    const error = await open.done.catch((e: unknown) => e);
+    const open = stream(sump.sump, "/live", (e) => events.push(e), { logger });
+    const failed = open.done.catch((e: unknown) => e);
+    await sump.ready();
+    await sump.send("data: one\n\n");
+    vi.advanceTimersByTime(STREAM_IDLE_MS - 1);
+    expect(lines).toEqual([]);
+    vi.advanceTimersByTime(1);
+    const error = await failed;
     expect(error).toBeInstanceOf(SumpTimeoutError);
     expect(error).toMatchObject({ limit: "idle", path: "/live" });
     expect(events.map((e) => e.data)).toEqual(["one"]);
