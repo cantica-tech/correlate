@@ -45,6 +45,14 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     users: 1,
     /** The Sump's state: "needs-reconnect" when it came with an imported project. */
     sumpState: "active" as "active" | "needs-reconnect" | "uninstalling",
+    /** s1 was set up by the other app sharing the projects (REQ-000139-sJpO9KMY). */
+    elsewhere: false,
+    /** That app has not recorded where s1 runs. */
+    noAddress: false,
+    /** s1's name. */
+    label: "deploy@host",
+    /** s1 is removed from this app only. */
+    hidden: false,
     /** The project lists a file outside the store. */
     external: false,
     /** The project lists a file gone from disk (FR-000388-sJpO9KMY). */
@@ -96,12 +104,14 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       id,
       name: projects.find((p) => p.id === id)?.name ?? "",
       dirty: opts.dirty,
+      ...(opts.hidden ? { hiddenSumps: [opts.label] } : {}),
       sumps: [
         {
           id: "s1",
-          label: "deploy@host",
+          label: opts.label,
           state: opts.sumpState,
-          ...(opts.sumpState === "needs-reconnect"
+          ...(opts.elsewhere ? { elsewhere: true as const } : {}),
+          ...(opts.sumpState === "needs-reconnect" && !opts.noAddress
             ? { remote: { target: "ops@box", sshPort: 2222, sumpPort: 8765 } }
             : {}),
           selected: true,
@@ -129,7 +139,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
           events: [{ id: "evt-1", name: "slow", ...(opts.eventOff ? { off: true as const } : {}) }],
         },
         ...opts.children,
-      ],
+      ].filter((s) => !(opts.hidden && s.id === "s1")),
       metrics: [
         { kind: "file", id: `m:${id}:a.recording`, name: "a.recording" },
         ...(opts.external
@@ -361,6 +371,15 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     reconnectSump: vi.fn(async () =>
       answer({ message: "deploy@host is reconnected in Payments." }),
     ),
+    // Remove from This App… and Show Removed Log Sumps (REQ-000139-sJpO9KMY).
+    hideSump: vi.fn(async (_id: string) => {
+      opts.hidden = true;
+      return answer({ message: "deploy@host is removed from this app only" });
+    }),
+    showSumps: vi.fn(async (_project: string) => {
+      opts.hidden = false;
+      return answer();
+    }),
     adopt: vi.fn(),
     tracks: vi.fn(),
     setTrack: vi.fn(),
@@ -2855,5 +2874,156 @@ describe("TEST-000385-sJpO9KMY: the first start's New Log Sump…", () => {
     await mountAsking();
     await mountAsking();
     expect(props.onNewSump).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("REQ-000139-sJpO9KMY: a Sump the other app set up, while that app has the projects", () => {
+  const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
+  const markOf = (id: string) => rowOf(id)?.querySelector<HTMLElement>(".pn-mark") ?? null;
+  const tip = () => document.querySelector<HTMLElement>('[role="tooltip"]');
+  const pointer = (el: Element | null, type: "mouseover" | "mouseout") =>
+    act(async () => {
+      el?.dispatchEvent(new MouseEvent(type, { bubbles: true, relatedTarget: document.body }));
+    });
+  const entry = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')].find((e) =>
+      e.textContent?.startsWith(label),
+    );
+  const menuOf = (id: string) =>
+    act(async () => {
+      rowOf(id)?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
+      );
+    });
+  const press = async (el: HTMLElement | null | undefined) => {
+    await act(async () => el?.click());
+    await flush();
+  };
+  const button = (dialog: string, label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>(`${dialog} button`)].find(
+      (b) => b.textContent === label,
+    );
+  /** The projects read-only, s1 set up by the other app. */
+  const elsewhere = async () => {
+    store = fakeStore("read-only");
+    const id = store.seed("Payments", true);
+    store.opts.sumpState = "needs-reconnect";
+    store.opts.elsewhere = true;
+    await mount();
+    return id;
+  };
+
+  it("TEST-000433: the mark's tooltip says what is wrong and what can be done, and goes with the pointer or Escape", async () => {
+    const id = await elsewhere();
+    const mark = markOf(`s:${id}:s1`);
+    expect(mark?.textContent).toBe("⚠");
+    expect(tip()).toBeNull();
+    await pointer(mark, "mouseover");
+    expect(tip()?.textContent).toBe(
+      "Set up in the other correlate app: Reconnect… to use it here, or Remove from This App… to hide it",
+    );
+    // One tooltip: the row's own does not show over it, and is kept elsewhere on the row.
+    expect(mark?.title).toBe("");
+    expect(mark?.hasAttribute("title")).toBe(true);
+    expect(rowOf(`s:${id}:s1`)?.title).toContain("set up in the other correlate app");
+    await pointer(mark, "mouseout");
+    expect(tip()).toBeNull();
+    await pointer(mark, "mouseover");
+    await key(document.body, "Escape");
+    expect(tip()).toBeNull();
+  });
+
+  it("TEST-000433: every marked Sump's tooltip gives its own reason", async () => {
+    const id = store.seed("Payments", true);
+    store.opts.parentLive = "unreachable";
+    await mount();
+    await pointer(markOf(`s:${id}:s1`), "mouseover");
+    expect(tip()?.textContent).toBe("Not answering: timed out");
+  });
+
+  it("TEST-000434: Remove from This App… works on read-only projects, and Show Removed Log Sumps brings it back", async () => {
+    const id = await elsewhere();
+    await menuOf(`s:${id}:s1`);
+    expect(entry("Delete Log Sump")?.disabled).toBe(true);
+    expect(entry("Remove from This App…")?.disabled).toBeFalsy();
+    await press(entry("Remove from This App…"));
+    expect(document.querySelector("#dlg-confirm-delete")?.textContent).toContain(
+      "The other correlate app keeps it, and nothing is uninstalled",
+    );
+    expect(store.hideSump).not.toHaveBeenCalled();
+    await press(button("#dlg-confirm-delete", "Remove deploy@host"));
+    expect(store.hideSump).toHaveBeenCalledWith("s1");
+    expect(store.deleteSump).not.toHaveBeenCalled();
+    expect(rowOf(`s:${id}:s1`)).toBeNull();
+    await menuOf(`p:${id}/sumps`);
+    expect(entry("Show Removed Log Sumps")?.title).toContain("deploy@host");
+    await press(entry("Show Removed Log Sumps"));
+    expect(store.showSumps).toHaveBeenCalledWith(id);
+    expect(rowOf(`s:${id}:s1`)).not.toBeNull();
+    await menuOf(`p:${id}/sumps`);
+    expect(entry("Show Removed Log Sumps")).toBeUndefined();
+  });
+
+  it("TEST-000434: the Delete key offers it while the projects are read-only", async () => {
+    const id = await elsewhere();
+    await act(async () => rowOf(`s:${id}:s1`)?.click());
+    await key(host.querySelector(`[data-id="s:${id}:s1"]`), "Delete");
+    await flush();
+    expect(document.querySelector("#dlg-confirm-delete h2")?.textContent).toBe(
+      "Remove deploy@host from this app?",
+    );
+  });
+
+  it("TEST-000434: only a Sump the other app set up has it", async () => {
+    const id = store.seed("Payments", true);
+    store.opts.sumpState = "needs-reconnect";
+    await mount();
+    await menuOf(`s:${id}:s1`);
+    expect(entry("Reconnect…")).toBeDefined();
+    expect(entry("Remove from This App…")).toBeUndefined();
+  });
+
+  it("TEST-000434: deleting the project says a removed Sump leaves the other app too", async () => {
+    const id = store.seed("Payments", true);
+    store.opts.hidden = true;
+    await mount();
+    await menuOf(`p:${id}`);
+    await press(entry("Delete Project"));
+    expect(document.querySelector("#dlg-confirm-delete")?.textContent).toContain(
+      "deploy@host, removed from this app only, leaves the project in the other correlate app too; nothing is uninstalled.",
+    );
+  });
+
+  it("TEST-000435: Reconnect… works on read-only projects, and asks for an address they do not have", async () => {
+    const id = await elsewhere();
+    store.opts.noAddress = true;
+    store.opts.label = "ops@10.0.0.5";
+    await act(async () => void (await store.refresh()));
+    await menuOf(`s:${id}:s1`);
+    expect(entry("Reconnect…")?.disabled).toBeFalsy();
+    await press(entry("Reconnect…"));
+    const dialog = document.querySelector("#dlg-reconnect-sump");
+    const values = [...(dialog?.querySelectorAll<HTMLInputElement>("label.block input") ?? [])];
+    expect(values.map((i) => i.value)).toEqual(["ops@10.0.0.5", "22", "8765"]);
+    await type(values[2] as HTMLInputElement, "0");
+    await press(button("#dlg-reconnect-sump", "Reconnect"));
+    expect(dialog?.querySelector('[role="alert"]')?.textContent).toMatch(/Sump's port/);
+    expect(store.reconnectSump).not.toHaveBeenCalled();
+    await type(values[2] as HTMLInputElement, "8775");
+    await press(button("#dlg-reconnect-sump", "Reconnect"));
+    expect(store.reconnectSump).toHaveBeenCalledWith("s1", {
+      target: "ops@10.0.0.5",
+      sshPort: 22,
+      sumpPort: 8775,
+    });
+  });
+
+  it("TEST-000435: an imported Sump still waits for writable projects", async () => {
+    store = fakeStore("read-only");
+    const id = store.seed("Payments", true);
+    store.opts.sumpState = "needs-reconnect";
+    await mount();
+    await menuOf(`s:${id}:s1`);
+    expect(entry("Reconnect…")?.disabled).toBe(true);
   });
 });

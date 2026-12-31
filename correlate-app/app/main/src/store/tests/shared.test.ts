@@ -326,3 +326,143 @@ describe("REQ-000137-sJpO9KMY: the extension's own projects come in once", () =>
     running.close();
   });
 });
+
+describe("REQ-000139-sJpO9KMY: a Sump the other app set up, while that app has the projects", () => {
+  /** The extension on a store the desktop app holds: read-only, its catalog empty. */
+  const readOnly = (sumps: object[] = [sump("cat-d")]) => {
+    const desktop = new ProjectStore({ dir: shared });
+    desktop.open();
+    const p = desktop.create("Payments");
+    for (const s of sumps) desktop.addSump(p.id, s as never);
+    desktop.save(p.id);
+    const catalog = new Set<string>();
+    const open = () => {
+      const store = new ProjectStore({ dir: shared, sessionFile: path.join(own, "session.yaml") });
+      store.open({ readOnly: true });
+      return new Workspace(store, { known: (id) => catalog.has(id) });
+    };
+    const ws = open();
+    ws.load(p.id);
+    const before = readFileSync(path.join(shared, "store.yaml"), "utf8");
+    const unchanged = () =>
+      expect(readFileSync(path.join(shared, "store.yaml"), "utf8")).toBe(before);
+    const panel = (w: Workspace) => w.view().panels.find((x) => x.id === p.id);
+    return { p, ws, open, catalog, desktop, panel, unchanged };
+  };
+  /** The store's channels over `ws`; a reconnect records the ID it is given. */
+  const channels = (ws: Workspace, catalog: Set<string>) => {
+    const calls: unknown[] = [];
+    const handlers = new Map<string, (e: object, m?: unknown) => unknown>();
+    registerStoreIpc({ handle: (c, l) => void handlers.set(c, l) }, ws, new OpenFiles(), {
+      mainWindow: () => 1,
+      broadcast: () => {},
+      toMain: () => {},
+      size: async () => 0,
+      read: async () => Buffer.from(""),
+      askImport: async () => [],
+      importCttc: () => ({ imported: [], skipped: [] }),
+      migrate: () => ({ migrated: [], known: [], renamed: [], unbound: [], failed: [] }),
+      reconnect: {
+        known: () => null,
+        local: () => null,
+        remote: async (remote, options) => {
+          calls.push(remote);
+          if (options.id) catalog.add(options.id);
+          return { ok: true, id: options.id ?? "cat-new" };
+        },
+        label: () => "ops@box",
+        keyFile: () => "PEM",
+      },
+    });
+    const call = (channel: string, m: unknown) =>
+      Promise.resolve(handlers.get(channel)?.({ sender: { id: 1 } }, m)) as Promise<StoreAnswer>;
+    return { call, calls };
+  };
+
+  it("TEST-000434: is removed from this app only, kept so at the next start, and shown again", async () => {
+    const { p, ws, open, catalog, panel, unchanged } = readOnly([
+      sump("cat-d"),
+      sump("cat-child", { parent: "cat-d", child: "c1", streams: [] }),
+      sump("cat-e"),
+    ]);
+    const { call } = channels(ws, catalog);
+    const r = await call(STORE_CHANNELS.hideSump, { sump: "cat-d" });
+    expect(r).toMatchObject({ ok: true });
+    expect(r.message).toMatch(/removed from this app only; the other correlate app keeps it/);
+    // Its sub-Sump goes with it; the other Sump stays.
+    expect(panel(ws)?.sumps.map((s) => s.id)).toEqual(["cat-e"]);
+    expect(panel(ws)?.hiddenSumps).toEqual(["ops@cat-d"]);
+    unchanged();
+    const again = open();
+    expect(panel(again)?.sumps.map((s) => s.id)).toEqual(["cat-e"]);
+    // Opening or closing something keeps it removed.
+    again.openTab(`p:${p.id}`);
+    expect(panel(again)?.hiddenSumps).toEqual(["ops@cat-d"]);
+    await channels(again, catalog).call(STORE_CHANNELS.showSumps, { project: p.id });
+    expect(panel(again)?.sumps.map((s) => s.id)).toEqual(["cat-d", "cat-child", "cat-e"]);
+    expect(panel(again)).not.toHaveProperty("hiddenSumps");
+    unchanged();
+  });
+
+  it("TEST-000434: is refused for a Sump this app has, or one in no project", async () => {
+    const { ws, catalog, panel } = readOnly();
+    catalog.add("cat-d");
+    const { call } = channels(ws, catalog);
+    expect(await call(STORE_CHANNELS.hideSump, { sump: "cat-d" })).toMatchObject({
+      ok: false,
+      message: "ops@cat-d is connected in this app: use Delete Log Sump….",
+    });
+    expect(await call(STORE_CHANNELS.hideSump, { sump: "nope" })).toMatchObject({ ok: false });
+    expect(panel(ws)?.sumps).toHaveLength(1);
+  });
+
+  it("TEST-000434: the desktop app keeps its own the same way, whatever the extension saves meanwhile", () => {
+    const { p, ws, panel, desktop: holder } = readOnly();
+    // Here the extension holds the store: the desktop app has no session file.
+    const store = new ProjectStore({ dir: shared });
+    store.open({ readOnly: true });
+    const second = new Workspace(store, { known: () => false });
+    if (!second.panels().includes(p.id)) second.load(p.id);
+    second.hideSump("cat-d");
+    holder.addSump(p.id, sump("cat-e"));
+    holder.save(p.id);
+    store.refresh();
+    expect(store.hidden()).toEqual(["cat-d"]);
+    store.open({ readOnly: false });
+    expect(store.hidden()).toEqual(["cat-d"]);
+    // The other app's list is its own: nothing is removed there.
+    expect(panel(ws)?.sumps.map((s) => s.id)).toContain("cat-d");
+    expect(ws.store.hidden()).toEqual([]);
+  });
+
+  it("TEST-000435: is reconnected without writing the projects, at the address given when they have none", async () => {
+    const { ws, catalog, panel, unchanged } = readOnly();
+    const { call, calls } = channels(ws, catalog);
+    await call(STORE_CHANNELS.hideSump, { sump: "cat-d" });
+    const none = await call(STORE_CHANNELS.reconnectSump, { sump: "cat-d" });
+    expect(none).toMatchObject({ ok: false });
+    expect(none.message).toMatch(/give its SSH target/);
+    const bad = { sump: "cat-d", target: "ops@box", sumpPort: 70000 };
+    expect(await call(STORE_CHANNELS.reconnectSump, bad)).toMatchObject({ ok: false });
+    expect(calls).toEqual([]);
+    const r = await call(STORE_CHANNELS.reconnectSump, {
+      sump: "cat-d",
+      target: "ops@box",
+      sshPort: 2222,
+      sumpPort: 8775,
+    });
+    expect(r).toMatchObject({ ok: true, message: "ops@box is reconnected in Payments." });
+    expect(calls).toEqual([{ target: "ops@box", sshPort: 2222, sumpPort: 8775 }]);
+    // Connected here now: an ordinary Sump, no longer removed.
+    expect(panel(ws)?.sumps[0]).not.toHaveProperty("elsewhere");
+    expect(ws.store.hidden()).toEqual([]);
+    unchanged();
+  });
+
+  it("TEST-000435: a recorded Sump's port is the projects', whatever is sent", async () => {
+    const { ws, catalog } = readOnly([sump("cat-d", { remote: REMOTE })]);
+    const { call, calls } = channels(ws, catalog);
+    await call(STORE_CHANNELS.reconnectSump, { sump: "cat-d", sumpPort: 9999 });
+    expect(calls).toEqual([REMOTE]);
+  });
+});

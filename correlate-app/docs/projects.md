@@ -258,6 +258,13 @@ wizard asks for it again.
   Sump this computer already knows is linked at once; one that was local on
   the other computer is linked to this computer's local Sump. Until then,
   Delete Log Sump only takes such a Sump out of the project.
+- A Sump set up in the other correlate app (the desktop app or the VS Code
+  extension, which share the projects) shows ⚠; point at the mark to read
+  why. **Reconnect…** connects this app to it, and asks for its address when
+  the projects do not have it. **Remove from This App…** stops showing it
+  here only; **Show Removed Log Sumps**, in the menu of Log Sumps, brings it
+  back. Both work while the other app is open. **Delete Log Sump…** takes it
+  out of the project in both apps, once the projects are writable.
 
 ## If something goes wrong
 

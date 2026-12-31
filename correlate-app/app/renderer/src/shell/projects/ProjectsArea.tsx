@@ -241,8 +241,8 @@ function countExternal(nodes: TreeNodeView[]): number {
   );
 }
 
-/** A Sump's mark and state, most telling first. */
-function sumpMark(s: PanelSumpView): { mark?: string; state?: string } {
+/** A Sump's mark and state, most telling first; `tip` is what its mark means. */
+function sumpMark(s: PanelSumpView): { mark?: string; state?: string; tip?: string } {
   if (s.state === "uninstalling") return { mark: "⏳", state: "uninstalling" };
   // Being upgraded on its host (FR-000391-sJpO9KMY).
   if (s.busy) return { mark: "⏳", state: s.busy };
@@ -250,20 +250,25 @@ function sumpMark(s: PanelSumpView): { mark?: string; state?: string } {
     s.recording ? "recording" : null,
     s.problem,
     s.elsewhere
-      ? "set up in the other correlate app: Reconnect… to use it here"
+      ? "set up in the other correlate app: Reconnect… to use it here, or Remove from This App… to hide it"
       : s.state === "needs-reconnect"
         ? "needs reconnecting"
         : null,
     // Another version than the app's (FR-000391-sJpO9KMY).
     s.needsUpgrade && !s.problem ? "needs upgrading" : null,
-    s.selected ? "selected" : null,
   ].filter((x): x is string => Boolean(x));
+  const tip = parts.join("; ");
+  if (s.selected) parts.push("selected");
   const mark = s.recording
     ? "⏺"
     : s.problem || s.state === "needs-reconnect" || s.needsUpgrade
       ? "⚠"
       : undefined;
-  return { mark, state: parts.length > 0 ? parts.join("; ") : undefined };
+  return {
+    mark,
+    state: parts.length > 0 ? parts.join("; ") : undefined,
+    ...(tip ? { tip } : {}),
+  };
 }
 
 /**
@@ -1031,9 +1036,16 @@ export function ProjectsArea({
             ...out.map((c) => outLine(c, "the project")),
             s.state === "orphaned"
               ? `${s.label} leaves the project; it keeps running on its host.`
-              : `${s.label} is uninstalled from its host: its containers, image and data are removed.`,
+              : s.state === "needs-reconnect"
+                ? `${s.label} is not connected here: it leaves the project${s.elsewhere ? ", in the other correlate app too" : ""}, and nothing is uninstalled.`
+                : `${s.label} is uninstalled from its host: its containers, image and data are removed.`,
           ];
         }),
+        // Not shown here, but in the project all the same (REQ-000139-sJpO9KMY).
+        ...(panel.hiddenSumps ?? []).map(
+          (label) =>
+            `${label}, removed from this app only, leaves the project in the other correlate app too; nothing is uninstalled.`,
+        ),
         `Its metrics are kept, with its definition, in Retained metrics, in a folder named “${panel.name} (deleted …)”.`,
         ...(externals > 0
           ? [
@@ -1165,13 +1177,44 @@ export function ProjectsArea({
   };
 
   /**
+   * Remove from This App… (REQ-000139-sJpO9KMY): a Sump the other app set up
+   * is no longer shown here, the shared projects left as they are, so it
+   * works while the other app has them.
+   */
+  const askHideSump = (panel: PanelView, sump: PanelSumpView) =>
+    confirm({
+      title: `Remove ${sump.label} from this app?`,
+      steps: [
+        `${sump.label} is no longer shown in ${panel.name} here. The other correlate app keeps it, and nothing is uninstalled from its host.`,
+        "Show Removed Log Sumps, in the menu of Log Sumps, brings it back.",
+      ],
+      button: `Remove ${sump.label}`,
+      run: async () => {
+        if (!store?.hideSump) return say("Removing a Sump is not available here.");
+        const answer = await store.hideSump(sump.id);
+        setView(answer.view);
+        if (answer.message) say(answer.message);
+        focusRow(answer.ok ? `p:${panel.id}/sumps` : `s:${panel.id}:${sump.id}`);
+      },
+      back: `s:${panel.id}:${sump.id}`,
+    });
+  /** Show Removed Log Sumps (REQ-000139-sJpO9KMY): a project's, back in its tree. */
+  const showSumps = async (id: string) => {
+    if (!store?.showSumps) return say("Showing removed Sumps is not available here.");
+    const answer = await store.showSumps(id);
+    setView(answer.view);
+    if (answer.message) say(answer.message);
+    focusRow(`p:${id}/sumps`);
+  };
+
+  /**
    * Delete Log Sump…: its recording saved, then uninstalled, then out of the
    * project. A parent's sub-Sumps first, each uninstalled or kept running on
    * its own, as chosen (FR-000340-sJpO9KMY); a Sump that does not answer only
    * leaves, a parent's sub-Sumps staying as orphaned (FR-000341-sJpO9KMY).
    */
   const askDeleteSump = (panel: PanelView, sump: PanelSumpView, removeKept = false) => {
-    if (!writable) return say(why);
+    if (!writable) return sump.elsewhere ? askHideSump(panel, sump) : say(why);
     const shared = sharing[sump.id];
     const kept = keptBy(shared);
     // A kept Sump only leaves the project (FR-000413-sJpO9KMY), whoever deletes it.
@@ -1837,12 +1880,26 @@ export function ProjectsArea({
         ? [
             {
               label: "Reconnect…",
-              disabled: !writable,
-              title: writable
-                ? `Connect this machine to ${sump.label}, which came with an imported project`
-                : why,
+              // Set up by the other app: only this app's own catalog is
+              // written, so read-only projects do not stop it (REQ-000139-sJpO9KMY).
+              disabled: !writable && !sump.elsewhere,
+              title: sump.elsewhere
+                ? `Connect this app to ${sump.label}, which the other correlate app set up`
+                : writable
+                  ? `Connect this machine to ${sump.label}, which came with an imported project`
+                  : why,
               onSelect: () => setReconnecting(sump),
             },
+            ...(sump.elsewhere
+              ? [
+                  {
+                    label: "Remove from This App…",
+                    danger: true,
+                    title: `${sump.label} is no longer shown here; the other correlate app keeps it`,
+                    onSelect: () => askHideSump(panel, sump),
+                  },
+                ]
+              : []),
           ]
         : []),
       {
@@ -2146,6 +2203,7 @@ export function ProjectsArea({
     const group = /^p:([^/]+)\/sumps$/.exec(row)?.[1];
     if (group) {
       const name = names.get(group) ?? "";
+      const removed = view?.panels.find((p) => p.id === group)?.hiddenSumps ?? [];
       return {
         label: `Log Sumps of ${name}`,
         entries: [
@@ -2167,6 +2225,15 @@ export function ProjectsArea({
               void openProjectTab(group).then(() => onNewSump("join"));
             },
           },
+          ...(removed.length > 0
+            ? [
+                {
+                  label: "Show Removed Log Sumps",
+                  title: `Show again what was removed from this app only: ${removed.join(", ")}`,
+                  onSelect: () => void showSumps(group),
+                },
+              ]
+            : []),
         ],
       };
     }

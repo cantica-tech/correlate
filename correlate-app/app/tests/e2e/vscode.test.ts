@@ -419,5 +419,74 @@ describe.skipIf(!CODE || headless)(
         rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
       }
     }, 200_000);
+
+    it("TEST-000433, TEST-000434, TEST-000435: while the desktop app has them, a Sump set up there says what is wrong and can be reconnected or removed here", async () => {
+      const home = mkdtempSync(path.join(tmpdir(), "cvs-held-"));
+      mkdirSync(path.join(home, "extensions"));
+      const file = path.join(home, "desktop", "store.yaml");
+      const desktop = new ProjectStore({ dir: path.join(home, "desktop") });
+      desktop.open();
+      const saved = desktop.create("Saved in Desktop");
+      // As an older desktop app left it: no address.
+      desktop.addSump(saved.id, {
+        id: "cat-desktop",
+        label: "ops@box",
+        state: "active",
+        streams: [],
+        events: [],
+      });
+      desktop.save(saved.id);
+      desktop.setSession({ ...desktop.session(), panels: [saved.id], selected: saved.id });
+      // This test's process stands in for the desktop app, still open.
+      writeFileSync(
+        path.join(home, "desktop", "store.lock"),
+        `${JSON.stringify({ pid: process.pid, started: new Date().toISOString() })}\n`,
+      );
+      const before = readFileSync(file, "utf8");
+      const app = await start(home);
+      try {
+        const page = await open(app);
+        const docker = await floatWith(app, page, "#dlg-docker-question[open]");
+        await docker.frame.getByRole("button", { name: "Never Use Docker Here" }).click();
+        const sidebar = await frameWith(page, "#action-bar .pn-toolbar");
+        const sump = sidebar.locator('[data-id^="s:"][data-id$=":cat-desktop"] > .pn-row');
+        await sump.waitFor({ timeout: 30_000 });
+        await sump.locator(".pn-mark").hover();
+        const tip = sidebar.getByRole("tooltip");
+        expect(await tip.textContent()).toMatch(/^Set up in the other correlate app: Reconnect…/);
+        // Whole inside the narrow side bar.
+        const box = await tip.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+        });
+        expect(box).toBe(true);
+        if (process.env.CORRELATE_VSCODE_TIP_SHOT)
+          await page.screenshot({ path: process.env.CORRELATE_VSCODE_TIP_SHOT });
+
+        await sump.click({ button: "right" });
+        const entry = (name: string) => sidebar.getByRole("menuitem", { name });
+        expect(await entry("Delete Log Sump…").isDisabled()).toBe(true);
+        await entry("Reconnect…").click();
+        const asked = await floatWith(app, page, "#dlg-reconnect-sump[open]");
+        expect(await asked.frame.getByLabel("SSH target").inputValue()).toBe("ops@box");
+        expect(await asked.frame.getByLabel("Sump port").inputValue()).toBe("8765");
+        expect(await cutOff(asked.frame)).toEqual([]);
+        await asked.frame.getByRole("button", { name: "Cancel" }).click();
+        await expect.poll(() => asked.window.isClosed(), { timeout: 15_000 }).toBe(true);
+
+        await sump.click({ button: "right" });
+        await entry("Remove from This App…").click();
+        const sure = await floatWith(app, page, "#dlg-confirm-delete[open]");
+        await sure.frame.getByRole("button", { name: "Remove ops@box" }).click();
+        await expect.poll(() => sump.count(), { timeout: 15_000 }).toBe(0);
+        await sidebar.locator('[data-id$="/sumps"] > .pn-row').click({ button: "right" });
+        await entry("Show Removed Log Sumps").click();
+        await sump.waitFor();
+        expect(readFileSync(file, "utf8")).toBe(before);
+      } finally {
+        await quit(app, home);
+        rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+      }
+    }, 200_000);
   },
 );

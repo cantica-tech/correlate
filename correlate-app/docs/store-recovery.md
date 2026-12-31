@@ -16,6 +16,8 @@ each message about it means, and how to go back to an earlier release.
 - **The store's lock**: `~/.correlate/store.lock`, naming the process that
   holds the store.
 - **The Sump catalog**: `~/.correlate/catalog.db`.
+- **Sumps removed from this app only**: `~/.correlate/hidden-sumps.yaml`, the
+  VS Code extension's in `~/.correlate-vscode/`. Delete it to show them all.
 - **Settings**: `~/.correlate/settings.json`.
 - **Projects from before the store**: `~/.correlate/default.correlator` and
   the `.correlator` files you opened, never changed.

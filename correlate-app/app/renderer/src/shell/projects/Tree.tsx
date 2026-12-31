@@ -18,10 +18,12 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { Icon, type IconName } from "../../icons/Icon.js";
 
 /** One row and its children. */
@@ -33,6 +35,8 @@ export interface TreeItem {
   state?: string;
   /** A mark at the row's right end (⏺, ⚠, ⊘, •), its reason in `state`. */
   mark?: string;
+  /** What the mark's tooltip says, when not all of `state` (REQ-000139-sJpO9KMY). */
+  tip?: string;
   /** Children; a leaf has none. */
   children?: TreeItem[];
   /** The node's type, as an icon left of its label (decorative; FEAT-000091-sJpO9KMY). */
@@ -97,6 +101,29 @@ function visibleRows(items: readonly TreeItem[], expanded: ReadonlySet<string>):
   return rows;
 }
 
+/**
+ * A mark's tooltip (REQ-000139-sJpO9KMY): drawn at once under the mark, above
+ * it when there is no room, and always inside the window, however narrow the
+ * sidebar. The row's accessible name says the same, so it is for the eye only.
+ */
+function MarkTip({ text, at }: { text: string; at: DOMRect }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    const below = at.bottom + 4;
+    el.style.left = `${Math.max(4, Math.min(at.right - width, window.innerWidth - width - 4))}px`;
+    el.style.top = `${below + height > window.innerHeight ? Math.max(4, at.top - height - 4) : below}px`;
+  }, [at]);
+  return createPortal(
+    <div ref={ref} className="pn-tip" role="tooltip">
+      {text.charAt(0).toUpperCase() + text.slice(1)}
+    </div>,
+    document.body,
+  );
+}
+
 /** A tree. */
 export function Tree({
   items,
@@ -117,6 +144,26 @@ export function Tree({
   const rows = useMemo(() => visibleRows(items, expanded), [items, expanded]);
   const [focusId, setFocusId] = useState<string | null>(null);
   const refs = useRef(new Map<string, HTMLDivElement>());
+  /** The row whose mark the pointer is on, and where the mark is. */
+  const [tip, setTip] = useState<{ id: string; at: DOMRect } | null>(null);
+  const tipRow = tip ? rows.find((r) => r.item.id === tip.id)?.item : undefined;
+  const tipText = tipRow?.mark ? (tipRow.tip ?? tipRow.state) : undefined;
+  // Escape, a scroll or a press takes the tooltip away.
+  useEffect(() => {
+    if (!tip) return;
+    const close = () => setTip(null);
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("scroll", close, true);
+    document.addEventListener("mousedown", close);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("scroll", close, true);
+      document.removeEventListener("mousedown", close);
+    };
+  }, [tip]);
   // The tabbable row: the focused one if still shown, else the selected one, else the first.
   const tabbable =
     rows.find((r) => r.item.id === focusId)?.item.id ??
@@ -316,7 +363,16 @@ export function Tree({
               </span>
             ) : null}
             {item.mark ? (
-              <span className="pn-mark" aria-hidden={true}>
+              <span
+                className="pn-mark"
+                aria-hidden={true}
+                // Empty: the row's own title does not show over the tooltip.
+                title={(item.tip ?? item.state) ? "" : undefined}
+                onMouseEnter={(event) =>
+                  setTip({ id: item.id, at: event.currentTarget.getBoundingClientRect() })
+                }
+                onMouseLeave={() => setTip(null)}
+              >
                 {item.mark}
               </span>
             ) : null}
@@ -332,6 +388,7 @@ export function Tree({
   return (
     <div role="tree" aria-label={label} className="pn-tree" onKeyDown={keys}>
       {draw(items, 1)}
+      {tip && tipText ? <MarkTip text={tipText} at={tip.at} /> : null}
     </div>
   );
 }

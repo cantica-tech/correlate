@@ -27,9 +27,12 @@ version that runs is in the sidebar's title.
   correlate desktop app saved, in `~/.correlate`, one app at a time: while
   the other has them they are read-only, and taken over once it closes. A
   Sump set up in the desktop app asks for **Reconnect…** once here, as this
-  extension has keys of its own. Its keys, preferences and what it has open
-  are in `~/.correlate-vscode`; projects it had there before come in once,
-  with their metrics.
+  extension has keys of its own, even while the desktop app is open; if the
+  projects do not say where it runs, you give its address. Or take it out of
+  this extension only with **Remove from This App…**, and bring it back with
+  **Show Removed Log Sumps** in the menu of Log Sumps. Its keys, preferences
+  and what it has open are in `~/.correlate-vscode`; projects it had there
+  before come in once, with their metrics.
 - **On a Sump you are another user**: your user name followed by `-vscode`.
   A Sump the desktop app installed can be used here, but not removed.
 - **One VS Code window at a time** can have correlate open. Another one says

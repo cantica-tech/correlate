@@ -138,6 +138,8 @@ export interface PanelView {
   name: string;
   dirty: boolean;
   sumps: PanelSump[];
+  /** The names of its Sumps removed from this app only (REQ-000139-sJpO9KMY); absent when none. */
+  hiddenSumps?: string[];
   metrics: TreeNode[];
 }
 
@@ -719,11 +721,18 @@ export class Workspace {
       if (!this.exists(x.path)) file.missing = `${x.path} is not on disk any more`;
       place(metrics, x.folder, file);
     }
+    // Removed from this app only, with their sub-Sumps (REQ-000139-sJpO9KMY).
+    const removed = new Set(this.store.hidden());
+    const hidden = p.sumps.filter((s) => removed.has(s.id) && this.elsewhere(s));
+    const gone = new Set(hidden.map((s) => s.id));
     return {
       id: p.id,
       name: p.name,
       dirty: this.store.isDirty(p.id),
-      sumps: p.sumps.map((s) => this.sumpView(s, isSelected && s.id === p.selectedSump, p.sumps)),
+      sumps: p.sumps
+        .filter((s) => !gone.has(s.parent ?? s.id))
+        .map((s) => this.sumpView(s, isSelected && s.id === p.selectedSump, p.sumps)),
+      ...(hidden.length > 0 ? { hiddenSumps: hidden.map((s) => s.label) } : {}),
       metrics,
     };
   }
@@ -1566,10 +1575,33 @@ export class Workspace {
   /**
    * A Sump the other app set up, reconnected here under its own ID
    * (REQ-000137-sJpO9KMY): the store is left as it is, the other app still
-   * using it; it becomes the project's selected Sump.
+   * using it; it becomes the project's selected Sump, unless the other app
+   * has the projects now, which are then not written (REQ-000139-sJpO9KMY).
    */
   adoptedHere(projectId: string, id: string): void {
-    this.setSelectedSump(projectId, id);
+    this.store.setHidden(this.store.hidden().filter((x) => x !== id));
+    if (this.store.mode === "writable") this.setSelectedSump(projectId, id);
+  }
+
+  /**
+   * Remove a Sump the other app set up from this app only
+   * (REQ-000139-sJpO9KMY): the project store is not written, so it works
+   * while the other app has the projects. Returns its name; refused for a
+   * Sump this app has an entry for, which Delete Log Sump… takes out.
+   */
+  hideSump(id: string): string {
+    const sump = this.store.ownerOfSump(id)?.sumps.find((s) => s.id === id);
+    if (!sump) throw new StoreError("That Sump is not in a project any more.");
+    if (!this.elsewhere(sump))
+      throw new StoreError(`${sump.label} is connected in this app: use Delete Log Sump….`);
+    this.store.setHidden([...this.store.hidden(), id]);
+    return sump.label;
+  }
+
+  /** Show a project's Sumps removed from this app only again (REQ-000139-sJpO9KMY). */
+  showSumps(projectId: string): void {
+    const mine = new Set(this.store.get(projectId)?.sumps.map((s) => s.id));
+    this.store.setHidden(this.store.hidden().filter((id) => !mine.has(id)));
   }
 
   /** The active tab's project's selected Sump. */

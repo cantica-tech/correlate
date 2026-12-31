@@ -637,6 +637,8 @@ export interface PanelView {
   name: string;
   dirty: boolean;
   sumps: PanelSumpView[];
+  /** The names of its Sumps removed from this app only (REQ-000139-sJpO9KMY); absent when none. */
+  hiddenSumps?: string[];
   metrics: TreeNodeView[];
 }
 
@@ -852,8 +854,12 @@ export interface ShellBridge {
     /** Reconnect an imported Sump (REQ-000087-sJpO9KMY), with a key file or the identity key. */
     reconnectSump?(
       sump: string,
-      options?: { target?: string; sshPort?: number; keyFile?: string },
+      options?: { target?: string; sshPort?: number; sumpPort?: number; keyFile?: string },
     ): Promise<StoreAnswer>;
+    /** Remove a Sump the other app set up from this app only (REQ-000139-sJpO9KMY). */
+    hideSump?(sump: string): Promise<StoreAnswer>;
+    /** Show a project's Sumps removed from this app only again (REQ-000139-sJpO9KMY). */
+    showSumps?(project: string): Promise<StoreAnswer>;
     closeTab?(key: string): Promise<StoreAnswer>;
     describe?(
       row: string,

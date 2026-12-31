@@ -152,6 +152,8 @@ const STORE_CHANNELS = {
   openTab: "store:openTab",
   adoptSump: "store:adoptSump",
   reconnectSump: "store:reconnectSump",
+  hideSump: "store:hideSump",
+  showSumps: "store:showSumps",
   activateTab: "store:activateTab",
   closeTab: "store:closeTab",
 };
@@ -487,6 +489,10 @@ contextBridge.exposeInMainWorld("correlate", {
     /** Reconnect an imported Sump, over SSH with a key file or the identity key. */
     reconnectSump: (sump, options) =>
       ipcRenderer.invoke(STORE_CHANNELS.reconnectSump, { sump, ...options }),
+    /** Remove a Sump the other app set up from this app only. */
+    hideSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.hideSump, { sump }),
+    /** Show a project's Sumps removed from this app only again. */
+    showSumps: (project) => ipcRenderer.invoke(STORE_CHANNELS.showSumps, { project }),
     /** Activate an open tab. */
     activateTab: (key) => ipcRenderer.invoke(STORE_CHANNELS.activateTab, { key }),
     /** Close a tab; a file's lets its data go. */

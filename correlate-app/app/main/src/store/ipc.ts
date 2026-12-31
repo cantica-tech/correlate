@@ -114,6 +114,8 @@ export const STORE_CHANNELS = {
   openTab: "store:openTab",
   adoptSump: "store:adoptSump",
   reconnectSump: "store:reconnectSump",
+  hideSump: "store:hideSump",
+  showSumps: "store:showSumps",
   activateTab: "store:activateTab",
   closeTab: "store:closeTab",
   exportProject: "store:exportProject",
@@ -651,11 +653,16 @@ export function registerStoreIpc(
       // An orphaned sub-Sump is reached as an ordinary remote Sump (FR-000341-sJpO9KMY).
       if (sump.state === "orphaned" && !sump.remote)
         throw new Error(`Where ${sump.label} runs is not known here, so it cannot be reconnected.`);
-      if (here && !sump.remote)
+      const target = field(m, "target");
+      const sshPort = field(m, "sshPort");
+      const sumpPort = field(m, "sumpPort");
+      // An address the other app has not recorded is the dialog's (REQ-000139-sJpO9KMY).
+      if (here && !sump.remote && target === undefined)
         throw new Error(
-          `Where ${sump.label} runs is not in the projects yet: open them once in the other correlate app, which records it, then Reconnect… here.`,
+          `Where ${sump.label} runs is not in the projects yet: give its SSH target to reconnect it.`,
         );
-      if (!sump.remote) {
+      const address = sump.remote ?? (here ? { target: "", sshPort: 22, sumpPort: 8765 } : null);
+      if (!address) {
         catalogId = r.local();
         if (!catalogId)
           throw new Error(
@@ -663,8 +670,6 @@ export function registerStoreIpc(
           );
       } else {
         // The archive's user@host and SSH port, unless the dialog changed them.
-        const target = field(m, "target");
-        const sshPort = field(m, "sshPort");
         if (
           target !== undefined &&
           (typeof target !== "string" || !/^[^\s@]+@[^\s@]+$/.test(target))
@@ -678,10 +683,20 @@ export function registerStoreIpc(
             sshPort > 65535)
         )
           throw new Error("The SSH port is a whole number from 1 to 65535.");
+        if (
+          sumpPort !== undefined &&
+          (typeof sumpPort !== "number" ||
+            !Number.isInteger(sumpPort) ||
+            sumpPort < 1 ||
+            sumpPort > 65535)
+        )
+          throw new Error("The Sump's port is a whole number from 1 to 65535.");
         const remote = {
-          ...sump.remote,
+          ...address,
           ...(typeof target === "string" ? { target } : {}),
           ...(typeof sshPort === "number" ? { sshPort } : {}),
+          // Only where the projects do not say it: a recorded Sump's port is known.
+          ...(typeof sumpPort === "number" && !sump.remote ? { sumpPort } : {}),
         };
         catalogId = r.known(remote);
         if (here && catalogId && catalogId !== sump.id)
@@ -724,6 +739,24 @@ export function registerStoreIpc(
         deps.uninstall?.retireChild?.(sump.id);
       await deps.monitor?.pass([catalogId]);
       return { message: `${label} is reconnected in ${project.name}.` };
+    }),
+  );
+  // A Sump the other app set up, removed from this app only, and shown again
+  // (REQ-000139-sJpO9KMY): this app's own file, so read-only projects too.
+  ipcMain.handle(
+    STORE_CHANNELS.hideSump,
+    change((m) => {
+      const label = workspace.hideSump(text(field(m, "sump"), "A Sump"));
+      return {
+        message: `${label} is removed from this app only; the other correlate app keeps it.`,
+      };
+    }),
+  );
+  ipcMain.handle(
+    STORE_CHANNELS.showSumps,
+    change((m) => {
+      workspace.showSumps(text(field(m, "project"), "A project"));
+      return undefined;
     }),
   );
   // The main window's Sump, in no project, joins the active tab's (REQ-000086-sJpO9KMY).

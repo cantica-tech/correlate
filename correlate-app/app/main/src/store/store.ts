@@ -56,6 +56,11 @@ export const METRICS_DIR = "metrics";
 export const PENDING_FILE = "pending-ops.json";
 /** The file a deleted project's definition is kept in, in its orphan folder. */
 export const PROJECT_YAML = "project.yaml";
+/**
+ * The Sumps removed from this app only (REQ-000139-sJpO9KMY), as `sumps: [id]`,
+ * in each app's own folder: never in the store the two apps share.
+ */
+export const HIDDEN_FILE = "hidden-sumps.yaml";
 
 /** Whether the store can be changed. */
 export type StoreMode = "writable" | "read-only" | "unavailable";
@@ -119,10 +124,17 @@ export class ProjectStore {
   /** `StoreOptions.sessionFile`, and what it holds (read at `open`). */
   private readonly sessionFile: string | undefined;
   private ownSession: StoreSession = emptyStore().session;
+  /** `HIDDEN_FILE` in this app's own folder, and the Sump IDs it holds (read at `open`). */
+  private readonly hiddenFile: string;
+  private hiddenSumps: string[] = [];
 
   constructor(options: StoreOptions) {
     this.file = path.join(options.dir, STORE_FILE);
     this.sessionFile = options.sessionFile;
+    this.hiddenFile = path.join(
+      options.sessionFile ? path.dirname(options.sessionFile) : options.dir,
+      HIDDEN_FILE,
+    );
     this.metrics = new MetricFolders(path.join(options.dir, METRICS_DIR));
     this.pending = new PendingOps(path.join(options.dir, PENDING_FILE));
     this.now = options.now ?? (() => new Date());
@@ -190,7 +202,37 @@ export class ProjectStore {
       this.metrics.cleanPartials();
     }
     this.ownSession = this.readOwnSession();
+    this.hiddenSumps = this.readHidden();
     return problems;
+  }
+
+  /** `HIDDEN_FILE`'s Sump IDs; none when it is missing or unreadable, so every Sump shows. */
+  private readHidden(): string[] {
+    try {
+      const read: unknown = parse(readFileSync(this.hiddenFile, "utf8"), { maxAliasCount: 0 });
+      const sumps = (read as { sumps?: unknown } | null)?.sumps;
+      return Array.isArray(sumps) ? sumps.filter((id): id is string => typeof id === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** The Sumps removed from this app only (REQ-000139-sJpO9KMY), by ID. */
+  hidden(): string[] {
+    return [...this.hiddenSumps];
+  }
+
+  /**
+   * Keep which Sumps are removed from this app only, in its own folder: the
+   * shared store is not written, so also while it is read-only. Those no
+   * longer in a project are forgotten.
+   */
+  setHidden(ids: readonly string[]): void {
+    const known = new Set(this.committed.projects.flatMap((p) => p.sumps.map((s) => s.id)));
+    const next = [...new Set(ids)].filter((id) => known.has(id));
+    if (JSON.stringify(next) === JSON.stringify(this.hiddenSumps)) return;
+    this.io.write(this.hiddenFile, stringify({ sumps: next }, { lineWidth: 0 }));
+    this.hiddenSumps = next;
   }
 
   /**

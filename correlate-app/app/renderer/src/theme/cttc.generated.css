@@ -1059,6 +1059,24 @@
   margin-left: auto;
   color: var(--muted);
 }
+/* What a mark means, while the pointer is on it (REQ-000139-sJpO9KMY): the
+   status bar's popup, in the body so that the sidebar does not clip it. */
+.pn-tip {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 8px));
+  padding: 6px 8px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
 /* A stream a sub-Sump collects: "via web1 (sub-Sump)" after its name (FR-000324-sJpO9KMY). */
 #action-bar .pn-detail {
   flex: 0 1 auto;
