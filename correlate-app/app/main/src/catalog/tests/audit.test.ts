@@ -68,6 +68,8 @@ describe("br-SUMP-000005-sJpO9KMY: the truth table", () => {
 
 /** How long an answering or refusing Sump is given: long enough for a loaded machine. */
 const ANSWER_MS = 5_000;
+/** How long a hung Sump is given while the others are answered: far longer than they take. */
+const HUNG_MS = 20_000;
 
 describe("br-SUMP-000005-sJpO9KMY: probing local Sumps", () => {
   it("finds an answering Sump existing, a closed port absent once confirmed, a silent one unknown", async () => {
@@ -100,29 +102,42 @@ describe("br-SUMP-000005-sJpO9KMY: probing local Sumps", () => {
   });
 
   it("never runs more than 4 probes at once, and a hung one does not hold up the rest", async () => {
+    const sumps = 9;
     let running = 0;
     let most = 0;
-    const slow = await serve((_req, res) => {
+    let answered = 0;
+    /** Answers the first probe, silent until every other one has its answer. */
+    let release: (() => void) | undefined;
+    const server = await serve((_req, res) => {
       running += 1;
       most = Math.max(most, running);
-      setTimeout(() => {
+      const answer = () => {
         running -= 1;
         res.writeHead(200);
         res.end("{}");
+      };
+      if (!release) {
+        release = answer;
+        return;
+      }
+      setTimeout(() => {
+        answer();
+        answered += 1;
+        if (answered === sumps - 1) release?.();
       }, 50);
     });
-    cleanups.push(() => slow.close());
-    for (let i = 0; i < 9; i += 1) {
-      catalog.recordConnect({ kind: "remote", sumpPort: portOf(slow), sshTarget: `h${i}` });
+    cleanups.push(() => server.close());
+    for (let i = 0; i < sumps; i += 1) {
+      catalog.recordConnect({ kind: "remote", sumpPort: portOf(server), sshTarget: `h${i}` });
     }
-    const forwards = { urlOf: () => slow.sump.baseUrl } as unknown as Forwards;
-    const started = Date.now();
-    const results = await auditSumps({ catalog, forwards }, { timeoutMs: 2_000 });
-    expect(results.every((r) => r.existence === "existing")).toBe(true);
+    const forwards = { urlOf: () => server.sump.baseUrl } as unknown as Forwards;
+    // No time is measured, so a slow machine does not fail this: were the rest
+    // held up by the hung one, it would run out of time and be `unknown`.
+    const results = await auditSumps({ catalog, forwards }, { timeoutMs: HUNG_MS });
+    expect(results.map((r) => r.existence)).toEqual(Array(sumps).fill("existing"));
     expect(most).toBeLessThanOrEqual(4);
     expect(most).toBeGreaterThan(1);
-    expect(Date.now() - started).toBeLessThan(2_000);
-  });
+  }, 60_000);
 });
 
 describe("br-SUMP-000005-sJpO9KMY: probing remote Sumps through SSH", () => {
