@@ -7,7 +7,7 @@ import { dockerRefused } from "./dockerpolicy.js";
 import type { Runner } from "./runner.js";
 
 /** What the Add Sump flow can offer. */
-export type Offer = "local" | "remote" | "skip";
+export type Offer = "local" | "remote";
 
 /** The startup plan. */
 /**
@@ -59,8 +59,8 @@ export async function dockerAvailable(run: Runner): Promise<boolean> {
 }
 
 /**
- * What to offer: a local Sump only with Docker; a remote Sump always; Skip
- * only on a first run with Docker (br-CONN-000006). While Docker is refused
+ * What to offer: a local Sump only with Docker; a remote Sump always
+ * (br-CONN-000006). While Docker is refused
  * on this computer (`refused`, br-CONN-000010-sJpO9KMY) it is not even asked.
  */
 export async function startupPlan(
@@ -73,7 +73,6 @@ export async function startupPlan(
   const offers: Offer[] = [];
   if (docker) offers.push("local");
   offers.push("remote");
-  if (firstRun && docker) offers.push("skip");
   return { firstRun, docker, offers, notices: PROVISIONING_NOTICES };
 }
 

@@ -25,11 +25,11 @@ const docker =
   async () => ({ code: up ? 0 : 1, stdout: up ? "29.0.0\n" : "", stderr: "", timedOut: false });
 
 describe("br-CONN-000006-sJpO9KMY: the startup plan", () => {
-  it("first run with Docker: local, remote and skip", async () => {
+  it("with Docker: local and remote", async () => {
     expect(await startupPlan(catalog, docker(true))).toEqual({
       firstRun: true,
       docker: true,
-      offers: ["local", "remote", "skip"],
+      offers: ["local", "remote"],
       notices: PROVISIONING_NOTICES,
     });
   });
@@ -40,11 +40,11 @@ describe("br-CONN-000006-sJpO9KMY: the startup plan", () => {
     expect(notices[0]).toContain("any Docker command");
   });
 
-  it("first run without Docker: remote only, no skip", async () => {
+  it("without Docker: remote only", async () => {
     expect((await startupPlan(catalog, docker(false))).offers).toEqual(["remote"]);
   });
 
-  it("later runs never offer skip", async () => {
+  it("offers the same on later runs", async () => {
     catalog.recordConnect({ kind: "local", sumpPort: 8765 });
     expect((await startupPlan(catalog, docker(true))).offers).toEqual(["local", "remote"]);
     expect((await startupPlan(catalog, docker(false))).offers).toEqual(["remote"]);

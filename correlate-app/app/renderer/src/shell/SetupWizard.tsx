@@ -93,10 +93,30 @@ const TARGET = /^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+$/;
 const isPort = (n: number | undefined) =>
   Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 65535;
 
+/**
+ * Docker on this computer: refused by the user, being asked, not answering,
+ * or answering. Only the last lets a Sump be installed here
+ * (br-CONN-000006-sJpO9KMY).
+ */
+export type DockerHere = "refused" | "checking" | "absent" | "ready";
+
+/** Why no Sump can be installed on this computer: beside the choice, and as its page's problem. */
+const NO_LOCAL: Record<Exclude<DockerHere, "ready">, { note: string; problem: string }> = {
+  refused: { note: "Docker is not used here", problem: "Docker is not used on this computer." },
+  checking: {
+    note: "checking for Docker…",
+    problem: "Still checking for Docker on this computer: try again in a moment.",
+  },
+  absent: {
+    note: "Docker does not answer here",
+    problem: "Docker does not answer on this computer: start it, or choose a host over SSH.",
+  },
+};
+
 /** Why the Sump page's answers are refused, or "". */
-export function sumpProblem(a: SetupAnswers, dockerRefused: boolean): string {
+export function sumpProblem(a: SetupAnswers, docker: DockerHere): string {
   const s = a.script.sump;
-  if (s.where === "local") return dockerRefused ? "Docker is not used on this computer." : "";
+  if (s.where === "local") return docker === "ready" ? "" : NO_LOCAL[docker].problem;
   if (!s.target || !TARGET.test(s.target)) return 'The SSH target is "host" or "user@host".';
   if (!isPort(s.sshPort)) return "The SSH port is a whole number from 1 to 65535.";
   if (!isPort(s.sumpPort)) return "The Sump port is a whole number from 1 to 65535.";
@@ -191,6 +211,8 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
   const [templates, setTemplates] = useState<SumpTemplate[]>([]);
   const [taken, setTaken] = useState<string[]>([]);
   const [dockerRefused, setDockerRefused] = useState(false);
+  /** Whether Docker answers here; null until it was asked. */
+  const [dockerAnswers, setDockerAnswers] = useState<boolean | null>(null);
   const [draft, setDraft] = useState<StreamDraft>(NEW_STREAM);
   const [steps, setSteps] = useState<SetupStep[] | null>(null);
   const [running, setRunning] = useState(false);
@@ -217,8 +239,31 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
     setError("");
     void bridge.templates?.list().then((r) => setTemplates(r.ok ? r.value : []));
     void bridge.store?.get().then((v) => setTaken(v.projects.map((p) => p.name)));
+    setDockerAnswers(null);
     void bridge.preferences?.docker?.().then((d) => setDockerRefused(d.refused));
   }, [open, from, bridge]);
+
+  // Asked on opening and again on each visit to the Sump page, so Docker
+  // started meanwhile is seen without losing the answers given.
+  const onSumpPage = page === 1;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: onSumpPage asks again.
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    const answer = (docker: boolean) => {
+      if (current) setDockerAnswers(docker);
+    };
+    // An older main process has no plan: the install itself checks Docker.
+    if (!bridge.sump.plan) answer(true);
+    else
+      bridge.sump.plan().then(
+        (p) => answer(p.docker),
+        () => answer(false),
+      );
+    return () => {
+      current = false;
+    };
+  }, [open, from, bridge, onSumpPage]);
 
   useEffect(() => {
     if (!open || !bridge.setup) return;
@@ -232,9 +277,17 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
   const setSump = (change: Partial<SetupScript["sump"]>) =>
     setAnswers((a) => ({ ...a, script: { ...a.script, sump: { ...a.script.sump, ...change } } }));
 
+  const docker: DockerHere = dockerRefused
+    ? "refused"
+    : dockerAnswers === null
+      ? "checking"
+      : dockerAnswers
+        ? "ready"
+        : "absent";
+
   const problemOf = (at: number): string => {
     if (at === 0) return projectProblem(script.project, steps?.[0]?.state === "done" ? [] : taken);
-    if (at === 1) return sumpProblem(answers, dockerRefused);
+    if (at === 1) return sumpProblem(answers, docker);
     if (at === 2) return streamsProblem(answers);
     return "";
   };
@@ -436,16 +489,16 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
                   type="radio"
                   name="setup-where"
                   value={w}
-                  disabled={w === "local" && dockerRefused}
+                  disabled={w === "local" && docker !== "ready"}
                   checked={sump.where === w}
                   onChange={() => setSump({ where: w })}
                 />{" "}
                 {w === "remote"
                   ? "Install a Sump on a host over SSH"
                   : w === "local"
-                    ? dockerRefused
-                      ? "Install a Sump on this computer (Docker is not used here)"
-                      : "Install a Sump on this computer"
+                    ? docker === "ready"
+                      ? "Install a Sump on this computer"
+                      : `Install a Sump on this computer (${NO_LOCAL[docker].note})`
                     : "Join a Sump running on a host"}
               </label>
             ))}

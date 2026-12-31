@@ -6,7 +6,8 @@
  * install here when Docker is refused, and sum up every step in order.
  * TEST-000400-sJpO9KMY (FR-000399-sJpO9KMY): Set Up shows each step's state;
  * a failed step is shown with its reason, its page opened, and Resume runs
- * from it. TEST-000401-sJpO9KMY (FR-000400-sJpO9KMY): a script opens the
+ * from it. TEST-000432-sJpO9KMY (br-CONN-000006-sJpO9KMY): an install here
+ * is offered only once Docker answered. TEST-000401-sJpO9KMY (FR-000400-sJpO9KMY): a script opens the
  * wizard at its first page missing a value, or its summary, and nothing runs
  * until Set Up; Save as Setup Script… sends the answers but no secret.
  */
@@ -74,6 +75,8 @@ const template: SumpTemplate = {
 async function opened(
   options: {
     refused?: boolean;
+    /** Whether Docker answers here (it does, unless told otherwise). */
+    plan?: () => Promise<{ docker: boolean }>;
     from?: { script: SetupScript; ask: string[]; notes: string[] };
     run?: (steps: SetupStep[]) => Promise<unknown>;
   } = {},
@@ -99,7 +102,10 @@ async function opened(
   const save = vi.fn(async () => ({ ok: true, file: "/x/Shop.setup.yaml" }));
   const say = vi.fn();
   const bridge = {
-    sump: { chooseFile: async () => "/keys/id" },
+    sump: {
+      chooseFile: async () => "/keys/id",
+      plan: options.plan ?? (async () => ({ docker: !options.refused })),
+    },
     status: { add: vi.fn() },
     templates: { list: async () => ({ ok: true, value: [template] }) },
     store: { get: async () => ({ projects: [{ id: "p1", name: "Other" }] }) },
@@ -238,6 +244,76 @@ describe("TEST-000399-sJpO9KMY: the setup wizard's pages", () => {
       "Install a Sump on ops@shop",
       "Add data stream db:22",
     ]);
+  });
+});
+
+describe("TEST-000432-sJpO9KMY: an install on this computer only when Docker answers", () => {
+  const local = () => $<HTMLInputElement>('input[name="setup-where"][value="local"]');
+  const label = () => local()?.parentElement?.textContent;
+  const toSump = async () => {
+    await act(async () => type($<HTMLInputElement>("#setup-project"), "Shop"));
+    await click("Next");
+  };
+
+  it("offers it, and goes on with it, when Docker answers", async () => {
+    await opened();
+    await toSump();
+    expect(local()?.disabled).toBe(false);
+    expect(label()).toBe(" Install a Sump on this computer");
+    await act(async () => local()?.click());
+    await click("Next");
+    expect(page()).toBe("Data streams");
+  });
+
+  it("is disabled, saying why, when Docker is absent or cannot be asked; a host over SSH stays offered", async () => {
+    const plan = vi.fn(async () => ({ docker: false }));
+    await opened({ plan });
+    await toSump();
+    expect(local()?.disabled).toBe(true);
+    expect(label()).toContain("Docker does not answer here");
+    expect($<HTMLInputElement>('input[name="setup-where"][value="remote"]')?.disabled).toBe(false);
+    plan.mockRejectedValue(new Error("gone"));
+    await click("Back");
+    await click("Next");
+    expect(local()?.disabled).toBe(true);
+  });
+
+  it("is disabled until Docker has answered", async () => {
+    let answer: (p: { docker: boolean }) => void = () => {};
+    await opened({ plan: () => new Promise((resolve) => (answer = resolve)) });
+    await toSump();
+    expect(local()?.disabled).toBe(true);
+    expect(label()).toContain("checking for Docker…");
+    await act(async () => answer({ docker: true }));
+    expect(local()?.disabled).toBe(false);
+  });
+
+  it("runs no script's install here without Docker, and sees Docker started meanwhile", async () => {
+    const script = {
+      version: 1,
+      project: "Shop",
+      sump: { where: "local" },
+      selfFollowed: { containers: [], services: [] },
+      streams: [],
+      events: [],
+    } as unknown as SetupScript;
+    let up = false;
+    const h = await opened({
+      plan: async () => ({ docker: up }),
+      from: { script, ask: [], notes: [] },
+    });
+    expect(page()).toBe("Summary");
+    await click("Set Up");
+    expect(h.run).not.toHaveBeenCalled();
+    expect(page()).toBe("Log Sump");
+    expect(error()).toContain("Docker does not answer on this computer");
+    up = true;
+    await click("Back");
+    await click("Next");
+    expect(local()?.disabled).toBe(false);
+    expect(local()?.checked).toBe(true);
+    await click("Next");
+    expect(page()).toBe("Data streams");
   });
 });
 

@@ -239,7 +239,7 @@ contextBridge.exposeInMainWorld("correlate", {
       ipcRenderer.on(SUMP_ACTIVE_EVENT, handler);
       return () => ipcRenderer.removeListener(SUMP_ACTIVE_EVENT, handler);
     },
-    /** What the Add Sump flow offers: `{ firstRun, docker, offers }`. */
+    /** What the Add Sump flow offers: `{ firstRun, docker, offers, notices }`. */
     plan: () => ipcRenderer.invoke(PLAN_CHANNEL),
     /** Provision a Sump here; `{ switchTo: true }` moves this window to it once connected. */
     provisionLocal: (options) => ipcRenderer.invoke(PROVISION_LOCAL_CHANNEL, options),
