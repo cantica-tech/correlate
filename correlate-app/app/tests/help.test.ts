@@ -1,9 +1,10 @@
 /**
  * TEST-000436-sJpO9KMY (FR-000431-sJpO9KMY): the guides as help pages: what
  * they say as HTML, their links leading to a page and heading that exist, and
- * none of their text taken as markup.
+ * none of their text taken as markup. TEST-000438-sJpO9KMY
+ * (FR-000433-sJpO9KMY): what a guide names in bold is in the app.
  */
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -56,4 +57,36 @@ describe("TEST-000436-sJpO9KMY: the help pages", () => {
     expect(slug("Updates and Sump upgrades")).toBe("updates-and-sump-upgrades");
     expect(slug("What's new, in 0.1.3?")).toBe("whats-new-in-013");
   });
+});
+
+/** Keys and problems' names: in bold in a guide, not on a button or a menu. */
+const NOT_LABELS = new Set([
+  "Right-click",
+  "Shift+Enter",
+  "↑",
+  "↓",
+  "☰",
+  "A host stops answering",
+  "Fetch Sources fails",
+]);
+
+describe("TEST-000438-sJpO9KMY: the guides of a project's tab, events and Preferences", () => {
+  const app = path.resolve(docs, "../app");
+  const source = ["main.cjs", ...globSync("{main,renderer}/src/**/*.{ts,tsx}", { cwd: app })]
+    .filter((file) => !file.includes("tests"))
+    .map((file) => readFileSync(path.join(app, file), "utf8"))
+    .join(" ")
+    .replace(/\s+/g, " ");
+
+  it.each(["charts.md", "logs.md", "streams.md", "events.md", "preferences.md"])(
+    "%s names only buttons and menu items the app has",
+    (name) => {
+      const labels = [...(text[name] ?? "").replace(/\s+/g, " ").matchAll(/\*\*(.+?)\*\*/g)]
+        .map(([, label = ""]) => label)
+        .filter((label) => !NOT_LABELS.has(label));
+      expect(labels.length).toBeGreaterThan(5);
+      const missing = labels.filter((l) => !l.split(" > ").every((part) => source.includes(part)));
+      expect(missing).toEqual([]);
+    },
+  );
 });

@@ -19,6 +19,16 @@ an extension of VS Code. This guide is for both.
 
 - [Projects, Sumps and metrics](projects.md): projects, Log Sumps, metric
   files, tabs, recording, the setup wizard, import and export, and updates.
+- [Data streams](streams.md): the hosts a Log Sump collects from, and the
+  containers it follows there.
+- [Charts and the timeline](charts.md): reading the charts, moving through
+  time, snapshots, captures and opened metric files.
+- [Logs](logs.md): the log panels, their search, and the entries behind a
+  spike.
+- [Events](events.md): saving telemetry and logs by itself when something
+  happens.
+- [Preferences](preferences.md): every setting, the colors, and logs for a
+  bug report.
 - [The project store](store-recovery.md): where your data is, how to back it
   up, what each message about it means, and how to go back to an earlier
   release.

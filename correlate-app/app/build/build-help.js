@@ -17,7 +17,16 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DOCS = path.join(ROOT, "../docs");
 
 /** The guides, in the order help lists them; the first is where it opens. */
-export const GUIDES = /** @type {const} */ (["help.md", "projects.md", "store-recovery.md"]);
+export const GUIDES = /** @type {const} */ ([
+  "help.md",
+  "projects.md",
+  "streams.md",
+  "charts.md",
+  "logs.md",
+  "events.md",
+  "preferences.md",
+  "store-recovery.md",
+]);
 
 /** Text made safe in an element or a quoted attribute. @param {string} text */
 const escapeHtml = (text) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
