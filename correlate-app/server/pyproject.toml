@@ -4,7 +4,7 @@
 [project]
 # Distribution name; the import package is `correlate_sump`.
 name = "correlate-sump"
-version = "0.1.19"
+version = "0.1.20"
 description = "correlate-app's Sump: the containerized telemetry and log collector"
 readme = "README.md"
 license = "Apache-2.0"
