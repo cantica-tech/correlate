@@ -78,6 +78,9 @@ describe.skipIf(headless)("the detached sidebar's window", () => {
     await sidebar.getByRole("textbox", { name: "New name for Atlas" }).fill("Globe");
     await sidebar.keyboard.press("Enter");
     await row(sidebar, "Globe").waitFor();
+    // The row can have its new name before the editor closes, which keeps every
+    // key pressed until then.
+    await sidebar.getByRole("textbox", { name: /^New name for/ }).waitFor({ state: "detached" });
     // What the page made of the key, for when the save is not said.
     await sidebar.evaluate(() => {
       window.addEventListener("keydown", (e) => {
