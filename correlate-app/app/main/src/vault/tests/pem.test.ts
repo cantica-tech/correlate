@@ -70,8 +70,11 @@ describe("br-VAULT-000001-sJpO9KMY: scrypt at its real cost", () => {
   it("derives a 32-byte key with the default parameters", async () => {
     const { deriveKey, SCRYPT_DEFAULT } = await import("../cipher.js");
     expect(SCRYPT_DEFAULT).toEqual({ N: 2 ** 17, r: 8, p: 1 });
-    const start = performance.now();
-    expect(deriveKey("correct horse", Buffer.alloc(16), SCRYPT_DEFAULT)).toHaveLength(32);
-    expect(performance.now() - start).toBeLessThan(5_000);
-  });
+    // Python's hashlib.scrypt gives this key for the same passphrase, salt and
+    // cost; any other cost gives another. No time is measured, so a slow
+    // machine does not fail this.
+    expect(deriveKey("correct horse", Buffer.alloc(16), SCRYPT_DEFAULT).toString("hex")).toBe(
+      "9730d2fef1c44d8860d2e44be686645e3ee5badebe191c03fbafbb05d0f93169",
+    );
+  }, 60_000);
 });
