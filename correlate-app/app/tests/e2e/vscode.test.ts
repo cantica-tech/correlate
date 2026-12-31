@@ -280,8 +280,49 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     // Dismissed: asked again, it opens again.
     await sidebar.getByRole("button", { name: "Preferences" }).click();
     const third = await floatWith(app, page, "#dlg-preferences[open]");
-    await third.frame.locator("#dlg-preferences").press("Escape");
+    // The window can be gone before the key is let go, which `press` then
+    // rejects for: that it closes is checked next.
+    await third.frame
+      .locator("#dlg-preferences")
+      .press("Escape")
+      .catch(() => {});
     await expect.poll(() => third.window.isClosed(), { timeout: 15_000 }).toBe(true);
+  }, 60_000);
+
+  it("BUG-000129: a dialog opens in its own window when that window does not get the focus", async () => {
+    // As on a busy computer: VS Code's main window keeps the focus, the new
+    // one never has it.
+    await page.evaluate(() => {
+      const open = window.open;
+      const own = document as { hasFocus?: () => boolean };
+      own.hasFocus = () => true;
+      window.open = (...args) => {
+        const made = open.apply(window, args) as (Window & typeof globalThis) | null;
+        if (made) made.Document.prototype.hasFocus = () => false;
+        return made;
+      };
+      window.dispatchEvent(new Event("focus"));
+      Object.assign(window, {
+        unfocused: () => {
+          window.open = open;
+          delete own.hasFocus;
+        },
+      });
+    });
+    try {
+      await sidebar.getByRole("button", { name: "Preferences" }).click();
+      const alone = await floatWith(app, page, "#dlg-preferences[open]");
+      expect(await page.locator(".tab", { hasText: "Preferences" }).count()).toBe(0);
+      // Show It leaves it there.
+      await main.getByRole("button", { name: "Show It" }).click();
+      await page.waitForTimeout(1_000);
+      expect(alone.window.isClosed()).toBe(false);
+      expect(await page.locator(".tab", { hasText: "Preferences" }).count()).toBe(0);
+      await alone.window.close();
+      await expect.poll(() => main.locator(".floating-shade").count(), { timeout: 15_000 }).toBe(0);
+    } finally {
+      await page.evaluate(() => (window as unknown as { unfocused(): void }).unfocused());
+    }
   }, 60_000);
 
   it("TEST-000418, REQ-000137: the projects are the desktop app's store, everything else the extension's own", async () => {

@@ -45,6 +45,23 @@ async function closePlaceholders(): Promise<void> {
   if (tabs.length) await vscode.window.tabGroups.close(tabs, true);
 }
 
+/**
+ * The editor column of the empty window just made for a dialog
+ * (BUG-000129-sJpO9KMY): its placeholder's, else the last empty one, VS Code
+ * listing its other windows' after its main one's. Not the active one, which
+ * is the main window's for as long as the new window has not got the focus.
+ */
+function newWindowColumn(sized: boolean): vscode.ViewColumn {
+  const made = vscode.window.tabGroups.all.filter(({ tabs }) =>
+    sized
+      ? tabs.some(
+          ({ input }) => input instanceof vscode.TabInputText && input.uri.scheme === PLACEHOLDER,
+        )
+      : tabs.length === 0,
+  );
+  return made.at(-1)?.viewColumn ?? vscode.ViewColumn.Active;
+}
+
 /** The app in this VS Code window. */
 class Correlate {
   private view: vscode.WebviewView | undefined;
@@ -169,7 +186,7 @@ class Correlate {
         const made = vscode.window.createWebviewPanel(
           DIALOG,
           "correlate",
-          { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
+          { viewColumn: newWindowColumn(sized), preserveFocus: false },
           {
             enableScripts: true,
             retainContextWhenHidden: true,
