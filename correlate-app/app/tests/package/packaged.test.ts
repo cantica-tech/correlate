@@ -3,7 +3,7 @@
  * `task app:package` has built this system's installer, the app it holds
  * starts, opens its window from the archive, says its own version (the
  * Sump image it provisions is tagged with it, `sumpImage`), and carries its
- * build stamp. Skipped when nothing was packaged here.
+ * build stamp, its license and its notice. Skipped when nothing was packaged here.
  *
  * It runs with a throwaway home folder, so the user's own catalog, vault and
  * settings are never read or written.
@@ -81,6 +81,16 @@ describe.skipIf(!executable)("br-BUILD-000010-sJpO9KMY: the packaged app", () =>
         return fs.readdirSync(`${electronApp.getAppPath()}/renderer/dist/help`);
       });
       expect(help).toEqual(expect.arrayContaining(["help.html", "help.css"]));
+      // The license and the credits of its icons, beside the archive, as in the repository.
+      const shipped = await app.evaluate(() => {
+        const fs = process.getBuiltinModule("node:fs") as typeof import("node:fs");
+        return ["LICENSE", "NOTICE"].map((name) =>
+          fs.readFileSync(`${process.resourcesPath}/${name}`, "utf8"),
+        );
+      });
+      expect(shipped).toEqual(
+        ["LICENSE", "NOTICE"].map((name) => readFileSync(path.join(APP, "../..", name), "utf8")),
+      );
     } finally {
       await app.close();
       rmSync(home, { recursive: true, force: true });
