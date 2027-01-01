@@ -581,7 +581,7 @@ function orphansGroup(panel: PanelView): TreeItem[] {
   return [
     {
       id: `p:${panel.id}/orphans`,
-      icon: "sidebar-sources",
+      icon: "sumps",
       label: "Orphaned Sub-Sumps",
       children: orphans.map((s) => ({
         id: `os:${panel.id}:${s.id}`,
@@ -611,7 +611,7 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
       children: [
         {
           id: `p:${panel.id}/sumps`,
-          icon: "sidebar-sources",
+          icon: "sumps",
           label: "Log Sumps",
           children: panel.sumps
             .filter((s) => s.parent === undefined && s.state !== "orphaned")

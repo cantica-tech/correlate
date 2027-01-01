@@ -7,9 +7,10 @@
  * writes those `.svg` files again from their sources, where they are checked
  * out next to this repository: cttc's sidebar icons and the inline SVGs of
  * its `index.html` and `action-bar.html`, named by hand after what they mean
- * (`CTTC_SHAPES`), and the correlator set
- * (`~/sources/icons/correlator`), under the names decided in
- * FEAT-000020-sJpO9KMY. `--dry-run` with `--import` prints the names only.
+ * (`CTTC_SHAPES`), the correlator set (`~/sources/icons/correlator`), under
+ * the names decided in FEAT-000020-sJpO9KMY, and those picked from the
+ * user's collection (`~/sources/icons/mycollection`, `COLLECTION_NAMES`).
+ * `--dry-run` with `--import` prints the names only.
  *
  * Cleaning: no XML prologue, doctype, comment or editor metadata; no fixed
  * size on the root; a viewBox; fills and strokes in `currentColor` (the app
@@ -25,40 +26,34 @@ const ICONS = path.join(APP, "renderer/src/icons");
 const SOURCES = path.resolve(APP, "../../..");
 const CTTC = path.join(SOURCES, "cttc/app/renderer");
 const CORRELATOR = path.join(SOURCES, "icons/correlator");
+const COLLECTION = path.join(SOURCES, "icons/mycollection/svg");
 
 /** The correlator set: file → icon name (FEAT-000020-sJpO9KMY). @type {Record<string, string>} */
 const CORRELATOR_NAMES = {
-  "sump.svg": "sump",
   "data-stream.svg": "data-stream",
   "stream.svg": "stream",
-  "project.svg": "project",
   "track.svg": "track",
   "recordind.svg": "recordind",
   "correlator.svg": "correlator",
   "correlator-app.svg": "correlator-app",
 };
 
+/**
+ * The user's collection (Flaticon): file → icon name. A project is a journal;
+ * a Log Sump is a tank fed by a pipe, and the Log Sumps group several tanks.
+ * @type {Record<string, string>}
+ */
+const COLLECTION_NAMES = {
+  "008-journal.svg": "project",
+  "043-water-tank.svg": "sump",
+  "046-oil-tank.svg": "sumps",
+};
+
 /** Icons keeping their own colors. */
 export const COLORED = new Set(["correlator-app"]);
 
-/**
- * Icons drawn mirrored, left to right: the Sump's sources on the left,
- * flowing into its store on the right, as it gathers data.
- */
-const MIRRORED = new Set(["sump"]);
-
 /** Icons drawn for this app, with no source to import from: kept as they are (REQ-000144-sJpO9KMY). */
 const OWN = ["host", "container", "service"];
-
-/** A clean SVG mirrored on its vertical axis, within its viewBox. @param {string} svg */
-export function mirrored(svg) {
-  const [x = 0, , width = 0] = (/viewBox="([^"]+)"/.exec(svg)?.[1] ?? "")
-    .split(/[\s,]+/)
-    .map(Number);
-  return svg
-    .replace(/(<svg\b[^>]*>)/, `$1<g transform="matrix(-1,0,0,1,${2 * x + width},0)">`)
-    .replace(/<\/svg>\s*$/, "</g></svg>\n");
-}
 
 /**
  * cttc's inline SVGs, by shape (the first 6 hex digits of the SHA-1 of the
@@ -212,15 +207,15 @@ export function cttcLogMenu() {
 
 /** @param {boolean} dryRun */
 function importAll(dryRun) {
-  if (!existsSync(CTTC) || !existsSync(CORRELATOR)) {
-    throw new Error(`--import needs ${CTTC} and ${CORRELATOR} checked out`);
+  if (![CTTC, CORRELATOR, COLLECTION].every((dir) => existsSync(dir))) {
+    throw new Error(`--import needs ${CTTC}, ${CORRELATOR} and ${COLLECTION}`);
   }
   /** @type {Record<string, string>} */
   const sources = {};
   const seen = new Map();
   /** @param {string} name @param {string} svg @param {string} where */
   const write = (name, svg, where) => {
-    const body = MIRRORED.has(name) ? mirrored(clean(svg, name)) : clean(svg, name);
+    const body = clean(svg, name);
     const hash = createHash("sha256").update(body).digest("hex");
     if (seen.has(hash) || sources[name]) return;
     seen.set(hash, name);
@@ -229,6 +224,13 @@ function importAll(dryRun) {
   };
   for (const [file, name] of Object.entries(CORRELATOR_NAMES)) {
     write(name, readFileSync(path.join(CORRELATOR, file), "utf8"), `icons/correlator/${file}`);
+  }
+  for (const [file, name] of Object.entries(COLLECTION_NAMES)) {
+    write(
+      name,
+      readFileSync(path.join(COLLECTION, file), "utf8"),
+      `icons/mycollection/svg/${file}`,
+    );
   }
   for (const file of readdirSync(path.join(CTTC, "assets/sidebar")).filter((f) =>
     f.endsWith(".svg"),
