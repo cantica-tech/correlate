@@ -453,6 +453,16 @@ async function mount(collapsed = false, more: Record<string, unknown> = {}) {
 }
 const tool = (id: string) => host.querySelector<HTMLButtonElement>(`[data-tool="${id}"]`);
 const editor = () => host.querySelector<HTMLInputElement>(".pn-input");
+/** In Export Project…'s dialog, choose the archive without keys and export it. */
+async function exportZip() {
+  const dlg = document.querySelector("#dlg-export-project");
+  const zip = [...(dlg?.querySelectorAll("label") ?? [])].find((l) =>
+    l.textContent?.includes("(.zip)"),
+  );
+  await act(async () => zip?.querySelector("input")?.click());
+  await act(async () => dlg?.querySelector<HTMLButtonElement>("#ep-export")?.click());
+  await flush();
+}
 async function type(input: HTMLInputElement, value: string) {
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -680,7 +690,7 @@ describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
     await act(async () =>
       (await menuOf(`p:${id}`)).find((e) => e.textContent === "Export Project…")?.click(),
     );
-    await flush();
+    await exportZip();
     expect(store.exportProject).toHaveBeenLastCalledWith(id, false);
     expect(said).toContain("Exported Payments to x.zip.");
   });
@@ -1711,7 +1721,7 @@ describe("Phase 4: project archives and imported Sumps (REQ-000074-sJpO9KMY)", (
     await mount();
     expect(tool("export")?.getAttribute("aria-disabled")).not.toBe("true");
     await act(async () => tool("export")?.click());
-    await flush();
+    await exportZip();
     expect(store.exportProject).toHaveBeenLastCalledWith(id, false);
     expect(dialog("dlg-export-missing")?.textContent).toContain("gone.recording");
     const labels = [
@@ -1733,6 +1743,54 @@ describe("Phase 4: project archives and imported Sumps (REQ-000074-sJpO9KMY)", (
     expect(host.querySelector('[data-id="p:prj-1"] > .pn-row')?.getAttribute("data-selected")).toBe(
       "true",
     );
+  });
+
+  it("TEST-000460, TEST-000461-sJpO9KMY: asks an encrypted file's key, then to connect its Sumps", async () => {
+    await mount();
+    const plain = store.importProject.getMockImplementation();
+    (store.importProject as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      async (file?: string, name?: string, given?: string) => {
+        if (given !== "right")
+          return {
+            ok: false,
+            needsKey: {
+              file: "/d/P.correlate-project",
+              ...(given ? { reason: "That key does not open this file." } : {}),
+            },
+            view: await store.get(),
+          };
+        const done = (await plain?.(file, name)) as { view: WorkspaceView };
+        const panel = done.view.panels[done.view.panels.length - 1];
+        if (panel)
+          panel.sumps = [
+            {
+              id: "imp-1",
+              label: "ops@box",
+              streams: [],
+              events: [],
+              imported: { private: false, servers: [] },
+            },
+          ] as unknown as typeof panel.sumps;
+        return done;
+      },
+    );
+    await act(async () => tool("import")?.click());
+    await flush();
+    const input = () => dialog("dlg-import-key")?.querySelector<HTMLInputElement>("#ik-key");
+    await type(input() as HTMLInputElement, "wrong");
+    await act(async () => button("dlg-import-key", "Import")?.click());
+    await flush();
+    expect(dialog("dlg-import-key")?.textContent).toContain("That key does not open this file.");
+    await type(input() as HTMLInputElement, "right");
+    await act(async () => button("dlg-import-key", "Import")?.click());
+    await flush();
+    expect(store.importProject).toHaveBeenLastCalledWith(
+      "/d/P.correlate-project",
+      undefined,
+      "right",
+    );
+    expect(dialog("dlg-import-key")?.open ?? false).toBe(false);
+    expect(dialog("dlg-connect-imported")?.textContent).toContain("ops@box");
   });
 
   it("names a taken archive again in place, suggesting “(2)”; Escape imports nothing", async () => {

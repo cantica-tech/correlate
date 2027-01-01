@@ -324,12 +324,15 @@ wizard asks for it again.
 
 ## Import and export
 
-- **Export Project…** (Ctrl+Shift+S) writes the active project as a `.zip`:
+- **Export Project…** (Ctrl+Shift+S) asks how to write the active project:
+  as an encrypted file with access to its Log Sumps, described below, or as
+  an **Archive without keys (.zip)**. The `.zip` holds
   its `project.yaml` and its metric files, in their folders. It holds no key,
   token or password. Files outside the store that the project referenced are
   copied in. If some are missing, you are asked whether to export without
   them. Unsaved changes are included, and the status bar says so.
-- **Import Project…** checks the whole archive before writing anything. It
+- **Import Project…** takes either. It checks the whole archive before
+  writing anything. It
   refuses an archive with paths leaving it, links, encrypted entries or names
   that differ only by case, with more than 20,000 entries, that unpacks to
   more than 4 GiB in all or more than 2 GiB for one entry, or to more than
@@ -352,6 +355,41 @@ wizard asks for it again.
   only; **Show Removed Log Sumps**, in the menu of Log Sumps, brings it back.
   Both work while the other app is open. Once the projects are writable,
   Remove Log Sump… can also take it out of the project in both apps.
+
+### Export a project with its keys
+
+**Encrypted file, with access to its Log Sumps** writes
+`<project>.correlate-project`. It holds the project's Log Sumps, their data
+sources with what each collects, their events, and a new SSH key for each
+Sump's host. Tick **Include its metric files** to add those too.
+
+- correlate makes each SSH key for this export and adds it to the host. Your
+  own keys are never in the file. If a host does not answer, correlate names
+  it and asks whether to go on without its key.
+- Once the file is written, its key is shown with **Copy**. It is shown once
+  and kept nowhere: if you lose it, export again.
+- Send the file and its key separately. Whoever has both can log in to those
+  hosts as the SSH user you connect with, who can use Docker there.
+
+To import it, choose the file in **Import Project…**, in the desktop app or in
+VS Code, and paste its key. correlate then offers to connect you to its Log
+Sumps. **Connect** adds you to each Sump's users, and adds the project's data
+sources and events that you do not have there yet. **Not Now** leaves it for
+later: **Reconnect…**, on the Sump's menu, asks again.
+
+Some things are not in the file:
+
+- a private Sump's access key: give it separately, it is asked for when
+  connecting;
+- a log-sump server's API key: it is asked for when connecting, or later in
+  **Add Data Source…**;
+- a way to reach a Sump installed on the computer that exported the project.
+  Like in a `.zip`, it is linked to the other computer's own local Sump.
+
+**Exported Keys…**, in **Sump Settings…**, lists the keys that exports made on
+the Sump's host. **Revoke** takes one off the host: the file no longer
+connects, and whoever imported it loses the connection, unless they have a
+key of their own on that host. An exported key does not expire by itself.
 
 ## If something goes wrong
 

@@ -66,6 +66,9 @@ import type {
 import { AccessKeyDialog } from "./AccessKeyDialog.js";
 import { type EditedSump, EditSumpDialog, type SumpSetting } from "./EditSumpDialog.js";
 import { explorerRow, treeOf, useExplorer } from "./Explorer.js";
+import { ExportedKeysDialog } from "./ExportedKeysDialog.js";
+import { ExportProjectDialog } from "./ExportProjectDialog.js";
+import { ConnectImportedDialog, ImportKeyDialog } from "./ImportedDialogs.js";
 import { NameEditor } from "./NameEditor.js";
 import { fileIcon } from "./nodeIcons.js";
 import {
@@ -170,7 +173,7 @@ type Naming =
   | { kind: "new"; andSump?: boolean }
   | { kind: "rename"; id: string }
   /** An archive whose name is taken or refused: named again before anything is written. */
-  | { kind: "import"; file: string; suggested: string; reason: string }
+  | { kind: "import"; file: string; suggested: string; reason: string; key?: string }
   | null;
 
 /** A destructive action waiting for its confirmation: what will happen, in order. */
@@ -726,6 +729,14 @@ export function ProjectsArea({
     name: string;
     missing: string[];
   } | null>(null);
+  /** Export Project…'s project (FR-000454-sJpO9KMY). */
+  const [exporting, setExporting] = useState<{ id: string; name: string } | null>(null);
+  /** The encrypted file whose key Import Project… asks for (FR-000456-sJpO9KMY). */
+  const [importKey, setImportKey] = useState<{ file: string; reason?: string } | null>(null);
+  /** The imported Sumps to connect with the keys they came with (FR-000457-sJpO9KMY). */
+  const [connecting, setConnecting] = useState<PanelSumpView[] | null>(null);
+  /** Exported Keys…'s Sump (FR-000458-sJpO9KMY). */
+  const [exportedOn, setExportedOn] = useState<{ id: string; label: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [focusRequest, setFocusRequest] = useState<{ id: string; seq: number } | null>(null);
   const toolbar = useRef<HTMLDivElement>(null);
@@ -816,38 +827,61 @@ export function ProjectsArea({
   }, [loadable.length, say]);
 
   /** Import Project… (REQ-000074): an archive in as a new project, named again if taken. */
-  const importProject = async (file?: string, name?: string): Promise<string | null> => {
+  const importProject = async (
+    file?: string,
+    name?: string,
+    key?: string,
+  ): Promise<string | null> => {
     if (!store?.importProject) return "Importing a project is not available here.";
     if (!writable) {
       say(why);
       return why;
     }
-    const answer = await store.importProject(file, name);
+    const answer = await (key === undefined
+      ? store.importProject(file, name)
+      : store.importProject(file, name, key));
     setView(answer.view);
     if (answer.cancelled) return null;
+    if (answer.needsKey) {
+      setImportKey(answer.needsKey);
+      return answer.needsKey.reason ?? null;
+    }
     if (answer.needsName) {
       const { file: from, suggested, reason } = answer.needsName;
+      setImportKey(null);
       if (naming?.kind === "import") return reason;
       say(reason);
-      setNaming({ kind: "import", file: from, suggested, reason });
+      setNaming({ kind: "import", file: from, suggested, reason, key });
       return null;
     }
     if (!answer.ok) {
       if (answer.message) say(answer.message);
       return answer.message ?? "Not imported.";
     }
+    setImportKey(null);
     setNaming(null);
     if (answer.imported) {
       setSelectedRow(`p:${answer.imported}`);
       focusRow(`p:${answer.imported}`);
+      const came = answer.view.panels
+        .find((p) => p.id === answer.imported)
+        ?.sumps.filter((s) => s.imported);
+      if (came && came.length > 0) setConnecting(came);
     }
     if (answer.message) say(answer.message);
     return null;
   };
   /**
-   * Export Project… (REQ-000074): the selected project, or `which` (its own
-   * menu's, FR-000393-sJpO9KMY), as an archive; missing files asked about.
+   * Export Project…: the selected project, or `which` (its own menu's,
+   * FR-000393-sJpO9KMY); its dialog asks for the encrypted file or the `.zip`.
    */
+  const askExport = (which?: string) => {
+    if (!store?.exportProject) return say("Exporting a project is not available here.");
+    const panel = view?.panels.find((p) => p.id === (which ?? view.selected));
+    if (!panel) return say("Select a project to export.");
+    setExporting({ id: panel.id, name: panel.name });
+  };
+  /** Export a project as a `.zip` (REQ-000074); missing files asked about. */
   const exportProject = async (goOn = false, which?: string) => {
     if (!store?.exportProject) return say("Exporting a project is not available here.");
     const id = which ?? view?.selected ?? null;
@@ -862,15 +896,15 @@ export function ProjectsArea({
   };
 
   // The File menu's project items, asked of the window showing the sidebar.
-  const asks = useRef({ startNew, openLoad, importProject, exportProject });
-  asks.current = { startNew, openLoad, importProject, exportProject };
+  const asks = useRef({ startNew, openLoad, importProject, askExport });
+  asks.current = { startNew, openLoad, importProject, askExport };
   useEffect(
     () =>
       bridge.sidebar.onAsk?.((name) => {
         if (name === "new-project") asks.current.startNew();
         if (name === "load-project") asks.current.openLoad();
         if (name === "import-project") void asks.current.importProject();
-        if (name === "export-project") void asks.current.exportProject();
+        if (name === "export-project") asks.current.askExport();
         if (name === "first-sump") setAskedSump((n) => n + 1);
       }),
     [bridge],
@@ -1924,7 +1958,7 @@ export function ProjectsArea({
     if (id === "refresh") void refresh();
     if (id === "preferences") onPreferences();
     if (id === "import") void importProject();
-    if (id === "export") void exportProject();
+    if (id === "export") askExport();
   };
   const toolDisabled = (id: Tool): string | null => {
     if ((id === "new" || id === "import") && !writable) return why;
@@ -2021,8 +2055,8 @@ export function ProjectsArea({
       {
         label: "Export Project…",
         disabled: !store?.exportProject,
-        title: `Write ${panel?.name ?? "the project"} as an archive (.zip): its metrics and Sumps, no secret`,
-        onSelect: () => void exportProject(false, id),
+        title: `Write ${panel?.name ?? "the project"} to a file: encrypted, with access to its Log Sumps, or a .zip without keys`,
+        onSelect: () => askExport(id),
       },
       "separator",
       {
@@ -2163,6 +2197,20 @@ export function ProjectsArea({
             },
           ]
         : []),
+      // The keys exports made on its host (FR-000458-sJpO9KMY).
+      ...(settings?.edited.kind === "remote" && store?.exportedKeys
+        ? [
+            {
+              id: "exported-keys",
+              button: "Exported Keys…",
+              about:
+                busy ??
+                "Lists the SSH keys that exported projects gave to its host, to revoke them.",
+              disabled: Boolean(busy),
+              onSelect: then(() => setExportedOn({ id: sump.id, label: sump.label })),
+            },
+          ]
+        : []),
       {
         id: "template",
         button: "Save as Template…",
@@ -2225,7 +2273,8 @@ export function ProjectsArea({
                 : writable
                   ? `Connect this machine to ${sump.label}, which came with an imported project`
                   : why,
-              onSelect: () => setReconnecting(sump),
+              // With the key it came with, if it did (FR-000457-sJpO9KMY).
+              onSelect: () => (sump.imported ? setConnecting([sump]) : setReconnecting(sump)),
             },
           ]
         : []),
@@ -2873,7 +2922,7 @@ export function ProjectsArea({
               initial={naming.suggested}
               initialError={naming.reason}
               label="Imported project name"
-              onCommit={(name) => importProject(naming.file, name)}
+              onCommit={(name) => importProject(naming.file, name, naming.key)}
               onCancel={cancelNaming}
             />
           </div>
@@ -2997,6 +3046,48 @@ export function ProjectsArea({
         bridge={bridge}
         sump={reconnecting}
         onClose={() => setReconnecting(null)}
+        say={say}
+      />
+      <ExportProjectDialog
+        bridge={bridge}
+        project={exporting}
+        onZip={(id) => {
+          setExporting(null);
+          void exportProject(false, id);
+        }}
+        onClose={() => {
+          setExporting(null);
+          setTimeout(() => focusTool("export"), 0);
+        }}
+        say={say}
+      />
+      <ImportKeyDialog
+        asked={importKey}
+        onKey={async (key) => {
+          const problem = await importProject(importKey?.file, undefined, key);
+          // A refusal that is not the key's is said there too.
+          if (problem) setImportKey((asked) => asked && { ...asked, reason: problem });
+        }}
+        onCancel={() => {
+          setImportKey(null);
+          say("Nothing was imported.");
+          setTimeout(() => focusTool("import"), 0);
+        }}
+      />
+      <ConnectImportedDialog
+        bridge={bridge}
+        sumps={connecting}
+        onClose={() => setConnecting(null)}
+        onOtherKey={(sump) => {
+          setConnecting(null);
+          setReconnecting(sump);
+        }}
+        say={say}
+      />
+      <ExportedKeysDialog
+        bridge={bridge}
+        sump={exportedOn}
+        onClose={() => setExportedOn(null)}
         say={say}
       />
       {explorer.dialogs}

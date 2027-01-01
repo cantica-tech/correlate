@@ -11,9 +11,21 @@
  * - TEST-000388-sJpO9KMY (FR-000387): Import Metrics File… on a project's
  *   menu puts the copy in that project's Metrics.
  *
+ * - TEST-000458, TEST-000460-sJpO9KMY (FR-000454, FR-000456): Export
+ *   Project… writes an encrypted file and shows its key once; Import
+ *   Project… refuses another key and opens it with its own.
+ *
  * The system's file dialogs answer on their own; each test has its own home.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Page } from "playwright-core";
@@ -170,6 +182,69 @@ describe.skipIf(headless)("an export that fails and an import, in the app", () =
       const orphaned = path.join(home, ".correlate", "metrics", ".orphaned");
       expect(existsSync(orphaned) ? readdirSync(orphaned) : []).toEqual([]);
       expect(existsSync(file)).toBe(true);
+    } finally {
+      await app.close();
+    }
+  }, 120_000);
+
+  it("TEST-000458, TEST-000460-sJpO9KMY: Export Project… writes an encrypted file whose key, shown once, opens it again", async () => {
+    const { app, main } = await start(home);
+    const file = path.join(home, "out", "Payments.correlate-project");
+    mkdirSync(path.dirname(file), { recursive: true });
+    const PASS = "a passphrase of the test";
+    /** The vault's passphrase, where the system keeps none for the app. */
+    const passphrase = async (ready: () => Promise<boolean>) => {
+      const vault = main.locator("#dlg-vault");
+      await expect
+        .poll(async () => (await vault.isVisible()) || (await ready()), { timeout: 30_000 })
+        .toBe(true);
+      if (!(await vault.isVisible())) return;
+      await main.locator("#vault-passphrase").fill(PASS);
+      await main.locator("#vault-confirmation").fill(PASS);
+      await main.locator("#vault-ok").click();
+    };
+    try {
+      await app.evaluate(({ dialog }, file) => {
+        dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as never;
+        dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never;
+      }, file);
+      await create(main, "Payments");
+      const metrics = path.join(home, ".correlate", "metrics");
+      writeFileSync(path.join(metrics, "Payments", "trip.recording"), archive());
+      await main.getByRole("button", { name: /^Refresh/ }).click();
+      await main.locator('[role="treeitem"][aria-label="trip.recording"]').waitFor();
+
+      await main.getByRole("button", { name: /^Export the selected project/ }).click();
+      await main.locator("#ep-metrics").check();
+      await main.locator("#ep-export").click();
+      const shown = main.locator("#ep-key");
+      await passphrase(() => shown.isVisible());
+      await shown.waitFor({ timeout: 30_000 });
+      const key = await shown.inputValue();
+      expect(key).toMatch(/^CPK1(-[0-9A-Z]{4}){9}$/);
+      await main.locator("#ep-done").click();
+      await said(main, /^Exported Payments, encrypted,/);
+      expect((await history(main)).join("\n")).not.toContain(key.slice(5, 14));
+      // Nothing of the project can be read in the file.
+      const bytes = readFileSync(file);
+      expect(bytes.subarray(0, 18).toString()).toBe("correlate-project\n");
+      expect(bytes.includes("Payments")).toBe(false);
+
+      await main.getByRole("button", { name: /^Import a project/ }).click();
+      await main.locator("#ik-key").fill(`${key.slice(0, -1)}${key.endsWith("0") ? "1" : "0"}`);
+      await main.locator("#ik-open").click();
+      await expect.poll(() => main.locator("#ik-error").textContent()).not.toBe("");
+      await main.locator("#ik-key").fill(key.toLowerCase());
+      await main.locator("#ik-open").click();
+      // The name is taken: another is suggested in place.
+      const name = main.getByRole("textbox", { name: "Imported project name" });
+      await name.waitFor({ timeout: 30_000 });
+      expect(await name.inputValue()).toBe("Payments (2)");
+      await name.press("Enter");
+      await row(main, "Payments (2)").waitFor({ timeout: 30_000 });
+      expect(readFileSync(path.join(metrics, "Payments (2)", "trip.recording"))).toEqual(
+        readFileSync(path.join(metrics, "Payments", "trip.recording")),
+      );
     } finally {
       await app.close();
     }

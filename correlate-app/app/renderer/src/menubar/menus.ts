@@ -95,14 +95,16 @@ export const MENUS: readonly Menu[] = [
       {
         action: "import-project",
         label: "Import Project…",
-        title: "Bring a project archive (.zip) in as a new project; its Sumps need reconnecting",
+        title:
+          "Bring an exported project in as a new one: an encrypted file, with its key, or a .zip archive",
       },
       {
         action: "export-project",
         label: "Export Project…",
         acc: "Ctrl+Shift+S",
         icon: "export",
-        title: "Write the selected project as an archive (.zip): its metrics and Sumps, no secret",
+        title:
+          "Write the selected project to a file: encrypted, with access to its Log Sumps, or a .zip without keys",
       },
       {
         action: "import-cttc",

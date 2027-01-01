@@ -9,6 +9,7 @@
  * and missing files taken out, Sumps and projects deleted with their Sumps
  * uninstalled.
  */
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +18,11 @@ import type { ImportResult } from "../../analysis/cttcImport.js";
 import { OpenFiles } from "../../analysis/ipc.js";
 import { zip } from "../../analysis/tests/zipWriter.js";
 import { emptyProject, writeProject } from "../../projects/project.js";
+import { writeSealed } from "../../sealed/content.js";
+import { ImportedSumps } from "../../sealed/imported.js";
+import { formatProjectKey, newProjectKey } from "../../sealed/key.js";
+import { Vault } from "../../vault/vault.js";
+import { archiveYaml } from "../archive.js";
 import { FileOps } from "../files.js";
 import {
   childChoices,
@@ -879,5 +885,184 @@ describe("TEST-000341-sJpO9KMY: an orphan's child catalog entry is not left behi
     store.save(p.id);
     expect(await call(STORE_CHANNELS.reconnectSump, { sump: "imp-1" })).toMatchObject({ ok: true });
     expect(retired).toEqual([]);
+  });
+});
+
+describe("TEST-000459, TEST-000460, TEST-000461-sJpO9KMY: the encrypted project file's channels", () => {
+  const REMOTE = { target: "ops@box", sshPort: 22, sumpPort: 8765 };
+  const PEM = generateKeyPairSync("ed25519").privateKey.export({
+    type: "pkcs8",
+    format: "pem",
+  }) as string;
+  const HOST_KEY = "SHA256:abc";
+
+  /** The channels over a real file and vault; the hosts and Sumps answered here. */
+  const sealedSetup = (reached = true) => {
+    const target = path.join(dir, "out.correlate-project");
+    const vault = new Vault(path.join(dir, "vault"), undefined, {
+      scrypt: { N: 2 ** 10, r: 8, p: 1 },
+      logger: { info: () => {}, warn: () => {} },
+    });
+    vault.create("a passphrase", "a passphrase");
+    const imported = new ImportedSumps(path.join(dir, "data"), vault);
+    const asked: string[] = [];
+    const remotes: unknown[] = [];
+    const applied: unknown[] = [];
+    const t = setup(
+      {},
+      {
+        askExportPath: async (_e, suggested) => {
+          asked.push(suggested);
+          return target;
+        },
+        describeSump: () => REMOTE,
+        reconnect: {
+          known: () => null,
+          local: () => null,
+          remote: async (remote, options) => {
+            remotes.push({ remote, options });
+            return { ok: true, id: "cat-1" };
+          },
+          label: () => "ops@box",
+          keyFile: () => "FILE",
+        },
+        sealed: {
+          survey: async (sumps) =>
+            sumps.map((sump) => ({
+              sump,
+              private: true,
+              ...(reached ? {} : { unreached: "no answer" }),
+            })),
+          write: async (plan, surveyed, file) => {
+            const key = newProjectKey();
+            await writeSealed(file, key, {
+              yaml: archiveYaml(plan, () => REMOTE, new Date()),
+              sumps: surveyed.map(() => ({
+                hostKey: HOST_KEY,
+                private: true,
+                sshKey: PEM,
+                sources: { self: null, streams: [] },
+                events: [{ name: "slow", stream: "self" }],
+              })),
+              files: plan.files,
+              appVersion: "1",
+              at: new Date(),
+            });
+            return { key: formatProjectKey(key), notes: ["a note"] };
+          },
+          imported,
+          apply: async (...given) => {
+            applied.push(given);
+            return { applied: [], failed: ["event slow: refused"] };
+          },
+          keys: async () => [],
+          revoke: async () => {
+            throw new Error("no answer");
+          },
+        },
+      },
+    );
+    const p = t.workspace.create("Payments");
+    t.store.addSump(p.id, {
+      id: "s1",
+      label: "ops@box",
+      state: "active",
+      streams: [],
+      events: [],
+    });
+    metricFile("Payments", "run.recording");
+    return { ...t, p, target, asked, remotes, applied, imported };
+  };
+
+  it("names a host not reached before asking where to write, then goes on without it", async () => {
+    const { call, p, asked } = sealedSetup(false);
+    const first = await call(STORE_CHANNELS.exportSealed, { id: p.id });
+    expect(first).toMatchObject({
+      ok: false,
+      unreached: [{ id: "s1", label: "ops@box", reason: "no answer" }],
+    });
+    expect(asked).toEqual([]);
+    const done = await call(STORE_CHANNELS.exportSealed, { id: p.id, without: ["s1"] });
+    expect(done).toMatchObject({ ok: true, sealed: { file: "out.correlate-project" } });
+    expect(asked).toEqual(["Payments.correlate-project"]);
+    // What the status bar keeps never has the key.
+    expect(done.message).not.toContain(done.sealed?.key);
+  });
+
+  it("asks for the key, says a wrong one, imports under a free name, then connects with what came", async () => {
+    const { call, p, target, remotes, applied, imported, store } = sealedSetup();
+    const done = await call(STORE_CHANNELS.exportSealed, { id: p.id });
+    const key = done.sealed?.key as string;
+    expect(await call(STORE_CHANNELS.importProject, { file: target })).toMatchObject({
+      ok: false,
+      needsKey: { file: target },
+    });
+    const other = formatProjectKey(newProjectKey());
+    expect(await call(STORE_CHANNELS.importProject, { file: target, key: other })).toMatchObject({
+      needsKey: { reason: "That key does not open this file." },
+    });
+    expect(
+      await call(STORE_CHANNELS.importProject, { file: target, key: key.slice(0, -2) }),
+    ).toMatchObject({ needsKey: { reason: expect.stringMatching(/not complete/) } });
+    expect(await call(STORE_CHANNELS.importProject, { file: target, key })).toMatchObject({
+      needsName: { suggested: "Payments (2)" },
+    });
+    const answer = await call(STORE_CHANNELS.importProject, {
+      file: target,
+      key,
+      name: "Payments (2)",
+    });
+    const project = store.get(answer.imported as string);
+    // Metrics were not chosen, so none came.
+    expect(project?.metrics).toEqual([]);
+    const id = project?.sumps[0]?.id as string;
+    expect(imported.key(id)).toBe(PEM);
+
+    const keyless = await call(STORE_CHANNELS.reconnectSump, { sump: id, imported: true });
+    expect(keyless).toMatchObject({ ok: false, message: expect.stringMatching(/access key/) });
+    const connected = await call(STORE_CHANNELS.reconnectSump, {
+      sump: id,
+      imported: true,
+      accessKey: " ak ",
+      apiKeys: { "https://logs": "k", bad: 3 },
+    });
+    expect(connected).toMatchObject({
+      ok: true,
+      message: "ops@box is reconnected in Payments (2). Not set up: event slow: refused.",
+    });
+    expect(remotes).toEqual([
+      {
+        remote: REMOTE,
+        options: { name: "ops@box", keyPem: PEM, hostKey: HOST_KEY, accessKey: "ak" },
+      },
+    ]);
+    expect(applied).toEqual([
+      [
+        "cat-1",
+        { sources: { self: null, streams: [] }, events: [{ name: "slow", stream: "self" }] },
+        { "https://logs": "k" },
+      ],
+    ]);
+    // Connected: nothing waits any more.
+    expect(imported.key(id)).toBeUndefined();
+  });
+
+  it("includes the metric files when chosen, and says why a key was not revoked", async () => {
+    const { call, p, target } = sealedSetup();
+    const done = await call(STORE_CHANNELS.exportSealed, { id: p.id, metrics: true });
+    const answer = await call(STORE_CHANNELS.importProject, {
+      file: target,
+      key: done.sealed?.key,
+      name: "Other",
+    });
+    expect(answer.ok).toBe(true);
+    expect(
+      readFileSync(path.join(dir, "data", "metrics", "Other", "run.recording")).length,
+    ).toBeGreaterThan(0);
+    expect(await call(STORE_CHANNELS.exportedKeys, { sump: "s1" })).toEqual({ ok: true, keys: [] });
+    expect(await call(STORE_CHANNELS.revokeKey, { sump: "s1", key: "x" })).toEqual({
+      ok: false,
+      message: "no answer",
+    });
   });
 });

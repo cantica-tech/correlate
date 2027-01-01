@@ -273,6 +273,9 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       "reveal",
       "exportProject",
       "importProject",
+      "exportSealed",
+      "exportedKeys",
+      "revokeKey",
       "openTab",
       "adoptSump",
       "reconnectSump",
@@ -307,6 +310,10 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
     await store.reveal?.("m:prj-1:a.recording");
     await store.exportProject?.("prj-1", true);
     await store.importProject?.("/p.zip", "Copy");
+    // REQ-000149-sJpO9KMY: the encrypted project files and their keys.
+    await store.exportSealed?.("prj-1", { metrics: true, without: ["s1"] });
+    await store.exportedKeys?.("s1");
+    await store.revokeKey?.("s1", "0123456789ab");
     // Phase 5 (REQ-000077-sJpO9KMY): the tabs.
     await store.openTab?.("p:prj-1", "s1", "api");
     await store.adoptSump?.();
@@ -337,6 +344,9 @@ describe("br-CONN-000008-sJpO9KMY: the renderer cannot connect", () => {
       ["store:reveal", { row: "m:prj-1:a.recording" }],
       ["store:exportProject", { id: "prj-1", goOn: true }],
       ["store:importProject", { file: "/p.zip", name: "Copy" }],
+      ["store:exportSealed", { id: "prj-1", metrics: true, without: ["s1"] }],
+      ["store:exportedKeys", { sump: "s1" }],
+      ["store:revokeKey", { sump: "s1", key: "0123456789ab" }],
       ["store:openTab", { row: "p:prj-1", sump: "s1", stream: "api" }],
       ["store:adoptSump"],
       ["store:reconnectSump", { sump: "imp-1", target: "me@h", sshPort: 2222, keyFile: "/k" }],

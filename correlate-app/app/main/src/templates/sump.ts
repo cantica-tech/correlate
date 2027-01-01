@@ -18,7 +18,7 @@ import {
 export type SumpCall = (message: SumpRequestMessage) => Promise<SumpReply>;
 
 /** A stream as `GET /streams` lists it: the fields a template reads. */
-interface ListedStream {
+export interface ListedStream {
   id: string;
   kind: string;
   user?: string | null;
@@ -53,7 +53,8 @@ export async function ask<T>(
   return reply.ok ? { ok: true, value: reply.value as T } : { ok: false, message: refusal(reply) };
 }
 
-function followedOf(stream: ListedStream): TemplateFollowed {
+/** What a listed stream follows. */
+export function followedOf(stream: ListedStream): TemplateFollowed {
   return {
     containers: [...(stream.followed?.containers ?? [])],
     services: [...(stream.followed?.services ?? [])],
@@ -61,7 +62,7 @@ function followedOf(stream: ListedStream): TemplateFollowed {
 }
 
 /** A listed stream as a template holds it; undefined for one a template does not copy. */
-function templateStream(stream: ListedStream): TemplateStream | undefined {
+export function templateStream(stream: ListedStream): TemplateStream | undefined {
   if (stream.secondary) return undefined;
   if (stream.kind === "ssh" && stream.host) {
     return {
@@ -83,7 +84,7 @@ function templateStream(stream: ListedStream): TemplateStream | undefined {
 }
 
 /** An event as the Sump answers it, reduced to its definition. */
-function templateEvent(event: Record<string, unknown>): TemplateEvent {
+export function templateEvent(event: Record<string, unknown>): TemplateEvent {
   const kept: Record<string, unknown> = { ...event };
   for (const field of EVENT_STATE_FIELDS) delete kept[field];
   return kept as TemplateEvent;

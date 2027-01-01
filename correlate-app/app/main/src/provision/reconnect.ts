@@ -52,6 +52,8 @@ export interface ReconnectDetails {
   sumpPort: number;
   /** Its name in the catalog; the target when left out. */
   name?: string;
+  /** The host key it must show (an encrypted project file's, ADR-000013); any when left out. */
+  hostKey?: string;
 }
 
 /**
@@ -181,7 +183,13 @@ export async function reconnectRemote(
       imported = true;
     }
     try {
-      shell = await (ctx.connect ?? connectSsh)({ host, port: details.sshPort, username, key });
+      shell = await (ctx.connect ?? connectSsh)({
+        host,
+        port: details.sshPort,
+        username,
+        key,
+        ...(details.hostKey ? { knownHostKey: details.hostKey } : {}),
+      });
     } catch (error) {
       throw new ProvisionError("connect over SSH", (error as Error).message);
     }

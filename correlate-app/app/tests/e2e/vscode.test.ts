@@ -6,6 +6,7 @@
  * it; skipped without one, and on Linux without a display.
  */
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -17,8 +18,17 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { _electron, type ElectronApplication, type Frame, type Page } from "playwright-core";
+import {
+  _electron,
+  type ElectronApplication,
+  type Frame,
+  type Locator,
+  type Page,
+} from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readSealed, writeSealed } from "../../main/src/sealed/content.js";
+import { formatProjectKey, newProjectKey, parseProjectKey } from "../../main/src/sealed/key.js";
+import { archiveYaml, planExport } from "../../main/src/store/archive.js";
 import { parseStore } from "../../main/src/store/schema.js";
 import { ProjectStore } from "../../main/src/store/store.js";
 import { APP, cutOff, headless, row } from "./harness.js";
@@ -563,6 +573,127 @@ describe.skipIf(!CODE || headless)(
         await entry("Show Removed Log Sumps").click();
         await sump.waitFor();
         expect(readFileSync(file, "utf8")).toBe(before);
+      } finally {
+        await quit(app, home);
+        rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+      }
+    }, 200_000);
+
+    it("TEST-000458, TEST-000460: exports an encrypted project file, and imports the desktop app's", async () => {
+      const home = mkdtempSync(path.join(tmpdir(), "cvs-sealed-"));
+      mkdirSync(path.join(home, "extensions"));
+      // VS Code's own file dialogs, that a test can type in, and not the system's.
+      mkdirSync(path.join(home, "code", "User"), { recursive: true });
+      writeFileSync(
+        path.join(home, "code", "User", "settings.json"),
+        JSON.stringify({ "files.simpleDialog.enable": true }),
+      );
+      const desktop = new ProjectStore({ dir: path.join(home, "desktop") });
+      desktop.open();
+      const saved = desktop.create("Saved in Desktop");
+      desktop.save(saved.id);
+      desktop.setSession({ ...desktop.session(), panels: [saved.id], selected: saved.id });
+      // A file from someone else's correlate, with one Sump and its key.
+      const incoming = path.join(home, "Theirs.correlate-project");
+      const theirs = newProjectKey();
+      const other = new ProjectStore({ dir: path.join(home, "other") });
+      other.open();
+      const their = other.create("Theirs");
+      other.addSump(their.id, {
+        id: "cat-theirs",
+        label: "ops@box",
+        state: "active",
+        streams: [],
+        events: [],
+      });
+      await writeSealed(incoming, theirs, {
+        yaml: archiveYaml(
+          planExport(other, their.id),
+          () => ({ target: "ops@box", sshPort: 22, sumpPort: 8765 }),
+          new Date(),
+        ),
+        sumps: [
+          {
+            sshKey: generateKeyPairSync("ed25519").privateKey.export({
+              type: "pkcs8",
+              format: "pem",
+            }) as string,
+          },
+        ],
+        files: [],
+        appVersion: "1",
+        at: new Date(),
+      });
+      const app = await start(home);
+      try {
+        const page = await open(app);
+        const docker = await floatWith(app, page, "#dlg-docker-question[open]");
+        await docker.frame.getByRole("button", { name: "Never Use Docker Here" }).click();
+        const sidebar = await frameWith(page, "#action-bar .pn-toolbar");
+        await row(sidebar as unknown as Page, "Saved in Desktop").waitFor({ timeout: 30_000 });
+        // A first start's question for a project name, if any, is let go.
+        const named = sidebar.getByRole("textbox", { name: "New project name" });
+        if (
+          await named.waitFor({ timeout: 5_000 }).then(
+            () => true,
+            () => false,
+          )
+        )
+          await named.press("Escape");
+        await row(sidebar as unknown as Page, "Saved in Desktop").click();
+        /** Answer VS Code's file dialog, in whichever of its windows it opened. */
+        const choose = async (file: string) => {
+          const inputs = () =>
+            app.windows().map((w) => w.locator(".quick-input-widget input[type='text']").first());
+          let input: Locator | undefined;
+          await expect
+            .poll(
+              async () => {
+                for (const i of inputs())
+                  if (await i.isVisible().catch(() => false)) {
+                    input = i;
+                    return true;
+                  }
+                return false;
+              },
+              { timeout: 30_000 },
+            )
+            .toBe(true);
+          if (!input) throw new Error("no file dialog");
+          await input.fill(file);
+          await input.press("Enter");
+        };
+
+        const exporting = sidebar.getByRole("button", { name: /^Export the selected project/ });
+        await expect.poll(() => exporting.getAttribute("aria-disabled")).not.toBe("true");
+        await exporting.click();
+        const asked = await floatWith(app, page, "#dlg-export-project[open]");
+        expect(await cutOff(asked.frame)).toEqual([]);
+        expect((await spare(asked.frame)).room).toBeGreaterThanOrEqual(0);
+        await asked.frame.locator("#ep-export").click();
+        const mine = path.join(home, "Mine.correlate-project");
+        await choose(mine);
+        const shown = await floatWith(app, page, "#ep-key");
+        const key = await shown.frame.locator("#ep-key").inputValue();
+        const read = await readSealed(mine, parseProjectKey(key));
+        expect(read.definition.name).toBe("Saved in Desktop");
+        await shown.frame.locator("#ep-done").click();
+        await expect.poll(() => shown.window.isClosed(), { timeout: 15_000 }).toBe(true);
+
+        await sidebar.getByRole("button", { name: /^Import a project/ }).click();
+        await choose(incoming);
+        const locked = await floatWith(app, page, "#dlg-import-key[open]");
+        await locked.frame.locator("#ik-key").fill(formatProjectKey(newProjectKey()));
+        await locked.frame.locator("#ik-open").click();
+        await expect
+          .poll(() => locked.frame.locator("#ik-error").textContent(), { timeout: 15_000 })
+          .toBe("That key does not open this file.");
+        await locked.frame.locator("#ik-key").fill(formatProjectKey(theirs));
+        await locked.frame.locator("#ik-open").click();
+        const connect = await floatWith(app, page, "#dlg-connect-imported[open]");
+        expect(await connect.frame.locator("dialog[open]").textContent()).toContain("ops@box:22");
+        await connect.frame.getByRole("button", { name: "Not Now" }).click();
+        await row(sidebar as unknown as Page, "Theirs").waitFor({ timeout: 15_000 });
       } finally {
         await quit(app, home);
         rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });

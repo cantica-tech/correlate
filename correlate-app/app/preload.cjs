@@ -149,6 +149,9 @@ const STORE_CHANNELS = {
   reveal: "store:reveal",
   exportProject: "store:exportProject",
   importProject: "store:importProject",
+  exportSealed: "store:exportSealed",
+  exportedKeys: "store:exportedKeys",
+  revokeKey: "store:revokeKey",
   openTab: "store:openTab",
   adoptSump: "store:adoptSump",
   reconnectSump: "store:reconnectSump",
@@ -482,7 +485,15 @@ contextBridge.exposeInMainWorld("correlate", {
     /** Write a project as an archive (.zip); the files it misses are answered unless `goOn`. */
     exportProject: (id, goOn) => ipcRenderer.invoke(STORE_CHANNELS.exportProject, { id, goOn }),
     /** Bring an archive in as a new project, under `name` if given; asks for the file unless given. */
-    importProject: (file, name) => ipcRenderer.invoke(STORE_CHANNELS.importProject, { file, name }),
+    importProject: (file, name, key) =>
+      ipcRenderer.invoke(STORE_CHANNELS.importProject, { file, name, key }),
+    /** Write a project as an encrypted file; its key is in the answer, this once. */
+    exportSealed: (id, options) =>
+      ipcRenderer.invoke(STORE_CHANNELS.exportSealed, { id, ...options }),
+    /** The keys exports made on a Sump's host. */
+    exportedKeys: (sump) => ipcRenderer.invoke(STORE_CHANNELS.exportedKeys, { sump }),
+    /** Take an export's key off a Sump's host. */
+    revokeKey: (sump, key) => ipcRenderer.invoke(STORE_CHANNELS.revokeKey, { sump, key }),
     /** Open a tree row's tab (a project's on `sump` and `stream` if given), or activate it. */
     openTab: (row, sump, stream) =>
       ipcRenderer.invoke(STORE_CHANNELS.openTab, { row, sump, stream }),

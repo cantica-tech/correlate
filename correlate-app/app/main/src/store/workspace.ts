@@ -21,6 +21,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ChildReplication } from "../catalog/children.js";
 import { kindOf } from "../opened.js";
+import type { ImportedView } from "../sealed/imported.js";
 import { SELF_STREAM, selfStreamName } from "../sump/selfname.js";
 import { freeEntry } from "./metrics.js";
 import {
@@ -131,6 +132,8 @@ export interface PanelSump {
   events: PanelNamed[];
   /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
   remote?: { target: string; sshPort: number; sumpPort: number };
+  /** What it came with in an encrypted project file, while it waits to be connected (FR-000457-sJpO9KMY). */
+  imported?: ImportedView;
   /**
    * Set up by the other app sharing the store, and not reconnected here yet
    * (REQ-000137-sJpO9KMY): shown as `needs-reconnect`, which it is not in
@@ -269,6 +272,8 @@ export interface WorkspaceDeps {
    */
   describe?: (id: string) => SumpRemote | undefined;
   exists?: (file: string) => boolean;
+  /** What an imported Sump came with in an encrypted project file (FR-000457-sJpO9KMY). */
+  imported?: (id: string) => ImportedView | undefined;
 }
 
 /** A Sump's lists as it last answered. */
@@ -821,6 +826,7 @@ export class Workspace {
       const shown = this.deps.sumpState?.(c.id);
       if (shown?.stream) collectors.set(shown.stream, shown);
     }
+    const imported = s.state === "needs-reconnect" ? this.deps.imported?.(s.id) : undefined;
     const live = this.deps.sumpState?.(s.id);
     const answered = this.answered.get(s.id);
     const mismatch = this.deps.sumpMismatch?.(s.id) ?? null;
@@ -865,6 +871,7 @@ export class Workspace {
         !n.disabled && answered?.off?.includes(n.id) ? { ...n, off: true as const } : n,
       ),
       ...(s.remote ? { remote: { ...s.remote } } : {}),
+      ...(imported ? { imported } : {}),
       ...(mismatch ? { mismatch: true } : {}),
       // Its version against the app's, and an upgrade running (FR-000391-sJpO9KMY).
       ...(live?.version !== undefined ? { version: live.version } : {}),

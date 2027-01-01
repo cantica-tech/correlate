@@ -136,6 +136,26 @@ export const TOPICS: Readonly<Record<string, HelpTopic>> = {
     "projects.md",
     "if-something-goes-wrong",
   ),
+  "dlg-export-project": t(
+    "Writes the project to a file: encrypted, with access to its Log Sumps and a key shown once, or a .zip archive without any key.",
+    "projects.md",
+    "export-a-project-with-its-keys",
+  ),
+  "dlg-import-key": t(
+    "An encrypted project opens only with the key that was shown when it was exported. Nothing is imported until the whole file is checked.",
+    "projects.md",
+    "export-a-project-with-its-keys",
+  ),
+  "dlg-connect-imported": t(
+    "Connects you to the imported project's Log Sumps with the SSH keys it came with, then adds its data sources and events you do not have yet.",
+    "projects.md",
+    "export-a-project-with-its-keys",
+  ),
+  "dlg-exported-keys": t(
+    "The SSH keys that exported projects gave to this Log Sump's host. Revoke one to end the access given with that file.",
+    "projects.md",
+    "export-a-project-with-its-keys",
+  ),
   "dlg-export-missing": t(
     "Files this project lists are no longer on disk. Export without them, or cancel and put them back first.",
     "projects.md",

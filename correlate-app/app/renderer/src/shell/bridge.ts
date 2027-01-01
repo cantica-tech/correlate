@@ -551,6 +551,17 @@ export interface TreeFolderView {
 
 export type TreeNodeView = TreeFileView | TreeFolderView;
 
+/** A key an export made on a Sump's host (FR-000458-sJpO9KMY). */
+export interface ExportedKeyView {
+  id: string;
+  /** The day it was made, `YYYY-MM-DD`. */
+  made: string;
+  /** The project exported. */
+  project: string;
+  /** This app itself connects with it. */
+  own: boolean;
+}
+
 /** A Sump in a project's panel. */
 export interface PanelSumpView {
   id: string;
@@ -570,6 +581,12 @@ export interface PanelSumpView {
   events: PanelNamedView[];
   /** An imported Sump's address, from its archive, to reconnect to (REQ-000087-sJpO9KMY). */
   remote?: { target: string; sshPort: number; sumpPort: number };
+  /**
+   * It came with an SSH key in an encrypted project file (FR-000457-sJpO9KMY):
+   * whether its access key is needed too, and the log-sump servers whose API
+   * key is.
+   */
+  imported?: { key: boolean; private: boolean; servers: string[] };
   /**
    * Set up by the other app sharing the projects, not reconnected here yet
    * (REQ-000137-sJpO9KMY); shown as `needs-reconnect`.
@@ -707,6 +724,12 @@ export interface StoreAnswer {
   missing?: string[];
   /** `store.importProject`: the archive's name is taken or refused; nothing was written. */
   needsName?: { file: string; name: string; suggested: string; reason: string };
+  /** `store.importProject`: the file is encrypted; its key is asked for, `reason` when one did not open it. */
+  needsKey?: { file: string; reason?: string };
+  /** `store.exportSealed`: the Sumps whose host did not answer; nothing was done. */
+  unreached?: { id: string; label: string; reason: string }[];
+  /** `store.exportSealed`: the file's key, given this once, and what the file does not hold. */
+  sealed?: { file: string; key: string; notes: string[] };
   /** The user cancelled a dialog; nothing changed. */
   cancelled?: boolean;
   /** `store.importProject`: the project made. */
@@ -865,8 +888,21 @@ export interface ShellBridge {
     trash?(row: string): Promise<StoreAnswer>;
     /** Write a project as an archive (.zip); `missing` answered unless `goOn`. */
     exportProject?(id: string, goOn?: boolean): Promise<StoreAnswer>;
-    /** Bring an archive in as a new project; asks for the file unless given. */
-    importProject?(file?: string, name?: string): Promise<StoreAnswer>;
+    /** Bring an archive in as a new project; asks for the file unless given, an encrypted one's key. */
+    importProject?(file?: string, name?: string, key?: string): Promise<StoreAnswer>;
+    /**
+     * Write a project as an encrypted file (FR-000454-sJpO9KMY); the hosts not
+     * reached and the files gone are answered first, until `without` and `goOn`.
+     */
+    exportSealed?(
+      id: string,
+      options?: { metrics?: boolean; goOn?: boolean; without?: string[] },
+    ): Promise<StoreAnswer>;
+    /** The keys exports made on a Sump's host, and taking one off it (FR-000458-sJpO9KMY). */
+    exportedKeys?(
+      sump: string,
+    ): Promise<{ ok: true; keys: ExportedKeyView[] } | { ok: false; message: string }>;
+    revokeKey?(sump: string, key: string): Promise<{ ok: boolean; message?: string }>;
     /** The tabs (REQ-000077-sJpO9KMY): open a row's tab, activate or close one. */
     openTab?(row: string, sump?: string, stream?: string): Promise<StoreAnswer>;
     activateTab?(key: string): Promise<StoreAnswer>;
@@ -875,7 +911,16 @@ export interface ShellBridge {
     /** Reconnect an imported Sump (REQ-000087-sJpO9KMY), with a key file or the identity key. */
     reconnectSump?(
       sump: string,
-      options?: { target?: string; sshPort?: number; sumpPort?: number; keyFile?: string },
+      options?: {
+        target?: string;
+        sshPort?: number;
+        sumpPort?: number;
+        keyFile?: string;
+        /** With the key it came with, and what that needs (FR-000457-sJpO9KMY). */
+        imported?: boolean;
+        accessKey?: string;
+        apiKeys?: Record<string, string>;
+      },
     ): Promise<StoreAnswer>;
     /** Remove a Sump the other app set up from this app only (REQ-000139-sJpO9KMY). */
     hideSump?(sump: string): Promise<StoreAnswer>;

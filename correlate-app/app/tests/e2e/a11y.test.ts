@@ -85,6 +85,11 @@ describe.skipIf(headless)("REQ-000083-sJpO9KMY: no serious accessibility violati
           ...(await scan(main, `the delete confirmation, ${theme}`, "#dlg-confirm-delete")),
         );
         await main.keyboard.press("Escape");
+        // Export Project… (REQ-000149-sJpO9KMY).
+        await main.getByRole("button", { name: /^Export the selected project/ }).click();
+        await main.locator("#dlg-export-project[open]").waitFor();
+        found.push(...(await scan(main, `Export Project…, ${theme}`, "#dlg-export-project")));
+        await main.keyboard.press("Escape");
         // New Project's naming.
         await main.getByRole("button", { name: "Create a new project" }).click();
         await main.getByRole("textbox", { name: "New project name" }).waitFor();

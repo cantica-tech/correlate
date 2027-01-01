@@ -91,6 +91,13 @@ const {
   templateApplier,
   readKeyFile,
   reconnectRemote,
+  ImportedSumps,
+  SEALED_EXTENSION,
+  surveySumps,
+  exportSealed,
+  applySetup,
+  listExportKeys,
+  removeExportKey,
   registerSidebarIpc,
   registerStreamIpc,
   registerStatusIpc,
@@ -687,6 +694,8 @@ app.whenReady().then(() => {
         : `${entry.user}@${entry.sshTarget}`;
     return { target, sshPort: entry.sshPort ?? 22, sumpPort: entry.sumpPort };
   };
+  // The Sumps of encrypted project files, until connected (REQ-000149).
+  const importedSumps = new ImportedSumps(path.dirname(projectStore.store.file), vault);
   workspace = new Workspace(projectStore.store, {
     // A project is not deleted while a recording runs on one of its Sumps.
     recordingOn: (ids) => {
@@ -714,6 +723,7 @@ app.whenReady().then(() => {
     // no entry for need Reconnect… here; every remote Sump's address is kept.
     known: (id) => !catalog || catalog.get(id) !== undefined,
     describe: describeSump,
+    imported: (id) => importedSumps.view(id),
   });
   storeChanged = () => {
     workspace.recordRemotes();
@@ -837,6 +847,23 @@ app.whenReady().then(() => {
       ipcMain.handle(channel, listener);
     },
   };
+  /** A live Sump of this app reached over SSH: whose host holds exported keys. */
+  const remoteEntry = (id) => {
+    const entry = catalog?.get(id);
+    if (entry?.kind !== "remote" || entry.retiredAt !== undefined)
+      throw new Error("That Sump is not reached over SSH from this app.");
+    return entry;
+  };
+  const sealedDeps = () => ({
+    hosts: remoteCtx,
+    entry: (id) => {
+      const entry = catalog?.get(id);
+      return entry?.retiredAt === undefined ? entry : undefined;
+    },
+    call: remoteCtx.sumpCall,
+    describe: describeSump,
+    appVersion: app.getVersion(),
+  });
   registerStoreIpc(keptIpc, workspace, openFiles, {
     fileOps,
     // Show in Finder / Explorer / Files (FR-000396).
@@ -872,8 +899,13 @@ app.whenReady().then(() => {
             sshPort: remote.sshPort,
             sumpPort: remote.sumpPort,
             name: options.name,
+            hostKey: options.hostKey,
           },
-          { keyPem: options.keyPem, ...(options.id ? { id: options.id } : {}) },
+          {
+            keyPem: options.keyPem,
+            accessKey: options.accessKey,
+            ...(options.id ? { id: options.id } : {}),
+          },
         ),
       label: (id) => catalog?.get(id)?.name,
       keyFile: (file) => readKeyFile(file),
@@ -925,7 +957,11 @@ app.whenReady().then(() => {
       const options = {
         title: "Export Project",
         defaultPath: path.join(folder, suggested),
-        filters: [{ name: "Project archive", extensions: ["zip"] }],
+        filters: [
+          suggested.endsWith(`.${SEALED_EXTENSION}`)
+            ? { name: "Encrypted project", extensions: [SEALED_EXTENSION] }
+            : { name: "Project archive", extensions: ["zip"] },
+        ],
       };
       const window = windowOfEvent(event);
       const r = window
@@ -940,7 +976,7 @@ app.whenReady().then(() => {
         title: "Import Project",
         buttonLabel: "Import",
         properties: ["openFile"],
-        filters: [{ name: "Project archive", extensions: ["zip"] }],
+        filters: [{ name: "Project", extensions: [SEALED_EXTENSION, "zip"] }],
       };
       const window = windowOfEvent(event);
       const r = window
@@ -949,6 +985,15 @@ app.whenReady().then(() => {
       return r.canceled ? null : (r.filePaths[0] ?? null);
     },
     describeSump,
+    // Encrypted project files, and the keys they carry (REQ-000149).
+    sealed: {
+      survey: (sumps) => surveySumps(sealedDeps(), sumps),
+      write: (plan, surveyed, target) => exportSealed(sealedDeps(), plan, surveyed, target),
+      imported: importedSumps,
+      apply: (sump, setup, apiKeys) => applySetup(remoteCtx.sumpCall, sump, setup, apiKeys),
+      keys: (sump) => listExportKeys(remoteCtx, remoteEntry(sump)),
+      revoke: (sump, key) => removeExportKey(remoteCtx, remoteEntry(sump), key),
+    },
     // `.correlator` files the OS hands the app: migrated once each (br-PROJ-000003).
     migrate: (files) =>
       migrate(

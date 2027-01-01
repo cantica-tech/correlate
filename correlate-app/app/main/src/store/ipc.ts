@@ -54,8 +54,22 @@ import path from "node:path";
 import { type ImportResult, importSummary } from "../analysis/cttcImport.js";
 import { type OpenFiles, type OpenList, openFiles } from "../analysis/ipc.js";
 import { kindOf } from "../opened.js";
+import { isSealed, SEALED_EXTENSION, WrongKeyError } from "../sealed/box.js";
+import type { SealedExport, Surveyed } from "../sealed/export.js";
+import type { ExportedKey } from "../sealed/hostkeys.js";
+import { type ImportedSumps, importSealed } from "../sealed/imported.js";
+import { ProjectKeyError } from "../sealed/key.js";
+import type { SumpSetup } from "../sealed/sources.js";
 import type { IpcEventLike, IpcMainLike } from "../sump/ipc.js";
-import { type DescribeSump, importArchive, planExport, writeArchive } from "./archive.js";
+import type { Applied } from "../templates/sump.js";
+import {
+  type DescribeSump,
+  type ExportPlan,
+  type ImportAnswer,
+  importArchive,
+  planExport,
+  writeArchive,
+} from "./archive.js";
 import type { Entry, FileOps } from "./files.js";
 import { type MigrationReport, reportLines } from "./migrate.js";
 import type { Monitor } from "./monitor.js";
@@ -120,6 +134,9 @@ export const STORE_CHANNELS = {
   closeTab: "store:closeTab",
   exportProject: "store:exportProject",
   importProject: "store:importProject",
+  exportSealed: "store:exportSealed",
+  exportedKeys: "store:exportedKeys",
+  revokeKey: "store:revokeKey",
 } as const;
 /** Every window hears the workspace's view after a change. */
 export const STORE_CHANGED_EVENT = "store:changed";
@@ -149,6 +166,12 @@ export interface StoreAnswer {
   missing?: string[];
   /** `store:importProject`: the archive's name is taken or refused; nothing was written. */
   needsName?: { file: string; name: string; suggested: string; reason: string };
+  /** `store:importProject`: the file is encrypted; its key is asked for, `reason` when one did not open it. */
+  needsKey?: { file: string; reason?: string };
+  /** `store:exportSealed`: the Sumps whose host did not answer; nothing was done. */
+  unreached?: { id: string; label: string; reason: string }[];
+  /** `store:exportSealed`: the file's key, given this once, and what the file does not hold. */
+  sealed?: { file: string; key: string; notes: string[] };
   /** The user cancelled a dialog; nothing changed. */
   cancelled?: boolean;
   /** `store:importProject`: the project made. */
@@ -211,7 +234,14 @@ export interface StoreIpcDeps {
     remote: (
       remote: { target: string; sshPort: number; sumpPort: number },
       /** `id`: the catalog ID to use, a Sump the other app set up (REQ-000137-sJpO9KMY). */
-      options: { keyPem?: string; name: string; id?: string },
+      options: {
+        keyPem?: string;
+        name: string;
+        id?: string;
+        /** The host key it must show, and a private Sump's access key (FR-000457-sJpO9KMY). */
+        hostKey?: string;
+        accessKey?: string;
+      },
     ) => Promise<{ ok: true; id: string } | { ok: false; step: string; message: string }>;
     label: (id: string) => string | undefined;
     keyFile: (file: string) => string;
@@ -226,6 +256,23 @@ export interface StoreIpcDeps {
   askExportPath?: (event: IpcEventLike, suggested: string) => Promise<string | null>;
   askImportArchive?: (event: IpcEventLike) => Promise<string | null>;
   describeSump?: DescribeSump;
+  /** Encrypted project files, and the keys they carry (REQ-000149-sJpO9KMY, ADR-000013). */
+  sealed?: {
+    survey: (sumps: ExportPlan["project"]["sumps"]) => Promise<Surveyed[]>;
+    write: (
+      plan: ExportPlan,
+      surveyed: readonly Surveyed[],
+      target: string,
+    ) => Promise<SealedExport>;
+    imported: ImportedSumps;
+    apply: (
+      sump: string,
+      setup: SumpSetup,
+      apiKeys: Readonly<Record<string, string>>,
+    ) => Promise<Applied>;
+    keys: (sump: string) => Promise<ExportedKey[]>;
+    revoke: (sump: string, key: string) => Promise<void>;
+  };
 }
 
 const text = (value: unknown, what: string): string => {
@@ -265,6 +312,16 @@ export function sumpIds(value: unknown): string[] {
   return value.map((id) => text(id, "A Sump"));
 }
 
+/** The log-sump servers' API keys given for an imported Sump, by address; anything else left out. */
+function apiKeysOf(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (pair): pair is [string, string] => typeof pair[1] === "string" && pair[1].length <= 4096,
+    ),
+  );
+}
+
 /** Answer the channels. */
 export function registerStoreIpc(
   ipcMain: IpcMainLike,
@@ -273,6 +330,8 @@ export function registerStoreIpc(
   deps: StoreIpcDeps,
 ): void {
   const changed = (extra: Partial<StoreAnswer> = {}): StoreAnswer => {
+    // The keys of imported Sumps connected or taken out since are forgotten.
+    deps.sealed?.imported.sweep(workspace.store);
     const view = workspace.view();
     deps.broadcast(STORE_CHANGED_EVENT, view);
     return { ok: true, ...extra, view };
@@ -662,6 +721,13 @@ export function registerStoreIpc(
         throw new Error(
           `Where ${sump.label} runs is not in the projects yet: give its SSH target to reconnect it.`,
         );
+      // What it came with in an encrypted project file; its key and the host
+      // key pinned in it only when asked for (FR-000457-sJpO9KMY).
+      const came = deps.sealed?.imported.get(sump.id) ?? {};
+      const withItsKey = field(m, "imported") === true;
+      const accessKey = field(m, "accessKey");
+      if (withItsKey && came.private && !(typeof accessKey === "string" && accessKey.trim()))
+        throw new Error(`${sump.label} is a private Sump: give its access key.`);
       const address = sump.remote ?? (here ? { target: "", sshPort: 22, sumpPort: 8765 } : null);
       if (!address) {
         catalogId = r.local();
@@ -711,8 +777,11 @@ export function registerStoreIpc(
           const answer = await r.remote(remote, {
             name: sump.label,
             ...(here ? { id: sump.id } : {}),
-            keyPem:
-              typeof keyFile === "string" && keyFile
+            ...(withItsKey && came.hostKey ? { hostKey: came.hostKey } : {}),
+            ...(withItsKey && came.private ? { accessKey: String(accessKey).trim() } : {}),
+            keyPem: withItsKey
+              ? deps.sealed?.imported.key(sump.id)
+              : typeof keyFile === "string" && keyFile
                 ? r.keyFile(keyFile)
                 : typeof keyPem === "string" && keyPem.trim()
                   ? keyPem
@@ -738,8 +807,13 @@ export function registerStoreIpc(
         !workspace.store.ownerOfSump(sump.id)
       )
         deps.uninstall?.retireChild?.(sump.id);
+      const done =
+        came.setup && deps.sealed
+          ? await deps.sealed.apply(catalogId, came.setup, apiKeysOf(field(m, "apiKeys")))
+          : { applied: [], failed: [] };
       await deps.monitor?.pass([catalogId]);
-      return { message: `${label} is reconnected in ${project.name}.` };
+      const not = done.failed.length > 0 ? ` Not set up: ${done.failed.join("; ")}.` : "";
+      return { message: `${label} is reconnected in ${project.name}.${not}` };
     }),
   );
   // A Sump the other app set up, removed from this app only, and shown again
@@ -957,6 +1031,61 @@ export function registerStoreIpc(
       }
     },
   );
+  // An encrypted project file (FR-000454, FR-000455-sJpO9KMY): every Sump
+  // and host asked first, the file's place next, and only then the keys made.
+  ipcMain.handle(
+    STORE_CHANNELS.exportSealed,
+    async (event: IpcEventLike, m: unknown): Promise<StoreAnswer> => {
+      try {
+        const sealed = deps.sealed;
+        if (!sealed || !deps.askExportPath) throw new Error("exporting is not available here");
+        const whole = planExport(workspace.store, text(field(m, "id"), "A project"));
+        const plan =
+          field(m, "metrics") === true ? whole : { ...whole, files: [], metrics: [], missing: [] };
+        const surveyed = await sealed.survey(plan.project.sumps);
+        const accepted = new Set(sumpIds(field(m, "without")));
+        const unreached = surveyed
+          .filter((s) => s.unreached !== undefined)
+          .map((s) => ({ id: s.sump.id, label: s.sump.label, reason: s.unreached as string }));
+        if (
+          unreached.some((s) => !accepted.has(s.id)) ||
+          (plan.missing.length > 0 && field(m, "goOn") !== true)
+        )
+          return { ok: false, unreached, missing: plan.missing, view: workspace.view() };
+        const target = await deps.askExportPath(event, `${plan.project.name}.${SEALED_EXTENSION}`);
+        if (!target) return { ok: false, cancelled: true, view: workspace.view() };
+        const { key, notes } = await sealed.write(plan, surveyed, target);
+        if (workspace.store.isDirty(plan.project.id)) notes.push("Unsaved changes are included.");
+        // The key is only in `sealed`, never in what the status bar keeps.
+        return {
+          ok: true,
+          message: `Exported ${plan.project.name}, encrypted, to ${path.basename(target)}.`,
+          sealed: { file: path.basename(target), key, notes },
+          view: workspace.view(),
+        };
+      } catch (error) {
+        return { ok: false, message: (error as Error).message, view: workspace.view() };
+      }
+    },
+  );
+  // The keys exports made on a Sump's host (FR-000458-sJpO9KMY): listed, and revoked.
+  ipcMain.handle(STORE_CHANNELS.exportedKeys, async (_event, m) => {
+    try {
+      if (!deps.sealed) throw new Error("Exported keys are not available here.");
+      return { ok: true, keys: await deps.sealed.keys(text(field(m, "sump"), "A Sump")) };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  });
+  ipcMain.handle(STORE_CHANNELS.revokeKey, async (_event, m) => {
+    try {
+      if (!deps.sealed) throw new Error("Exported keys are not available here.");
+      await deps.sealed.revoke(text(field(m, "sump"), "A Sump"), text(field(m, "key"), "A key"));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  });
   ipcMain.handle(
     STORE_CHANNELS.importProject,
     async (event: IpcEventLike, m: unknown): Promise<StoreAnswer> => {
@@ -968,12 +1097,25 @@ export function registerStoreIpc(
           file = await deps.askImportArchive(event);
           if (!file) return { ok: false, cancelled: true, view: workspace.view() };
         }
-        const name = field(m, "name");
-        const answer = importArchive(
-          workspace.store,
-          file,
-          typeof name === "string" ? name : undefined,
-        );
+        const asName = field(m, "name");
+        const name = typeof asName === "string" ? asName : undefined;
+        let answer: ImportAnswer;
+        if (isSealed(file)) {
+          // An encrypted project file (FR-000456-sJpO9KMY): its key first.
+          if (!deps.sealed) throw new Error("Encrypted project files are not read here.");
+          const key = field(m, "key");
+          const asked = { ok: false as const, view: workspace.view() };
+          if (typeof key !== "string" || !key.trim()) return { ...asked, needsKey: { file } };
+          try {
+            answer = await importSealed(workspace.store, deps.sealed.imported, file, key, name);
+          } catch (error) {
+            if (error instanceof ProjectKeyError)
+              return { ...asked, needsKey: { file, reason: error.message } };
+            if (error instanceof WrongKeyError)
+              return { ...asked, needsKey: { file, reason: "That key does not open this file." } };
+            throw error;
+          }
+        } else answer = importArchive(workspace.store, file, name);
         if (!answer.ok)
           return {
             ok: false,

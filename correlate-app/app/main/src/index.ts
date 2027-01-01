@@ -91,6 +91,11 @@ export {
   registerRecordingIpc,
 } from "./recording/ipc.js";
 export { RecordingSession } from "./recording/session.js";
+export { SEALED_EXTENSION } from "./sealed/box.js";
+export { exportSealed, surveySumps } from "./sealed/export.js";
+export { listExportKeys, removeExportKey } from "./sealed/hostkeys.js";
+export { ImportedSumps } from "./sealed/imported.js";
+export { applySetup } from "./sealed/sources.js";
 export { registerSeriesIpc } from "./series.js";
 export { registerSetupIpc } from "./setup/ipc.js";
 export {

@@ -145,6 +145,13 @@ describe.skipIf(headless)("correlate-sidebar Phase 6: the acceptance scenarios i
       await main.getByRole("tab", { name: /^Globe$/ }).focus();
       await main.keyboard.press("Enter");
       await main.keyboard.press("ControlOrMeta+Shift+S");
+      // The archive without keys: the second choice, by the arrow key.
+      const asked = main.locator("#dlg-export-project");
+      await asked.getByRole("radio", { name: /^Encrypted file/ }).focus();
+      await main.keyboard.press("ArrowDown");
+      expect(await asked.getByRole("radio", { name: /\(\.zip\)/ }).isChecked()).toBe(true);
+      await asked.getByRole("button", { name: "Export…" }).focus();
+      await main.keyboard.press("Enter");
       try {
         await expect.poll(() => existsSync(zipped), { timeout: 30_000 }).toBe(true);
       } catch (error) {

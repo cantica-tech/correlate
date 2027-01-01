@@ -332,7 +332,7 @@ const readAt = (fd: number, at: number, length: number): Buffer => {
 };
 
 /** An entry's name refused, or null when it is fine. */
-function badName(name: string): string | null {
+export function badName(name: string): string | null {
   if (name !== name.normalize("NFC")) return `${name} is not written in NFC`;
   if (name.includes("\\")) return `${name} has a backslash`;
   if (name.startsWith("/") || /^[a-zA-Z]:/.test(name)) return `${name} is an absolute path`;
@@ -452,7 +452,8 @@ function childProblem(sumps: readonly SumpDescriptor[]): string | undefined {
   return undefined;
 }
 
-function definition(text: string): ArchiveDefinition {
+/** An archive's `project.yaml`, read and checked. */
+export function definition(text: string): ArchiveDefinition {
   let raw: unknown;
   try {
     raw = parse(text, { uniqueKeys: true, maxAliasCount: 0 });
@@ -562,51 +563,44 @@ export type ImportAnswer =
   | { ok: true; project: StoreProject; missing: string[] }
   | { ok: false; name: string; suggested: string; reason: string };
 
-/**
- * Import an archive as a new project, under `name` (the archive's own when
- * none is given). A name taken answers a free one to propose, and nothing
- * is written.
- */
-export function importArchive(
+/** Why an import cannot be named `wanted`, with a free name to propose; undefined when it can. */
+export function nameRefused(
   store: ProjectStore,
-  file: string,
-  name?: string,
-  limits = ARCHIVE_LIMITS,
-): ImportAnswer {
-  if (store.mode !== "writable")
-    throw new StoreError("The project store cannot be changed here: the status bar says why.");
-  const checked = checkArchive(file, limits);
-  const def = checked.definition;
-  const wanted = (name ?? def.name).normalize("NFC");
+  wanted: string,
+): Extract<ImportAnswer, { ok: false }> | undefined {
   const names = store.names();
   const check = checkName(wanted, names);
-  if (!check.ok)
-    return { ok: false, name: wanted, suggested: freeName(wanted, names), reason: check.reason };
+  return check.ok
+    ? undefined
+    : { ok: false, name: wanted, suggested: freeName(wanted, names), reason: check.reason };
+}
+
+/** A new folder an import's files are written in before the project exists. */
+export function stagingFolder(store: ProjectStore): string {
   const root = store.metrics.root;
   mkdirSync(root, { recursive: true });
   const staged = path.join(root, `.partial-import-${randomBytes(4).toString("hex")}`);
   mkdirSync(staged);
-  const fd = openSync(file, "r");
-  try {
-    const entries = readDirectory(fd, limits);
-    for (const e of entries) {
-      if (!e.name.startsWith("metrics/") || e.name === "metrics/") continue;
-      const rel = e.name.slice("metrics/".length).replace(/\/$/, "");
-      const abs = path.join(staged, ...rel.split("/"));
-      if (e.folder) {
-        mkdirSync(abs, { recursive: true });
-        continue;
-      }
-      mkdirSync(path.dirname(abs), { recursive: true });
-      writeFileSync(abs, readEntry(fd, e), { flag: "wx" });
-    }
-  } catch (error) {
-    rmSync(staged, { recursive: true, force: true });
-    throw error;
-  } finally {
-    closeSync(fd);
-  }
-  const ids = def.sumps.map(() => newId("imp"));
+  return staged;
+}
+
+/** New IDs for an import's Sumps, in the archive's order. */
+export function importedIds(def: ArchiveDefinition): string[] {
+  return def.sumps.map(() => newId("imp"));
+}
+
+/**
+ * The project `wanted` made of an archive's definition and its files in
+ * `staged`, in one commit; its Sumps, under `ids`, need reconnecting. On a
+ * failure the staging folder goes and nothing is kept.
+ */
+export function adoptStaged(
+  store: ProjectStore,
+  def: ArchiveDefinition,
+  wanted: string,
+  staged: string,
+  ids: readonly string[] = importedIds(def),
+): Extract<ImportAnswer, { ok: true }> {
   const sumps: StoreSump[] = def.sumps.map((s, i) => {
     // A sub-Sump comes in under its imported parent, to be reconnected through it.
     const parent = s.parent === undefined ? undefined : ids[s.parent];
@@ -647,6 +641,48 @@ export function importArchive(
     rmSync(staged, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * Import an archive as a new project, under `name` (the archive's own when
+ * none is given). A name taken answers a free one to propose, and nothing
+ * is written.
+ */
+export function importArchive(
+  store: ProjectStore,
+  file: string,
+  name?: string,
+  limits = ARCHIVE_LIMITS,
+): ImportAnswer {
+  if (store.mode !== "writable")
+    throw new StoreError("The project store cannot be changed here: the status bar says why.");
+  const checked = checkArchive(file, limits);
+  const def = checked.definition;
+  const wanted = (name ?? def.name).normalize("NFC");
+  const refused = nameRefused(store, wanted);
+  if (refused) return refused;
+  const staged = stagingFolder(store);
+  const fd = openSync(file, "r");
+  try {
+    const entries = readDirectory(fd, limits);
+    for (const e of entries) {
+      if (!e.name.startsWith("metrics/") || e.name === "metrics/") continue;
+      const rel = e.name.slice("metrics/".length).replace(/\/$/, "");
+      const abs = path.join(staged, ...rel.split("/"));
+      if (e.folder) {
+        mkdirSync(abs, { recursive: true });
+        continue;
+      }
+      mkdirSync(path.dirname(abs), { recursive: true });
+      writeFileSync(abs, readEntry(fd, e), { flag: "wx" });
+    }
+  } catch (error) {
+    rmSync(staged, { recursive: true, force: true });
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
+  return adoptStaged(store, def, wanted, staged);
 }
 
 /** A file name free in a folder, for the save dialog's default. */
