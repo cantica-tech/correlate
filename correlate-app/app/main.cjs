@@ -1144,7 +1144,7 @@ app.whenReady().then(() => {
         workspace?.importFile(file);
       } catch (error) {
         notifications.add(
-          `The recording was saved but not copied into Retained metrics: ${error.message}`,
+          `The recording was saved but not copied into Kept Files: ${error.message}`,
         );
       }
       storeChanged();

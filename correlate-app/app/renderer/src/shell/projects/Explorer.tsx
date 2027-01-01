@@ -1,7 +1,7 @@
 /**
  * The metric file explorer in the tree (REQ-000073-sJpO9KMY; design
  * section 3; ADR-000003, ADR-000008): the menus of the Metrics node, its
- * folders and files, and of Retained metrics; New Folder… and Rename named
+ * folders and files, and of Kept Files; New Folder… and Rename named
  * in place; Move to… and Move to Project… as a list to choose from (the
  * keyboard's way), drag and drop the pointer's; Keep both or Cancel when a
  * name is taken; Delete… confirmed, saying when a view shows the file, then
@@ -62,7 +62,7 @@ export interface ExplorerOptions {
   focusRow: (row: string) => void;
   expand: (row: string) => void;
   open: (row: string) => void;
-  /** Import Metrics File… (a copy into Retained metrics). */
+  /** Import Metrics File… (a copy into Kept Files). */
   /** Import Metrics File… into a folder's row (FR-000387-sJpO9KMY). */
   importFiles: (row: string) => void;
   /** A missing file's row is the projects area's (Remove from Project). */
@@ -151,7 +151,7 @@ export function useExplorer(o: ExplorerOptions) {
     if (!can() || !store?.folders) return;
     const answer = await store.folders(row);
     if (!answer.ok) return say(answer.message ?? "No folder to move to.");
-    const root = orphaned(row) ? "Retained metrics" : "Metrics";
+    const root = orphaned(row) ? "Kept Files" : "Metrics";
     const choices = answer.folders.map((f) => ({
       row: f.row,
       label: f.path ? `${root} / ${f.path.split("/").join(" / ")}` : root,
@@ -212,7 +212,7 @@ export function useExplorer(o: ExplorerOptions) {
     if (!kind || o.missing(row)) return null;
     const off = !writable;
     const title = off ? why : undefined;
-    const name = kind === "root" ? (orphaned(row) ? "Retained metrics" : "Metrics") : nameOf(row);
+    const name = kind === "root" ? (orphaned(row) ? "Kept Files" : "Metrics") : nameOf(row);
     const newFolder: MenuEntry = {
       label: "New Folder…",
       disabled: off,

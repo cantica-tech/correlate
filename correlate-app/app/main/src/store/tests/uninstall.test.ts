@@ -154,7 +154,7 @@ describe("REQ-000071-sJpO9KMY: deleting a project with its Sumps (br-PROJ-000005
     expect(r.steps.map((s) => s.what)).toEqual([
       "Uninstall u@s1",
       "Uninstall u@s2",
-      "Keep its metrics in Retained metrics",
+      "Keep its metrics in Kept Files",
     ]);
     expect(store.get(p.id)).toBeUndefined();
     expect(existsSync(r.orphan as string)).toBe(true);
@@ -243,7 +243,7 @@ describe("TEST-000414-sJpO9KMY: a kept Sump only leaves its project", () => {
     expect(r.steps.map((s) => s.what)).toEqual([
       "Take u@s1 out of the project (kept on its host; nothing uninstalled)",
       "Uninstall u@s2",
-      "Keep its metrics in Retained metrics",
+      "Keep its metrics in Kept Files",
     ]);
     expect(calls).toEqual([["s2", undefined]]);
     expect(store.get(p.id)).toBeUndefined();
@@ -559,7 +559,7 @@ describe("TEST-000340-sJpO9KMY: deleting a parent handles its sub-Sumps first", 
       "Keep web1 (sub-Sump) running on its own",
       "Uninstall web2 (sub-Sump) through u@gw",
       "Uninstall u@gw",
-      "Keep its metrics in Retained metrics",
+      "Keep its metrics in Kept Files",
     ]);
     rmSync(dir, { recursive: true, force: true });
     const bad = family(["web1", "web2"], { uninstall: { web1: "refused" } });
@@ -697,7 +697,7 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
       "Take u@gw out of the project (it does not answer; nothing uninstalled)",
       "Take web1 (sub-Sump) out of the project",
       "Take web2 (sub-Sump) out of the project",
-      "Keep its metrics in Retained metrics",
+      "Keep its metrics in Kept Files",
     ]);
     expect(log.some((l) => l.startsWith("uninstall"))).toBe(false);
     // Each sub-Sump's catalog entry retired once it left.
@@ -718,7 +718,7 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
       "Take web1 (sub-Sump) out of the project (it does not answer; nothing uninstalled)",
       "Uninstall web2 (sub-Sump) through u@gw",
       "Uninstall u@gw",
-      "Keep its metrics in Retained metrics",
+      "Keep its metrics in Kept Files",
     ]);
     expect(store.get(p.id)).toBeUndefined();
     rmSync(dir, { recursive: true, force: true });

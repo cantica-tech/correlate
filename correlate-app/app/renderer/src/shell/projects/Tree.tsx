@@ -51,7 +51,7 @@ export interface TreeItem {
   detail?: string;
   /** It can be dragged onto a drop target (a metric file or folder). */
   draggable?: boolean;
-  /** Rows can be dropped on it (a folder, a Metrics node, Retained metrics). */
+  /** Rows can be dropped on it (a folder, a Metrics node, Kept Files). */
   dropTarget?: boolean;
 }
 

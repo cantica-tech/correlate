@@ -2,7 +2,7 @@
  * The sidebar's projects (Phase 2 of the correlate-sidebar roadmap,
  * REQ-000064 to REQ-000067-sJpO9KMY; design sections 1 to 4, 7 and 8): the
  * toolbar (New, Load, Import, Export, Refresh, Preferences), one panel per
- * loaded project with its tree, then the orphaned-metrics panel; inline
+ * loaded project with its tree, then the kept-files panel; inline
  * naming, the project menu, the delete and conflict dialogs; on the rail,
  * the toolbar and one initial per panel.
  *
@@ -396,10 +396,10 @@ function namedItems(
   }));
 }
 
-/** A deleted project's folder in Retained metrics: `<name> (deleted <date> <time>)`, maybe ` (2)`. */
+/** A deleted project's folder in Kept Files: `<name> (deleted <date> <time>)`, maybe ` (2)`. */
 const DELETED_PROJECT = / \(deleted \d{4}-\d{2}-\d{2} \d{2}-\d{2}\)( \(\d+\))?$/;
 
-/** A tree's folders and files as rows; `orphans` marks the top of Retained metrics. */
+/** A tree's folders and files as rows; `orphans` marks the top of Kept Files. */
 function nodeItems(
   nodes: readonly TreeNodeView[],
   folderRow: (path: string) => string,
@@ -978,7 +978,7 @@ export function ProjectsArea({
   /**
    * Import Metrics File… (REQ-000073 and REQ-000075-sJpO9KMY): a copy into
    * the folder it was chosen on, `into` (a project's Metrics, a folder, or
-   * Retained metrics, FR-000387-sJpO9KMY), opened and selected; the status
+   * Kept Files, FR-000387-sJpO9KMY), opened and selected; the status
    * bar says where it went.
    */
   const importFiles = async (into = "orphans") => {
@@ -1171,7 +1171,7 @@ export function ProjectsArea({
           (label) =>
             `${label}, removed from this app only, leaves the project in the other correlate app too; nothing is uninstalled.`,
         ),
-        `Its metrics are kept, with its definition, in Retained metrics, in a folder named “${panel.name} (deleted …)”.`,
+        `Its metrics are kept, with its definition, in Kept Files, in a folder named “${panel.name} (deleted …)”.`,
         ...(externals > 0
           ? [
               `${externals === 1 ? "1 file outside the project store stays" : `${externals} files outside the project store stay`} where ${externals === 1 ? "it is" : "they are"}, listed in that folder's project.yaml.`,
@@ -1779,7 +1779,7 @@ export function ProjectsArea({
       focusRow(`p:${panel.id}`);
       return;
     }
-    say(`Deleted ${panel.name}; its metrics are kept in ${answer.orphan ?? "Retained metrics"}.`);
+    say(`Deleted ${panel.name}; its metrics are kept in ${answer.orphan ?? "Kept Files"}.`);
     const next = answer.view.panels[at] ?? answer.view.panels[at - 1];
     if (next) {
       setSelectedRow(`p:${next.id}`);
@@ -1905,7 +1905,7 @@ export function ProjectsArea({
         acc: "Delete",
         danger: true,
         disabled: !writable,
-        title: cannot ?? "Delete the project; its metrics are kept in Retained metrics",
+        title: cannot ?? "Delete the project; its metrics are kept in Kept Files",
         onSelect: () => void askDelete(id),
       },
       "separator",
@@ -2828,17 +2828,17 @@ export function ProjectsArea({
           </div>
         </section>
       ) : null}
-      <section className="pn-panel pn-orphans" aria-label="Retained metrics">
+      <section className="pn-panel pn-orphans" aria-label="Kept Files">
         <Tree
           items={explorer.decorate([
             {
               id: "orphans",
               icon: "opened-data",
-              label: "Retained metrics",
+              label: "Kept Files",
               children: nodeItems(view?.orphans ?? [], (path) => `of:${path}`, true),
             },
           ])}
-          label="Retained metrics"
+          label="Kept Files"
           expanded={expanded}
           onToggle={toggle}
           selected={selectedRow}

@@ -183,7 +183,7 @@ describe("tracks and files joining the project", () => {
     });
   });
 
-  it("copies a file from outside into Retained metrics, and keeps one in the store where it is (REQ-000073)", () => {
+  it("copies a file from outside into Kept Files, and keeps one in the store where it is (REQ-000073)", () => {
     const ws = new Workspace(openStore());
     const p = ws.create("Payments");
     const inside = metrics("Payments", "a.recording");

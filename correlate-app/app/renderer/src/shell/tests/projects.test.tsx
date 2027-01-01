@@ -304,7 +304,7 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
       warnings: [],
       open: { files: [], active: null },
       row: "o:loose.recording",
-      message: "Copied it into Retained metrics; Move to Project… gives it to Payments.",
+      message: "Copied it into Kept Files; Move to Project… gives it to Payments.",
     })),
     // The metric file explorer (REQ-000073-sJpO9KMY).
     newFolder: vi.fn(async (row: string, name: string) => answer({ row: `${row}/${name}` })),
@@ -498,7 +498,7 @@ describe("REQ-000064-sJpO9KMY: the toolbar and panels", () => {
     expect(props.onPreferences).toHaveBeenCalled();
   });
 
-  it("draws a panel per loaded project with Log Sumps and Metrics, then Retained metrics", async () => {
+  it("draws a panel per loaded project with Log Sumps and Metrics, then Kept Files", async () => {
     store.seed("Payments", true);
     await mount();
     const labels = [...host.querySelectorAll('[role="treeitem"]')].map((r) =>
@@ -514,7 +514,7 @@ describe("REQ-000064-sJpO9KMY: the toolbar and panels", () => {
       "slow",
       "Metrics",
       "a.recording",
-      "Retained metrics",
+      "Kept Files",
     ]);
   });
 
@@ -718,9 +718,7 @@ describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
     expect(dialog?.textContent).toMatch(
       /deploy@host is uninstalled from its host: its containers, image and data are removed/,
     );
-    expect(dialog?.textContent).toMatch(
-      /Retained metrics, in a folder named “Payments \(deleted …\)”/,
-    );
+    expect(dialog?.textContent).toMatch(/Kept Files, in a folder named “Payments \(deleted …\)”/);
     const buttons = [...(dialog?.querySelectorAll("button") ?? [])].map((b) => b.textContent);
     expect(buttons.slice(-2)).toEqual(["Cancel", "Delete Payments"]);
     const confirm = [...(dialog?.querySelectorAll("button") ?? [])].find(
@@ -1499,7 +1497,7 @@ describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)
   /** Click a row, so it is the tree's focused row (keys act on it). */
   const select = (row: string) =>
     act(async () => host.querySelector<HTMLElement>(`[data-id="${row}"] > .pn-row`)?.click());
-  /** Open Retained metrics. */
+  /** Open Kept Files. */
   const openOrphans = () =>
     act(async () =>
       host.querySelector<HTMLElement>('[data-id="orphans"] > .pn-row .pn-twisty')?.click(),
@@ -1706,7 +1704,7 @@ describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)
     ).toBe("true");
   });
 
-  it("TEST-000388-sJpO9KMY: imports from Retained metrics, a folder and a Sump into the folder chosen on", async () => {
+  it("TEST-000388-sJpO9KMY: imports from Kept Files, a folder and a Sump into the folder chosen on", async () => {
     const id = store.seed("Payments", true);
     await mount();
     await pick(await rightClick("orphans"), "Import Metrics File…");
@@ -1834,7 +1832,7 @@ describe("Phase 4: verified project deletion (REQ-000076-sJpO9KMY)", () => {
 });
 
 describe("FEAT-000091-sJpO9KMY: each node's type icon", () => {
-  it("draws an icon on every row of a project's tree and of Retained metrics", async () => {
+  it("draws an icon on every row of a project's tree and of Kept Files", async () => {
     store.seed("Payments", true);
     await mount();
     await act(async () =>

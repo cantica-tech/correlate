@@ -10,7 +10,7 @@ each message about it means, and how to go back to an earlier release.
   `%USERPROFILE%\.correlate\store.yaml`).
 - **Metric files**: `~/.correlate/metrics/<project>/`, in the project's
   folders.
-- **Orphaned metrics**: `~/.correlate/metrics/.orphaned/`, deleted projects'
+- **Kept Files**: `~/.correlate/metrics/.orphaned/`, deleted projects'
   folders included.
 - **Moves and deletions in progress**: `~/.correlate/pending-ops.json`.
 - **The store's lock**: `~/.correlate/store.lock`, naming the process that

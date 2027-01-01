@@ -375,8 +375,8 @@ export function registerStoreIpc(
           : into && into.place.project !== null
             ? `Copied ${copied === 1 ? "it" : `${copied} files`} into ${workspace.store.get(into.place.project)?.name ?? "the project"}'s ${into.root ? "Metrics" : into.name}.`
             : into && !into.root
-              ? `Copied ${copied === 1 ? "it" : `${copied} files`} into Retained metrics / ${into.name}.`
-              : `Copied ${copied === 1 ? "it" : `${copied} files`} into Retained metrics; Move to Project… gives ${copied === 1 ? "it" : "them"} to ${project ? project.name : "a project"}.`,
+              ? `Copied ${copied === 1 ? "it" : `${copied} files`} into Kept Files / ${into.name}.`
+              : `Copied ${copied === 1 ? "it" : `${copied} files`} into Kept Files; Move to Project… gives ${copied === 1 ? "it" : "them"} to ${project ? project.name : "a project"}.`,
     };
   };
 

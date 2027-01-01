@@ -721,11 +721,11 @@ export async function deleteProject(
   }
   try {
     const orphan = workspace.remove(id);
-    steps.push({ what: "Keep its metrics in Retained metrics", ok: true });
+    steps.push({ what: "Keep its metrics in Kept Files", ok: true });
     deps.changed();
     return { ok: true, steps, orphan };
   } catch (error) {
-    steps.push({ what: "Keep its metrics in Retained metrics", ok: false, message: why(error) });
+    steps.push({ what: "Keep its metrics in Kept Files", ok: false, message: why(error) });
     return { ok: false, steps };
   }
 }

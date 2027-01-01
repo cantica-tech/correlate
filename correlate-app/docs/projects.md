@@ -25,7 +25,7 @@ shows a panel for each project you have loaded.
   1. A recording on one of its Sumps is stopped and saved.
   1. Each of its Sumps is uninstalled from its host, except a Sump kept on
      its host: that one only leaves the project, and keeps running.
-  1. Its metric files are kept in Orphaned metrics, in a folder named
+  1. Its metric files are kept in Kept Files, in a folder named
      `<project> (deleted <date> <time>)`, with a `project.yaml` describing
      the project.
 
@@ -163,12 +163,12 @@ and cttc's files), in folders that are real folders on disk.
 - A file's settings (each track's delay and visibility) follow it when it is
   renamed or moved, even to another project. Duplicate copies them.
 
-### Orphaned metrics
+### Kept Files
 
 Files brought in from outside the store (File > Import Metrics File…, a
 file dropped on the window, a file opened from your system) are **copied**
-into **Orphaned metrics**. The original is never changed. **Move to
-Project…** gives an orphaned file to a project.
+into **Kept Files**. The original is never changed. **Move to
+Project…** gives one of them to a project.
 
 Captures and recordings are saved straight into the project of the Sump
 they came from.

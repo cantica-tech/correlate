@@ -169,7 +169,7 @@ describe("REQ-000064-sJpO9KMY: showing files by their IDs", () => {
     }
   });
 
-  it("copies captures from outside into Retained metrics and shows them, refusing an unreadable one (REQ-000073)", async () => {
+  it("copies captures from outside into Kept Files and shows them, refusing an unreadable one (REQ-000073)", async () => {
     const { call, workspace } = setup();
     await call(STORE_CHANNELS.create, { name: "Payments" });
     const outside = path.join(dir, "run.recording");
@@ -183,9 +183,7 @@ describe("REQ-000064-sJpO9KMY: showing files by their IDs", () => {
     expect(r.ok).toBe(true);
     expect(r.refused).toEqual([expect.stringMatching(/^Could not open .*bad\.recording/)]);
     expect(r.row).toBe("o:run.recording");
-    expect(r.message).toBe(
-      "Copied it into Retained metrics; Move to Project… gives it to Payments.",
-    );
+    expect(r.message).toBe("Copied it into Kept Files; Move to Project… gives it to Payments.");
     expect(r.open.active).toBe(path.join(dir, "data", "metrics", ".orphaned", "run.recording"));
     expect(workspace.view().orphans.map((n) => n.name)).toEqual(["run.recording"]);
     expect(workspace.selectedProject()?.external).toEqual([]);
@@ -229,7 +227,7 @@ describe("br-ANLYS-000009-sJpO9KMY: importing cttc's files", () => {
     expect(r.ok).toBe(true);
     expect(r.open.active).toBe(path.join(dir, "data", "metrics", ".orphaned", "trip.recording"));
     expect(r.message).toBe(
-      "Imported 1 cttc file; x.cttc-metric skipped: not a zip. Copied it into Retained metrics; Move to Project… gives it to Payments.",
+      "Imported 1 cttc file; x.cttc-metric skipped: not a zip. Copied it into Kept Files; Move to Project… gives it to Payments.",
     );
     expect(workspace.selectedProject()?.external).toEqual([]);
   });
@@ -294,7 +292,7 @@ describe("TEST-000388-sJpO9KMY: Import Metrics File… into the folder it was ch
     );
   });
 
-  it("copies into a project's folder, and into Retained metrics as before", async () => {
+  it("copies into a project's folder, and into Kept Files as before", async () => {
     const outside = path.join(dir, "run.recording");
     writeFileSync(outside, archive());
     const { call } = withOps({ imports: [outside] });
@@ -309,9 +307,7 @@ describe("TEST-000388-sJpO9KMY: Import Metrics File… into the folder it was ch
     expect(r.message).toBe("Copied it into Payments's old.");
     const o = await call<ShowAnswer>(STORE_CHANNELS.importCttc, "orphans");
     expect(o.row).toBe("o:run.recording");
-    expect(o.message).toBe(
-      "Copied it into Retained metrics; Move to Project… gives it to Payments.",
-    );
+    expect(o.message).toBe("Copied it into Kept Files; Move to Project… gives it to Payments.");
   });
 
   it("refuses a folder no longer in the tree, copying nothing", async () => {

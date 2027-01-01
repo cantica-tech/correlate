@@ -7,7 +7,7 @@
  *   left where it would have gone, whole or partial;
  * - TEST-000362-sJpO9KMY (br-ANLYS-000009): Import Metrics File… with a cttc
  *   file, a damaged one and one of the app's own says what was imported and
- *   what was skipped and why, and the copies join Retained metrics.
+ *   what was skipped and why, and the copies join Kept Files.
  * - TEST-000388-sJpO9KMY (FR-000387): Import Metrics File… on a project's
  *   menu puts the copy in that project's Metrics.
  *
@@ -92,7 +92,7 @@ describe.skipIf(headless)("an export that fails and an import, in the app", () =
     }
   }, 120_000);
 
-  it("TEST-000362-sJpO9KMY: Import Metrics File… says what it imported and skipped, and the copies join Retained metrics", async () => {
+  it("TEST-000362-sJpO9KMY: Import Metrics File… says what it imported and skipped, and the copies join Kept Files", async () => {
     const { app, main } = await start(home);
     const from = path.join(home, "incoming");
     mkdirSync(from, { recursive: true });
@@ -111,14 +111,14 @@ describe.skipIf(headless)("an export that fails and an import, in the app", () =
       await app.evaluate(({ dialog }, files) => {
         dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: files })) as never;
       }, chosen);
-      await row(main, "Retained metrics")
+      await row(main, "Kept Files")
         .waitFor({ timeout: 10_000 })
         .catch(() => {});
       await fileMenu(main, "import-cttc");
       const line = await said(main, /cttc file/);
       expect(line).toMatch(/^Imported 1 cttc file\b/);
       expect(line).toMatch(/broken\.cttc-record skipped: \S/);
-      // The copies are in Retained metrics, the originals untouched.
+      // The copies are in Kept Files, the originals untouched.
       const orphaned = path.join(home, ".correlate", "metrics", ".orphaned");
       await expect
         .poll(() => (existsSync(orphaned) ? readdirSync(orphaned).sort() : []), {
@@ -166,7 +166,7 @@ describe.skipIf(headless)("an export that fails and an import, in the app", () =
       await expect
         .poll(() => (existsSync(metrics) ? readdirSync(metrics) : []), { timeout: 30_000 })
         .toEqual(expect.arrayContaining([expect.stringMatching(/^run.*\.recording$/)]));
-      // Not in Retained metrics; the original untouched.
+      // Not in Kept Files; the original untouched.
       const orphaned = path.join(home, ".correlate", "metrics", ".orphaned");
       expect(existsSync(orphaned) ? readdirSync(orphaned) : []).toEqual([]);
       expect(existsSync(file)).toBe(true);

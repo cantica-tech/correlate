@@ -89,7 +89,7 @@ export class FileOps {
         abs,
         folder: true,
         root: true,
-        name: "Retained metrics",
+        name: "Kept Files",
       };
     }
     const [kind, ...rest] = row.split(":");

@@ -762,7 +762,7 @@ export class ProjectStore {
 
   /**
    * A deleted project's tracks, kept with its files in the orphan folder `to`
-   * (FEAT-000082: tracks follow the file, Retained metrics included).
+   * (FEAT-000082: tracks follow the file, Kept Files included).
    */
   private static keptTracks(
     orphans: StoreOrphan[],

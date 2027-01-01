@@ -1328,7 +1328,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         }
         sumpLocked={
           tabbed && activeTab?.kind === "metric"
-            ? `${activeTab.label} is ${activeTab.project ? `in ${workspace?.panels.find((p) => p.id === activeTab.project)?.name ?? "its project"}` : "in Retained metrics"}: the Sump switcher acts in a project's tab`
+            ? `${activeTab.label} is ${activeTab.project ? `in ${workspace?.panels.find((p) => p.id === activeTab.project)?.name ?? "its project"}` : "in Kept Files"}: the Sump switcher acts in a project's tab`
             : null
         }
       />

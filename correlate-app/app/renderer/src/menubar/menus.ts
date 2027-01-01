@@ -109,7 +109,7 @@ export const MENUS: readonly Menu[] = [
         label: "Import Metrics File…",
         icon: "load-data",
         title:
-          "Copy recordings and metrics into Retained metrics and open them (cttc's converted first); the originals are not changed",
+          "Copy recordings and metrics into Kept Files and open them (cttc's converted first); the originals are not changed",
       },
       {
         action: "sump-templates",

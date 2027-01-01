@@ -549,7 +549,7 @@ export class Workspace {
       v.kind === "metric" && (count.get(v.label) ?? 0) > 1
         ? {
             ...v,
-            label: `${v.label} — ${v.project ? (this.store.get(v.project)?.name ?? "") : "Retained metrics"}`,
+            label: `${v.label} — ${v.project ? (this.store.get(v.project)?.name ?? "") : "Kept Files"}`,
           }
         : v,
     );
