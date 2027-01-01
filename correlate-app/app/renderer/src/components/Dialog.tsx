@@ -20,6 +20,11 @@ export interface DialogProps {
   open: boolean;
   /** Called when the dialog closes on its own (Escape). */
   onClose: () => void;
+  /**
+   * It stays whatever Escape does, until its owner closes it: while it works,
+   * or shows what is shown only once (BUG-000132-sJpO9KMY).
+   */
+  held?: boolean;
   /** Its title, in an `<h2>`, which also names the dialog; null for none (its panes have theirs). */
   title: ReactNode;
   /**
@@ -47,6 +52,7 @@ const FIELDS = "button, input, select, textarea, a[href], [tabindex]";
 export function Dialog({
   open,
   onClose,
+  held = false,
   title,
   icon,
   actions,
@@ -59,6 +65,8 @@ export function Dialog({
   const titleId = useRef(`dlg-title-${++counter}`).current;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const holding = useRef(false);
+  holding.current = open && held;
 
   const help = useContext(HelpContext);
   const helpRef = useRef(help);
@@ -98,10 +106,19 @@ export function Dialog({
     if (!dialog) return;
     const closed = () => {
       if (was.current.quiet) was.current.quiet = false;
+      // The browser lets a second Escape through a refused one.
+      else if (holding.current) dialog.showModal();
       else onCloseRef.current();
     };
+    const cancel = (event: Event) => {
+      if (holding.current && event.target === dialog) event.preventDefault();
+    };
     dialog.addEventListener("close", closed);
-    return () => dialog.removeEventListener("close", closed);
+    dialog.addEventListener("cancel", cancel);
+    return () => {
+      dialog.removeEventListener("close", closed);
+      dialog.removeEventListener("cancel", cancel);
+    };
   }, []);
 
   return (

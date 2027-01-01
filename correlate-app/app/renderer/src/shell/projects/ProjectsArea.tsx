@@ -748,6 +748,16 @@ export function ProjectsArea({
   const focusTool = (tool: Tool) =>
     toolbar.current?.querySelector<HTMLButtonElement>(`[data-tool="${tool}"]`)?.focus();
 
+  // An encrypted file whose name is taken: the editor could not take the focus
+  // while the key's dialog was still over it (FR-000456-sJpO9KMY).
+  const namingImport = naming?.kind === "import" && importKey === null;
+  useEffect(() => {
+    if (!namingImport) return;
+    const input = document.querySelector<HTMLInputElement>(".pn-pending .pn-input");
+    input?.focus();
+    input?.select();
+  }, [namingImport]);
+
   useEffect(() => {
     if (!store) return;
     let live = true;
@@ -3056,6 +3066,8 @@ export function ProjectsArea({
           void exportProject(false, id);
         }}
         onClose={() => {
+          // Told again once it has closed: the focus may be elsewhere by then.
+          if (!exporting) return;
           setExporting(null);
           setTimeout(() => focusTool("export"), 0);
         }}
@@ -3069,6 +3081,8 @@ export function ProjectsArea({
           if (problem) setImportKey((asked) => asked && { ...asked, reason: problem });
         }}
         onCancel={() => {
+          // Told too when it closes because the file was opened.
+          if (!importKey) return;
           setImportKey(null);
           say("Nothing was imported.");
           setTimeout(() => focusTool("import"), 0);

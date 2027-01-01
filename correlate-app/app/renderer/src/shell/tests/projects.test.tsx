@@ -1791,6 +1791,12 @@ describe("Phase 4: project archives and imported Sumps (REQ-000074-sJpO9KMY)", (
     );
     expect(dialog("dlg-import-key")?.open ?? false).toBe(false);
     expect(dialog("dlg-connect-imported")?.textContent).toContain("ops@box");
+    // The browser tells the key's dialog has closed a moment after.
+    await act(async () => dialog("dlg-import-key")?.dispatchEvent(new Event("close")));
+    await act(async () => dialog("dlg-export-project")?.dispatchEvent(new Event("close")));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(said).not.toContain("Nothing was imported.");
+    expect(document.activeElement).not.toBe(tool("export"));
   });
 
   it("names a taken archive again in place, suggesting “(2)”; Escape imports nothing", async () => {

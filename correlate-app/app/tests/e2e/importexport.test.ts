@@ -221,6 +221,10 @@ describe.skipIf(headless)("an export that fails and an import, in the app", () =
       await passphrase(() => shown.isVisible());
       await shown.waitFor({ timeout: 30_000 });
       const key = await shown.inputValue();
+      // Escape does not take the key away: only Done does.
+      for (let i = 0; i < 3; i += 1) await main.keyboard.press("Escape");
+      await main.waitForTimeout(300);
+      expect(await shown.isVisible()).toBe(true);
       expect(key).toMatch(/^CPK1(-[0-9A-Z]{4}){9}$/);
       await main.locator("#ep-done").click();
       await said(main, /^Exported Payments, encrypted,/);
@@ -240,6 +244,10 @@ describe.skipIf(headless)("an export that fails and an import, in the app", () =
       const name = main.getByRole("textbox", { name: "Imported project name" });
       await name.waitFor({ timeout: 30_000 });
       expect(await name.inputValue()).toBe("Payments (2)");
+      // The key's dialog, closing, neither takes the focus nor says it was cancelled.
+      await main.waitForTimeout(300);
+      expect(await name.evaluate((el) => el === document.activeElement)).toBe(true);
+      expect(await history(main)).not.toContain("Nothing was imported.");
       await name.press("Enter");
       await row(main, "Payments (2)").waitFor({ timeout: 30_000 });
       expect(readFileSync(path.join(metrics, "Payments (2)", "trip.recording"))).toEqual(

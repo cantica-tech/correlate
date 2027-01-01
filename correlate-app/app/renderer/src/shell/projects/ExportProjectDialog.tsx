@@ -44,11 +44,9 @@ function ExportProjectDialogShown({
 
   const id = project?.id;
   useEffect(() => {
-    if (!id) {
-      // The key goes with the dialog.
-      setDone(null);
-      return;
-    }
+    // The key goes with the dialog.
+    setDone(null);
+    if (!id) return;
     setSealed(true);
     setMetrics(false);
     setBusy(false);
@@ -85,7 +83,8 @@ function ExportProjectDialogShown({
       <Dialog
         id="dlg-export-project"
         open={project !== null}
-        onClose={() => {}}
+        onClose={onClose}
+        held
         icon="project"
         title={`${done.file} is exported`}
         actions={
@@ -130,7 +129,8 @@ function ExportProjectDialogShown({
     <Dialog
       id="dlg-export-project"
       open={project !== null}
-      onClose={busy ? () => {} : onClose}
+      onClose={onClose}
+      held={busy}
       icon="project"
       title={`Export ${project?.name ?? ""}`}
       actions={

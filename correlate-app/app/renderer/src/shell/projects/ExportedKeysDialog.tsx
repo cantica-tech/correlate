@@ -59,7 +59,8 @@ function ExportedKeysDialogShown({ bridge, sump, onClose, say }: ExportedKeysDia
     <Dialog
       id="dlg-exported-keys"
       open={sump !== null}
-      onClose={busy ? () => {} : onClose}
+      onClose={onClose}
+      held={busy !== ""}
       icon="sump"
       title={`Exported Keys: ${sump?.label ?? ""}`}
       actions={

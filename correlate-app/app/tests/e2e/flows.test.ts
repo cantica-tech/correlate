@@ -159,6 +159,10 @@ describe.skipIf(headless)("correlate-sidebar Phase 6: the acceptance scenarios i
         const said = await main.evaluate(() => window.correlate?.status.history());
         throw new Error(`${(error as Error).message}\n${JSON.stringify(said)}`);
       }
+      // The dialog, closed, leaves the focus where the user puts it next.
+      await row(main, "Globe").focus();
+      await main.waitForTimeout(300);
+      expect(await row(main, "Globe").evaluate((el) => el === document.activeElement)).toBe(true);
       // Delete: the Delete key, then Tab past Cancel to the delete button, Enter.
       await row(main, "Globe").focus();
       await main.keyboard.press("Delete");

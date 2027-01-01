@@ -47,7 +47,8 @@ function ImportKeyDialogShown({ asked, onKey, onCancel }: ImportKeyDialogProps) 
     <Dialog
       id="dlg-import-key"
       open={asked !== null}
-      onClose={busy ? () => {} : onCancel}
+      onClose={onCancel}
+      held={busy}
       icon="project"
       title="Open an Encrypted Project"
       actions={
@@ -172,7 +173,8 @@ function ConnectImportedDialogShown({
     <Dialog
       id="dlg-connect-imported"
       open={sumps !== null}
-      onClose={busy ? () => {} : onClose}
+      onClose={onClose}
+      held={busy}
       icon="sump"
       title={one ? `Connect to ${one.label}` : "Connect to the Project's Log Sumps"}
       actions={

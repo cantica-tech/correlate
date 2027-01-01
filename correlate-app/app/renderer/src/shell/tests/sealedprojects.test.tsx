@@ -80,6 +80,14 @@ describe("TEST-000458, TEST-000459-sJpO9KMY: Export Project…", () => {
     expect($<HTMLInputElement>("#ep-key")?.value).toBe("CPK1-AAAA");
     expect($("#dlg-export-project")?.textContent).toContain("a note");
     expect(say.mock.calls.flat().join()).not.toContain("CPK1");
+    // Escape does not take the key away.
+    const pressed = new Event("cancel", { cancelable: true });
+    $("#dlg-export-project")?.dispatchEvent(pressed);
+    expect(pressed.defaultPrevented).toBe(true);
+    $("#dlg-export-project")?.removeAttribute("open");
+    $("#dlg-export-project")?.dispatchEvent(new Event("close"));
+    expect($<HTMLDialogElement>("#dlg-export-project")?.open).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
     await click("#ep-done");
     expect(onClose).toHaveBeenCalledOnce();
     await show(exportSealed, vi.fn(), null);
