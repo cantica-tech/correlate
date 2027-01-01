@@ -307,5 +307,5 @@ function TemplatesDialogShown({ bridge, open, onClose, say }: TemplatesDialogPro
 export const TemplatesDialog = floating("TemplatesDialog", TemplatesDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
-  size: { width: 640, height: 690 },
+  size: { width: 640, height: 700 },
 });

@@ -34,7 +34,7 @@ interface Opened {
 const ROOM: Record<string, number> = {
   "export-metrics": 45,
   promote: 45,
-  templates: 45,
+  templates: 60,
   "new-sump": 45,
   "new-stream": 110,
   "edit-stream": 110,
