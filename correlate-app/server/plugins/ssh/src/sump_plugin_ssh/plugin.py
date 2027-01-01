@@ -297,9 +297,9 @@ class SumpPluginSSH:
             raise PromoteError("depth", SUB_SUMP_REFUSAL)
         stream = self.store().get(stream_id)
         if stream is None or stream.kind != "ssh":
-            raise PromoteError("check", "only a data stream over SSH can have a sub-Sump")
+            raise PromoteError("check", "only a data source over SSH can have a sub-Sump")
         if self.store().secondary(stream_id) is not None or stream_id in self._busy:
-            raise PromoteError("check", "this data stream already has a sub-Sump")
+            raise PromoteError("check", "this data source already has a sub-Sump")
         others = [r for sid, r in self.store().secondaries().items() if sid != stream_id]
         others += [r for sid, (_state, r) in self._busy.items() if sid != stream_id]
         if any(str(r.get("host", "")).lower() == stream.host.lower() for r in others):
@@ -795,7 +795,7 @@ class SumpPluginSSH:
         return self._secondaries[stream_id][1]
 
     def pause_stream(self, stream_id: str, paused: bool) -> None:
-        """Close Data Streams: stop collecting, the followed set kept; or resume."""
+        """Pause Collecting: stop collecting, the followed set kept; or resume."""
         stream = self.stream(stream_id)
         if stream is not None:
             self.registry().pause(stream, paused)

@@ -123,7 +123,7 @@ describe("br-SUMP-000002-sJpO9KMY: New refuses only hosts with a live Sump", () 
     expect(again.ok && again.id).not.toBe(old.id);
   });
 
-  it("TEST-000355-sJpO9KMY: allows New Sump beside a sub-Sump, in its own folder, and refuses its port", async () => {
+  it("TEST-000355-sJpO9KMY: allows Add Log Sump beside a sub-Sump, in its own folder, and refuses its port", async () => {
     const parent = catalog.recordConnect({ kind: "remote", sumpPort: 8765, sshTarget: "ops@gw" });
     const child = catalog.recordChild({
       parentId: parent.id,
@@ -154,7 +154,7 @@ describe("br-SUMP-000002-sJpO9KMY: New refuses only hosts with a live Sump", () 
 
     const beside = await provisionRemote(ctx, checkRemoteDetails({ sshTarget: "ops@box" }));
     expect(beside.ok).toBe(true);
-    // In New Sump's own folder, never the sub-Sump's.
+    // In Add Log Sump's own folder, never the sub-Sump's.
     expect(commands.some((c) => c.includes(REMOTE_DIR))).toBe(true);
     expect(commands.some((c) => c.includes(".correlate-sump-child-"))).toBe(false);
     expect(catalog.get(child.id)?.retiredAt).toBeUndefined();

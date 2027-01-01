@@ -108,7 +108,7 @@ class LogSumpStreamKind:
         """The containers its catalog watches and its last hour's records name."""
         entry, client = self._store().get(stream.id), self.client_for(stream.id)
         if entry is None or client is None:
-            raise StreamRefused(503, f"data stream {stream.id} has no log-sump")
+            raise StreamRefused(503, f"data source {stream.id} has no log-sump")
         try:
             hosts = await client.catalog()
             now = self._now()

@@ -221,7 +221,7 @@ def validate(event: Event) -> None:
     if not event.name.strip() or len(event.name) > 200:
         raise InvalidEvent("an event needs a name of at most 200 characters")
     if not _NAME.match(event.stream):
-        raise InvalidEvent("an event watches one data stream")
+        raise InvalidEvent("an event watches one data source")
     for name in event.containers:
         if not isinstance(name, str) or not _NAME.match(name):
             raise InvalidEvent(f"not a container name: {name!r}")

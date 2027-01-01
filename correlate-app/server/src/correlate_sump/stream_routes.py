@@ -64,7 +64,7 @@ def visible(registry: StreamRegistry, stream_id: str, user: str | None) -> Strea
     does not exist (br-STREAM-000007-sJpO9KMY)."""
     stream = registry.stream(stream_id)
     if stream is None or not registry.may_see(stream_id, user):
-        raise HTTPException(status_code=404, detail=f"no data stream {stream_id}")
+        raise HTTPException(status_code=404, detail=f"no data source {stream_id}")
     return stream
 
 
@@ -76,7 +76,7 @@ def changeable(registry: StreamRegistry, stream_id: str, user: str | None) -> St
         logger.info("streams: %s may not change %s", user, stream_id)
         raise HTTPException(
             status_code=403,
-            detail="only who added this data stream can change it",
+            detail="only who added this data source can change it",
         )
     return stream
 
@@ -146,7 +146,7 @@ def add_stream_routes(app: Any, registry: StreamRegistry) -> None:
         name = str(body.get("kind", "ssh"))
         kind = registry.kind_named(name)
         if kind is None:
-            raise HTTPException(status_code=422, detail=f"no data stream kind {name!r} here")
+            raise HTTPException(status_code=422, detail=f"no data source kind {name!r} here")
         try:
             stream = await _create(kind, body, lambda base: registry.id_for(base, user))
         except StreamError as exc:
@@ -168,7 +168,7 @@ def add_stream_routes(app: Any, registry: StreamRegistry) -> None:
         stream = visible(registry, stream_id, request_user(request))
         kind = registry.kind_of(stream)
         if kind is None:
-            raise HTTPException(status_code=503, detail=f"data stream {stream_id} has no plugin")
+            raise HTTPException(status_code=503, detail=f"data source {stream_id} has no plugin")
         try:
             found = await kind.targets(stream)
         except StreamRefused as exc:
@@ -207,7 +207,7 @@ def add_stream_routes(app: Any, registry: StreamRegistry) -> None:
 
     @app.put("/streams/{stream_id}/paused")
     async def pause_stream(stream_id: str, body: Paused, request: Request) -> dict[str, bool]:
-        """Close Data Streams (`true`): collection stops, the followed set
+        """Pause Collecting (`true`): collection stops, the followed set
         kept; "self" only for the caller."""
         user = request_user(request)
         stream = changeable(registry, stream_id, user)

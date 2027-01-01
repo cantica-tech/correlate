@@ -512,7 +512,7 @@ def test_TEST_000412_a_kept_sump_is_removed_by_its_deployer_alone(tmp_path, caps
     assert "kept on its host by alice" in capsys.readouterr().err
     assert main(["may-remove", "--user", "alice"], env) == 6
     assert main(["may-remove", "--user", "alice", "--remove-kept"], env) == 3
-    with pytest.raises(UserError, match="Keep on Host off first"):
+    with pytest.raises(UserError, match="Don't Keep on Host first"):
         store.leave("alice")
     store.set_kept(False)
     assert store.leave("alice") == "bob"
@@ -542,7 +542,7 @@ async def test_TEST_000412_only_the_deployer_keeps_a_sump_over_http(sump) -> Non
         store = app.state.streams.store()
         store.add(StreamDef("ssh:alice@h2:22", "ssh", "alice", "h2"), created_by="alice")
         left = await send(app, "DELETE", "/users/me", alice)
-        assert left.status_code == 409 and "Keep on Host off" in left.json()["detail"]
+        assert left.status_code == 409 and "Don't Keep on Host" in left.json()["detail"]
         assert [s.id for s in store.streams()] == ["ssh:alice@h2:22"]
         assert app.state.users.keys("alice") != []
         off = await send(app, "PUT", "/users/kept", alice, {"kept": False})

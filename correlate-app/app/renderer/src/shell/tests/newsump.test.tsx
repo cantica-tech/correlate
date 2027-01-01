@@ -10,7 +10,7 @@ import { EMPTY_FORM, failureText, NewSumpDialog, provisionFor } from "../NewSump
 
 const filled = { ...EMPTY_FORM, user: "ops", host: "box.example.org" };
 
-describe("REQ-000058-sJpO9KMY: the New Sump form", () => {
+describe("REQ-000058-sJpO9KMY: the Add Log Sump form", () => {
   it("asks for this version's image with the app's own key by default", () => {
     expect(provisionFor(filled)).toEqual({
       sshTarget: "ops@box.example.org",

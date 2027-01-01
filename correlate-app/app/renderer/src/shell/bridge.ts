@@ -136,7 +136,7 @@ export type ImageChoice =
   | { kind: "registry"; ref: string }
   | { kind: "file"; path: string };
 
-/** What New Sump sends to provision a Sump over SSH. */
+/** What Add Log Sump… sends to provision a Sump over SSH. */
 export interface RemoteProvision {
   sshTarget: string;
   sshPort: number;

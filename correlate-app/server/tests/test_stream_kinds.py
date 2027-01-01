@@ -185,7 +185,7 @@ async def test_an_unknown_kind_and_a_taken_kind_are_refused(sump, tmp_path) -> N
     alice = await as_user("alice")
     made = await http.post("/streams", json={"kind": "kibana", "url": "x"}, headers=alice)
     assert made.status_code == 422
-    assert "no data stream kind 'kibana'" in made.json()["detail"]
+    assert "no data source kind 'kibana'" in made.json()["detail"]
     registry = StreamRegistry(tmp_path / "other.json", lambda: None)
     registry.add_kind(kind)
     with pytest.raises(ValueError, match="already registered"):

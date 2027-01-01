@@ -118,7 +118,7 @@ class StreamStore:
         self._lock = threading.Lock()
         self._streams: dict[str, StreamDef] = {}
         self._followed: dict[str, Followed] = {}
-        #: Streams paused by Close Data Streams: their set kept, not collected.
+        #: Streams paused by Pause Collecting: their set kept, not collected.
         self._paused: set[str] = set()
         #: Promoted streams' secondaries (br-FED-000002): collected there, not here.
         self._secondaries: dict[str, dict[str, Any]] = {}
@@ -221,7 +221,7 @@ class StreamStore:
         return stream_id in self._paused
 
     def set_paused(self, stream_id: str, paused: bool, user: str | None = None) -> None:
-        """Pause (Close Data Streams) or resume a stream, its followed set
+        """Pause (Pause Collecting) or resume a stream, its followed set
         kept; "self" for `user` only."""
         with self._lock:
             marks = self._self_paused if stream_id == SELF_ID else self._paused
@@ -525,7 +525,7 @@ class StreamRegistry:
         return kept
 
     def pause(self, stream: StreamDef, paused: bool, user: str | None = None) -> None:
-        """Close Data Streams: collection stops, the followed set kept; or
+        """Pause Collecting: collection stops, the followed set kept; or
         resume. "self" for `user` only: what others follow goes on."""
         self.store().set_paused(stream.id, paused, user)
         kind = self.kind_of(stream)

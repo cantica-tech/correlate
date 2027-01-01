@@ -660,7 +660,7 @@ def create_app(
             if users.kept() and users.deployer() == user:
                 raise HTTPException(
                     status_code=409,
-                    detail="you keep this Sump on its host: turn Keep on Host off first, "
+                    detail="you keep this Sump on its host: choose Don't Keep on Host first, "
                     "or remove it",
                 )
         except CorruptKeyStore as exc:
@@ -671,7 +671,7 @@ def create_app(
         if with_child:
             raise HTTPException(
                 status_code=409,
-                detail=f"your data stream {with_child[0]} has a sub-Sump: delete it or keep it "
+                detail=f"your data source {with_child[0]} has a sub-Sump: delete it or keep it "
                 "running on its own first",
             )
         for stream in mine:

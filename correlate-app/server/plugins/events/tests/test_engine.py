@@ -77,7 +77,7 @@ def sump() -> Sump:
         ({"conditions": [{"type": "log", "pattern": "("}]}, "invalid regex"),
         ({"conditions": [{"type": "trace"}]}, "unknown condition type"),
         ({"conditions": [CPU_OVER_50], "match": "most"}, "match must be"),
-        ({"conditions": [CPU_OVER_50], "stream": "a b"}, "one data stream"),
+        ({"conditions": [CPU_OVER_50], "stream": "a b"}, "one data source"),
         ({"conditions": [CPU_OVER_50], "name": " "}, "needs a name"),
     ],
 )

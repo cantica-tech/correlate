@@ -68,7 +68,7 @@ class SSHStreamKind:
         out), and the Swarm services (`{name, replicas}`) on a Swarm manager."""
         transport = self._plugin.transport_for(stream.id)
         if transport is None:
-            raise StreamRefused(503, f"data stream {stream.id} cannot be reached")
+            raise StreamRefused(503, f"data source {stream.id} cannot be reached")
         try:
             async with asyncio.timeout(LIST_TIMEOUT_S):
                 containers = await running_containers(transport)
@@ -97,7 +97,7 @@ class SSHStreamKind:
     def check_follow(self, stream: StreamDef) -> None:
         """A promoted stream's secondary collects it, not this Sump (br-FED-000002)."""
         if self._plugin.store().secondary(stream.id) is not None:
-            raise StreamRefused(409, "its secondary Sump collects this stream")
+            raise StreamRefused(409, "its sub-Sump collects this data source")
 
     def apply(self, stream: StreamDef, followed: Followed) -> None:
         if self._plugin.collection is not None:
@@ -107,7 +107,7 @@ class SSHStreamKind:
         """ "self" is detected, not kept: closed, never removed; an SSH stream's
         transport and host key are forgotten (br-STREAM-000004-sJpO9KMY)."""
         if stream.kind == "self":
-            raise StreamRefused(409, "the Sump's own host cannot be removed; close it")
+            raise StreamRefused(409, "the Sump's own host cannot be removed; pause it")
         self._plugin.forget_stream(stream)
 
     def describe(self, stream: StreamDef) -> dict[str, Any]:

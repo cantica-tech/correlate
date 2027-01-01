@@ -71,7 +71,7 @@ Findings:
 - **The host block is a Docker host's.** Host figures come from a reader on
   the host (`__host__` sources) and events' "host" option; a cluster's
   nodes have no place in it.
-- **The app adds only SSH streams.** The Streams dialog's "New" form is
-  SSH's; each kind needs its own fields there (Item 58 adds log-sump's).
+- **The app adds only Docker hosts and log-sump's.** Add Data Source… asks
+  for SSH's or log-sump's own fields; another kind needs its own there.
 - **Promotion and secondaries are SSH's.** They stay in the SSH plugin, as
   its routes.

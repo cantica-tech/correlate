@@ -344,6 +344,10 @@ function streamsRow(ctx) {
  */
 export async function openStreams(ctx) {
   const { main, say } = ctx;
+  // The group is folded until something in it is collected.
+  const group = ctx.panel.locator('[role="treeitem"][aria-label^="Data Sources"]').first();
+  await group.waitFor({ timeout: 30_000 });
+  await expand(ctx, group);
   const row = streamsRow(ctx);
   await row.waitFor({ timeout: 30_000 });
   const dialog = main.locator("#dlg-set");

@@ -182,7 +182,7 @@ def test_removes_a_stream_after_stopping_it_and_refuses_self(setup) -> None:
     assert client.delete("/streams/ssh:ops@lab:22").status_code == 404
     refused = client.delete("/streams/self")
     assert refused.status_code == 409
-    assert "close it" in refused.json()["detail"]
+    assert "pause it" in refused.json()["detail"]
 
 
 def test_pauses_and_a_submit_resumes(setup) -> None:

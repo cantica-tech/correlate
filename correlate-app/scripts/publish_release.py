@@ -147,7 +147,7 @@ def _version_key(version: object) -> tuple[int, ...]:
 
 
 def has_sump_guide(m: dict[str, object]) -> bool:
-    """Whether a version's README carries the remote Sump guide: its app has New Sump with an
+    """Whether a version's README carries the remote Sump guide: its app adds a Log Sump with an
     image file (from SUMP_GUIDE_SINCE), and the version ships the image files."""
     files = cast("list[dict[str, object]]", m.get("files", []))
     images = any(f["kind"] == "sump-image" for f in files)
@@ -156,7 +156,7 @@ def has_sump_guide(m: dict[str, object]) -> bool:
 
 def sump_guide(m: dict[str, object]) -> str:
     """How to install a Sump on a remote host over SSH from this version's image file, with
-    the app's New Sump dialog (REQ-000058-sJpO9KMY); empty for a version without it."""
+    the app's Add Log Sump dialog (REQ-000058-sJpO9KMY); empty for a version without it."""
     if not has_sump_guide(m):
         return ""
     version = m["version"]
@@ -165,13 +165,13 @@ def sump_guide(m: dict[str, object]) -> str:
     return f"""
 ## {SUMP_GUIDE_TITLE}
 
-correlate-app's **New Sump…** installs a Sump on a Docker host over SSH. With
+correlate-app's **Add Log Sump…** installs a Sump on a Docker host over SSH. With
 an image file, it streams the file over SSH into `docker load` on the host and
 runs the image the file holds: the host never needs the registry.
 
 ```mermaid
 flowchart LR
-    app["correlate-app<br/>New Sump…"] -- "image file, over SSH" --> load["docker load"]
+    app["correlate-app<br/>Add Log Sump…"] -- "image file, over SSH" --> load["docker load"]
     subgraph host["Remote host"]
         load --> image["correlate-sump:{version}"] --> sump["Sump on 127.0.0.1"]
     end
@@ -199,7 +199,7 @@ flowchart LR
    correlate-app's own key, copy it from the dialog (step 4) and add it
    there first. The app keeps its files in `~/.correlate-sump` on the host.
 
-3. **Open New Sump…** in the Sump section of the app's sidebar.
+3. **Choose Add Log Sump…** on your project's menu, in the app's sidebar.
 
 4. **Fill in the dialog**, then press **Connect**:
    - *SSH username*, *Remote SSH host*, *SSH port*: as for

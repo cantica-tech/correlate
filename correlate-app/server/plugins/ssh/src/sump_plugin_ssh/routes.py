@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Who may create or change a sub-Sump: its stream's creator (br-FED-000001 as amended).
-CREATOR_ONLY = "only who added this data stream can {what}"
+CREATOR_ONLY = "only who added this data source can {what}"
 
 
 class Promote(BaseModel):

@@ -100,7 +100,7 @@ def test_names_correlate_once_in_the_distribution_readme() -> None:
 
 
 def test_guides_a_remote_sump_install_from_the_image_file(tmp_path: Path) -> None:
-    """From 0.1.2, with image files: the README guides New Sump with its file, the index
+    """From 0.1.2, with image files: the README guides Add Log Sump with its file, the index
     links the newest such guide; 0.1.1, or a version without images, has none."""
     folder = tmp_path / "correlate"
     for version, with_image in (("0.1.1", True), ("0.1.2", True), ("0.1.3", False)):

@@ -132,14 +132,14 @@ class UserStore:
         """Why `user` may not remove the Sump from its host, as `may-remove`'s
         exit and words, or `None` when they may. A kept Sump: 5 when they did
         not deploy it; 6 for its deployer unless `remove_kept` (their explicit
-        Remove from Host…, br-SUMP-000016-sJpO9KMY): a Delete only takes it out
+        Remove Log Sump…, br-SUMP-000016-sJpO9KMY): a Delete only takes it out
         of the project. Then 3 while others use it (br-SUMP-000013-sJpO9KMY)."""
         if self.kept():
             deployer = self.deployer()
             if deployer != user:
                 return 5, f"this Sump is kept on its host by {deployer}: only they remove it"
             if not remove_kept:
-                return 6, "you keep this Sump on its host: Remove from Host… removes it"
+                return 6, "you keep this Sump on its host: Remove Log Sump… uninstalls it"
         others = [u for u in self.order(ignore) if u != user]
         if others:
             return 3, f"{len(others)} other user(s) use this Sump"
@@ -221,7 +221,7 @@ class UserStore:
             raise LookupError(f"{user} is not a user of this Sump")
         if self.kept() and user == self.deployer():
             raise UserError(
-                "you keep this Sump on its host: turn Keep on Host off first, or remove it"
+                "you keep this Sump on its host: choose Don't Keep on Host first, or remove it"
             )
         others = [u for u in self.order(ignore) if u != user]
         if not others:
@@ -361,7 +361,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             if (store.data_dir / "access_key").exists() and not store.keys(args.user):
                 print(
                     "error: this is a private Log Sump: join it with its access key "
-                    "(Join Log Sump…)",
+                    "(Add Log Sump…)",
                     file=sys.stderr,
                 )
                 return 4

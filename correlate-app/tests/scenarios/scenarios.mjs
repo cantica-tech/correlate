@@ -1622,7 +1622,7 @@ export const scenarios = [
 			await confirm.waitFor({ state: "visible" });
 			await confirm.locator('input[name="remove-way"]').last().check();
 			const removing = (await confirm.textContent()) ?? "";
-			t.check(/Remove \S*127\.0\.0\.1 \?/.test(removing), `the confirmation says: ${removing}`);
+			t.check(/Remove \S*127\.0\.0\.1\s*\?/.test(removing), `the confirmation says: ${removing}`);
 			t.check(/is uninstalled from its host/.test(removing), "the confirmation does not say it is uninstalled");
 			await confirm.locator("button").last().click();
 			await row.waitFor({ state: "detached", timeout: 10 * 60_000 });

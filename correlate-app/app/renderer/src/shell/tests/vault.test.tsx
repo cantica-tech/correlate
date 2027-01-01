@@ -4,7 +4,7 @@
  * where safe storage cannot be used, Add Log Sump… first asks for a new
  * passphrase given twice; a locked vault is asked to unlock as the main
  * window starts, a wrong passphrase said in the dialog; Cancel leaves it
- * locked. Also the New Sump wait message by image choice (BUG-000105-sJpO9KMY).
+ * locked. Also the Add Log Sump wait message by image choice (BUG-000105-sJpO9KMY).
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -183,7 +183,7 @@ describe("BUG-000104-sJpO9KMY: the vault's passphrase dialog", () => {
   });
 });
 
-describe("BUG-000105-sJpO9KMY: the New Sump wait message", () => {
+describe("BUG-000105-sJpO9KMY: the Add Log Sump wait message", () => {
   const form = { ...EMPTY_FORM, host: "192.0.2.7" };
   it("says the host pulls the image, unless a local image file is copied", () => {
     expect(waitText(form)).toBe(
