@@ -1,0 +1,6 @@
+/*
+ * What the steps of Add Log Sump… add to cttc's dialog (REQ-000148-sJpO9KMY),
+ * drawn on cttc's side of its parity check as on ours: renderer/src/streams/
+ * addsource.css's rules, so the rest is held to cttc strictly.
+ */
+@import url("../../../renderer/src/streams/addsource.css");

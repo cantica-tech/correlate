@@ -63,22 +63,35 @@ exactly one project.
 
 ### Add a Log Sump
 
-1. Choose **Add Log Sump…** on the project's menu.
-1. Choose the host's shared Sump, a private one (see below), or to join a
-   private one that runs already. When the host has a shared Sump, correlate
-   offers to join it instead of installing a second one.
-1. Give the host and the user to reach it with over SSH. That user must be
-   able to use Docker there.
-1. Choose the SSH key. With correlate's own, **Copy** it and add it as a line
-   to that user's `~/.ssh/authorized_keys` on the host.
-1. Press the button at the end. If a step fails, the form says which one, and
-   nothing is left on the host.
+Choose **Add Log Sump…** on the project's menu. It asks in three steps, and
+installs nothing before the button that names the host.
+
+1. **Where the Log Sump is**: on another machine, given as `user@host` with
+   its SSH port, or on this computer, when Docker answers here. That user must
+   be able to use Docker there. If the machine's shared Log Sump already runs,
+   correlate offers to join it instead of installing a second one.
+1. **Connect**: run the command shown once on the machine. It lets correlate
+   in with its own SSH key. **Test Connection** then says whether the machine
+   answers, lets you in and has Docker. To use a key of yours, open **Use
+   Another SSH Key**. Then press **Install on** followed by the host's name.
+   If a step fails, the form says which one, and nothing is left there.
+1. **What to collect**: tick the containers to collect on that machine, and
+   press **Collect Selected**. **Not Now** leaves it for later:
+   **Choose Containers…**, on the data source's menu, shows the same list.
+
+**More Options**, in the first step, has what you rarely change: a template, a
+private Sump, **Keep on this host until I remove it**, and the Sump's image. A
+template brings its own data sources, so the third step is left out.
 
 ### Private Log Sumps
 
 A private Log Sump runs beside the host's shared one, on ports of its own.
-People join it with **Add Log Sump…**, choosing to join a private Sump and
-giving its address and its access key. The key is shown once, to its owner,
+Tick **A private Sump, behind an access key** under **More Options**: Test
+Connection fills in the next free ports, which you may change.
+
+People join it with **Add Log Sump…**, choosing **Join a private Sump with its
+access key**, and giving its host, its port and its access key. They need an
+SSH login of their own on that host. The key is shown once, to its owner,
 who alone can replace it, in **Sump Settings…**: after that the old key lets
 no one else in, and those who joined stay.
 
@@ -252,22 +265,25 @@ Pause and Stop Recording, and the chart's ⏺ ⏸ ⏹) act on the active tab:
 **File > Setup Wizard…** sets a new project up in one dialog, page by page:
 
 1. **Project**: its name, checked as New Project checks it.
-1. **Log Sump**: install one on a host over SSH, install one on this
+1. **Log Sump**: one on another machine, installed over SSH, one on this
    computer (offered only when Docker may be used here and answers; the page
-   says why otherwise), or join one running on a host. A Sump template can
-   fill the ports, the image, the data sources and the events.
-1. **Data sources**: what is collected on the Sump's own host, and the hosts to
-   add, over SSH or from a log-sump, with the containers collected on each.
+   says why otherwise), or one to join. A Sump template can fill the ports,
+   the image, the data sources and the events. **Install Now** makes the
+   project and the Sump at once. **Install Later** leaves it all to Set Up.
+1. **Data sources**: after Install Now, tick the containers to collect on the
+   Sump's own host, and add other hosts with **Add Data Source…**, in the same
+   steps as in the tree. After Install Later there is no Sump to list them
+   yet: type the containers' names, separated by commas.
 1. **Events**: those a template or a script brings. Add more with New
    Event… once the project is set up.
 1. **Summary**: every step that will run, in order.
 
-**Set Up** runs the steps one at a time and shows each as waiting, running,
-done or failed. If a step fails, the setup stops there. The steps already
-done stay done, and nothing is undone. The wizard opens the failed step's
-page: correct it, go to the summary and press **Resume**. The setup goes on
-from that step and does not run the earlier steps again. Closing the wizard
-while a step runs asks first, then stops after that step.
+**Set Up** runs the steps not done yet, one at a time and shows each as
+waiting, running, done or failed. If a step fails, the setup stops there. The
+steps already done stay done, and nothing is undone. The wizard opens the
+failed step's page: correct it, go to the summary and press **Resume**. The
+setup goes on from that step and does not run the earlier steps again. Closing
+the wizard while a step runs asks first, then stops after that step.
 
 **Save as Setup Script…** (on the summary) writes the answers to a YAML file
 you can read, edit and keep. **File > Run Setup Script…** opens the wizard

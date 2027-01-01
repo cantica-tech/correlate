@@ -289,12 +289,9 @@ export async function newLogSump(ctx, { host, user, port = 22, label = host, ima
     await menu(ctx, group, "Add Log Sump…");
   }
   await main.locator("#dlg-gateway-setup").waitFor({ state: "visible", timeout: 30_000 });
-  await main.locator("#gw-ssh-host").fill(host);
-  await main.locator("#gw-ssh-user").fill(user);
+  await main.locator("#gw-target").fill(`${user}@${host}`);
   await main.locator("#gw-ssh-port").fill(String(port));
-  await main.locator('input[name="gw-key-mode"][value="path"]').check();
-  await main.locator("#gw-btn-browse").click();
-  await main.waitForFunction(() => document.querySelector("#gw-key-path")?.value);
+  if (image || imageFile || kept) await main.locator("#gw-more > summary").click();
   if (image) {
     await main.locator('input[name="gw-image-source"][value="registry"]').check();
     await main.locator("#gw-image-ref").fill(image);
@@ -307,6 +304,10 @@ export async function newLogSump(ctx, { host, user, port = 22, label = host, ima
   // Keep on this host until I remove it (br-SUMP-000016-sJpO9KMY).
   if (kept) await main.locator("#gw-kept").check();
   await main.locator("#gw-btn-connect").click();
+  await main.locator("#gw-keys > summary").click();
+  await main.locator("#gw-btn-browse").click();
+  await main.waitForFunction(() => document.querySelector("#gw-key-path")?.value);
+  await main.locator("#gw-btn-connect").click();
   const from = image ?? imageFile;
   say(`installing a Sump on ${user}@${host}:${port}${from ? ` from ${from}` : ""}`);
   let last = "";
@@ -315,6 +316,12 @@ export async function newLogSump(ctx, { host, user, port = 22, label = host, ima
     if (Date.now() > deadline) throw new Error("provisioning took over 20 minutes");
     const open = await main.locator("#dlg-gateway-setup").isVisible();
     if (!open) break;
+    // Installed: the scenario chooses the containers itself, later.
+    const notNow = main.locator("#gw-btn-cancel", { hasText: "Not Now" });
+    if (await notNow.isVisible()) {
+      await notNow.click();
+      break;
+    }
     const err = ((await main.locator("#gw-error").textContent().catch(() => "")) ?? "").trim();
     const wait = ((await main.locator("#gw-wait-msg").textContent().catch(() => "")) ?? "").trim();
     if (wait && wait !== last) say(`  ${(last = wait)}`);

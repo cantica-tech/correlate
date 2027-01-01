@@ -7,7 +7,7 @@
  * never throws.
  *
  * A run's steps go through the app's own calls, the very handlers New
- * Project, New and Join Log Sump… use (`invoke`), and the Sump's API for its
+ * Project and Add Log Sump… use (`invoke`), and the Sump's API for its
  * streams and events, so their rules hold unchanged. A script is checked
  * whole again before a run (`br-PROJ-000010-sJpO9KMY`): the window's copy is
  * never trusted as it is.

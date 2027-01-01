@@ -112,7 +112,7 @@ describe("TEST-000363-sJpO9KMY: Save as Template…", () => {
 
 describe("TEST-000364-sJpO9KMY: Add Log Sump… from a template", () => {
   it("fills the image and ports, and sends the template", () => {
-    const form = withTemplate({ ...EMPTY_FORM, user: "ops", host: "db2" }, WEB);
+    const form = withTemplate({ ...EMPTY_FORM, target: "ops@db2" }, WEB);
     expect(form).toMatchObject({
       template: "tpl-1",
       port: 2022,
@@ -147,8 +147,8 @@ describe("TEST-000364-sJpO9KMY: Add Log Sump… from a template", () => {
     await act(async () => type(select as HTMLSelectElement, "tpl-1"));
     expect($<HTMLInputElement>("#gw-ssh-port")?.value).toBe("2022");
     expect($<HTMLInputElement>("#gw-image-ref")?.value).toBe("ghcr.io/x/sump:1");
-    await act(async () => type($<HTMLInputElement>("#gw-ssh-user") as HTMLInputElement, "ops"));
-    await act(async () => type($<HTMLInputElement>("#gw-ssh-host") as HTMLInputElement, "db2"));
+    await act(async () => type($<HTMLInputElement>("#gw-target") as HTMLInputElement, "ops@db2"));
+    await act(async () => $<HTMLButtonElement>("#gw-btn-connect")?.click());
     await act(async () => $<HTMLButtonElement>("#gw-btn-connect")?.click());
     expect(provisionRemote).toHaveBeenCalledWith(
       expect.objectContaining({ template: "tpl-1", sumpPort: 8800, sshPort: 2022 }),

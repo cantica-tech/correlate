@@ -10,6 +10,8 @@
  * is offered only once Docker answered. TEST-000401-sJpO9KMY (FR-000400-sJpO9KMY): a script opens the
  * wizard at its first page missing a value, or its summary, and nothing runs
  * until Set Up; Save as Setup Script… sends the answers but no secret.
+ * TEST-000457-sJpO9KMY (FR-000453-sJpO9KMY): Install Now makes the project
+ * and its Sump, whose containers are then ticked in its own list.
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -55,6 +57,8 @@ function button(label: string): HTMLButtonElement | undefined {
 }
 
 const click = async (label: string) => act(async () => button(label)?.click());
+/** Leave the Log Sump page with nothing installed yet. */
+const later = () => click("Install Later");
 const page = () => $("#setup-pages [aria-current=step]")?.textContent;
 const error = () => ($("#setup-error")?.hidden ? "" : $("#setup-error")?.textContent);
 
@@ -79,6 +83,8 @@ async function opened(
     plan?: () => Promise<{ docker: boolean }>;
     from?: { script: SetupScript; ask: string[]; notes: string[] };
     run?: (steps: SetupStep[]) => Promise<unknown>;
+    /** What the Sump answers, once installed. */
+    request?: (m: { method: string; path: string; body?: unknown }) => Promise<unknown>;
   } = {},
 ) {
   let progress: (steps: SetupStep[]) => void = () => {};
@@ -103,6 +109,7 @@ async function opened(
   const say = vi.fn();
   const bridge = {
     sump: {
+      request: options.request ?? vi.fn(),
       chooseFile: async () => "/keys/id",
       plan: options.plan ?? (async () => ({ docker: !options.refused })),
     },
@@ -143,7 +150,7 @@ async function toStreams() {
   await act(async () => type($<HTMLInputElement>("#setup-project"), "Shop"));
   await click("Next");
   await act(async () => type($<HTMLInputElement>("#setup-target"), "ops@shop"));
-  await click("Next");
+  await later();
 }
 
 describe("TEST-000399-sJpO9KMY: the setup wizard's pages", () => {
@@ -166,15 +173,15 @@ describe("TEST-000399-sJpO9KMY: the setup wizard's pages", () => {
     await opened();
     await act(async () => type($<HTMLInputElement>("#setup-project"), "Shop"));
     await click("Next");
-    await click("Next");
+    await later();
     expect(error()).toBe('The SSH target is "host" or "user@host".');
     await act(async () => type($<HTMLInputElement>("#setup-target"), "ops@shop"));
     await act(async () => $<HTMLInputElement>("#setup-private")?.click());
     await act(async () => type($<HTMLInputElement>("#setup-fluent-port"), "8765"));
-    await click("Next");
+    await later();
     expect(error()).toBe("The Sump port and the log input port must differ.");
     await act(async () => type($<HTMLInputElement>("#setup-fluent-port"), "5141"));
-    await click("Next");
+    await later();
     expect(page()).toBe("Data sources");
     await click("Back");
     await click("Back");
@@ -259,9 +266,9 @@ describe("TEST-000432-sJpO9KMY: an install on this computer only when Docker ans
     await opened();
     await toSump();
     expect(local()?.disabled).toBe(false);
-    expect(label()).toBe(" Install a Sump on this computer");
+    expect(label()).toBe(" On this computer");
     await act(async () => local()?.click());
-    await click("Next");
+    await later();
     expect(page()).toBe("Data sources");
   });
 
@@ -312,7 +319,7 @@ describe("TEST-000432-sJpO9KMY: an install on this computer only when Docker ans
     await click("Next");
     expect(local()?.disabled).toBe(false);
     expect(local()?.checked).toBe(true);
-    await click("Next");
+    await later();
     expect(page()).toBe("Data sources");
   });
 });
@@ -372,7 +379,7 @@ describe("TEST-000400-sJpO9KMY: Set Up shows each step, stops at a failure and r
     expect(page()).toBe("Log Sump");
     expect($<HTMLInputElement>("#setup-project")?.disabled).toBe(true);
     await act(async () => type($<HTMLInputElement>("#setup-target"), "ops@other"));
-    await click("Next");
+    await later();
     await click("Next");
     await click("Next");
     await click("Resume");
@@ -429,5 +436,140 @@ describe("TEST-000401-sJpO9KMY: a script fills the wizard; Save as Setup Script�
     expect(h.save).toHaveBeenCalledWith({ script });
     expect(JSON.stringify(h.save.mock.calls)).not.toMatch(/api/i);
     expect(h.say).toHaveBeenCalledWith("Setup script saved as /x/Shop.setup.yaml");
+  });
+});
+
+describe("TEST-000457-sJpO9KMY: Install Now, then the containers from the Sump's own list", () => {
+  const streamsOf = (script: SetupScript) => script.streams.length;
+
+  /** The wizard whose Sump answers, at its Log Sump page with a host given. */
+  async function atSump(made: { accessKey?: string; failed?: boolean } = {}) {
+    const sent: [string, string, unknown][] = [];
+    const h = await opened({
+      request: async (m) => {
+        sent.push([m.method, m.path, m.body]);
+        if (m.path === "/streams" && m.method === "GET")
+          return { ok: true, value: { streams: [] } };
+        if (m.path === "/streams")
+          return { ok: true, value: { id: "ssh:ops@db:22", kind: "ssh", label: "ops@db" } };
+        if (m.path.endsWith("/targets"))
+          return {
+            ok: true,
+            value: {
+              containers: [
+                { id: "1", name: "web", image: "nginx" },
+                { id: "2", name: "api", image: "api:1" },
+              ],
+              services: null,
+              followed: { containers: [], services: [] },
+            },
+          };
+        if (m.path === "/plugins/ssh/public-key")
+          return { ok: true, value: { public_key: "ssh-ed25519 AAAA sump" } };
+        return { ok: true, value: m.body ?? null };
+      },
+      run: async (steps) => ({
+        ok: true,
+        end: made.failed ? "failed" : "done",
+        steps: steps.map((s, i) =>
+          made.failed && i === 1
+            ? { ...s, key: "sump", state: "failed", reason: "no Compose" }
+            : { ...s, state: "done" },
+        ),
+        ...(made.accessKey ? { accessKey: made.accessKey } : {}),
+      }),
+    });
+    await act(async () => type($<HTMLInputElement>("#setup-project"), "Shop"));
+    await click("Next");
+    await act(async () => type($<HTMLInputElement>("#setup-target"), "ops@shop"));
+    return { ...h, sent };
+  }
+
+  it("installs the project and its Sump only, then lists its containers to tick", async () => {
+    const h = await atSump();
+    await click("Install Now");
+    const first = h.run.mock.calls[0]?.[0].script as SetupScript;
+    expect([first.project, first.selfFollowed, streamsOf(first), first.events]).toEqual([
+      "Shop",
+      null,
+      0,
+      [],
+    ]);
+    expect(page()).toBe("Data sources");
+    expect($<HTMLElement>("#setup-self-follow")?.closest("label")?.hidden).toBe(true);
+    await act(async () => $<HTMLInputElement>('#docker-targets input[value="api"]')?.click());
+    await click("Next");
+    await click("Next");
+    expect([...document.querySelectorAll("#setup-steps li")].map((l) => l.textContent)).toEqual([
+      "Create project Shop — done",
+      "Install a Sump on ops@shop — done",
+      "Collect api on the Sump's own host — waiting",
+    ]);
+    await click("Set Up");
+    expect(h.run).toHaveBeenCalledOnce();
+    expect(h.resume).toHaveBeenCalledWith(
+      expect.objectContaining({
+        script: expect.objectContaining({ selfFollowed: { containers: ["api"], services: [] } }),
+      }),
+    );
+  });
+
+  it("adds another host in Add Data Source…'s steps: saved in the script, not added again", async () => {
+    const h = await atSump();
+    await click("Install Now");
+    await click("Add Data Source…");
+    const dialog = () => $("#dlg-add-source");
+    expect(dialog()?.hasAttribute("open")).toBe(true);
+    await act(async () => type($<HTMLInputElement>("#as-target"), "ops@db"));
+    await act(async () => $("#as-next")?.click());
+    await act(async () => $("#as-next")?.click());
+    await act(async () =>
+      $<HTMLInputElement>('#dlg-add-source #docker-targets input[value="web"]')?.click(),
+    );
+    await act(async () => $("#as-next")?.click());
+    expect(dialog()?.hasAttribute("open")).toBe(false);
+    expect($("#setup-streams")?.textContent).toContain("ops@db, added, collecting web");
+    // Kept: closing its steps did not take it out again.
+    expect(h.sent.some(([method]) => method === "DELETE")).toBe(false);
+    await click("Next");
+    await click("Next");
+    await click("Save as Setup Script…");
+    expect(h.save).toHaveBeenCalledWith({
+      script: expect.objectContaining({
+        streams: [
+          {
+            kind: "ssh",
+            target: "ops@db",
+            port: 22,
+            followed: { containers: ["web"], services: [] },
+          },
+        ],
+      }),
+    });
+    await click("Set Up");
+    expect(streamsOf(h.resume.mock.calls[0]?.[0].script as SetupScript)).toBe(0);
+  });
+
+  it("stays on the page with the reason when it fails, and goes on from the failed step", async () => {
+    const h = await atSump({ failed: true });
+    await click("Install Now");
+    expect(page()).toBe("Log Sump");
+    expect(error()).toBe("Install a Sump on ops@shop failed: no Compose");
+    await act(async () => type($<HTMLInputElement>("#setup-target"), "ops@other"));
+    await click("Install Now");
+    expect(h.run).toHaveBeenCalledOnce();
+    expect(h.resume).toHaveBeenCalledOnce();
+    expect(page()).toBe("Data sources");
+  });
+
+  it("shows a private Sump's access key before it goes on", async () => {
+    await atSump({ accessKey: "k3y-once" });
+    await click("Install Now");
+    expect(page()).toBe("Log Sump");
+    expect($("#setup-access-shown")?.textContent).toContain("k3y-once");
+    expect(button("Install Now")).toBeUndefined();
+    await click("Next");
+    expect(page()).toBe("Data sources");
+    expect($("#docker-targets")?.textContent).toContain("web");
   });
 });

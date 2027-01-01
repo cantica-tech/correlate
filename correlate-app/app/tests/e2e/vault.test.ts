@@ -47,12 +47,15 @@ async function newLogSump(main: Page, project: string): Promise<void> {
   await main.locator("#dlg-gateway-setup").waitFor({ state: "visible" });
 }
 
-/** The app's own key, once Add Log Sump… shows it. */
+/** The app's own key, from the command Add Log Sump… shows once a host is given. */
 async function ownKey(main: Page): Promise<string> {
-  await main.waitForFunction(
-    () => (document.querySelector("#gw-own-key") as HTMLInputElement | null)?.value,
+  await main.locator("#gw-target").fill("ops@sump.invalid");
+  await main.locator("#gw-btn-connect").click();
+  await main.waitForFunction(() =>
+    /'ssh-[^']+'/.test(document.querySelector("#gw-command")?.textContent ?? ""),
   );
-  return main.locator("#gw-own-key").inputValue();
+  const command = (await main.locator("#gw-command").textContent()) ?? "";
+  return /'(ssh-[^']+)'/.exec(command)?.[1] ?? "";
 }
 
 describe.skipIf(headless)("BUG-000104-sJpO9KMY: the key vault's passphrase in the app", () => {

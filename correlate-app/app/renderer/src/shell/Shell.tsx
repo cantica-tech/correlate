@@ -112,8 +112,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   /** Remove Data Source… open, and the stream it was asked for, if any. */
   const [removing, setRemoving] = useState<false | { stream?: string }>(false);
   const [promoting, setPromoting] = useState(false);
-  /** The Add Log Sump dialog: closed, Add Log Sump…, or Join Log Sump… (FR-000377-sJpO9KMY). */
-  const [newSump, setNewSump] = useState<false | "new" | "join">(false);
+  /** Whether Add Log Sump… is open. */
+  const [newSump, setNewSump] = useState(false);
   /** The first start's Docker question (FR-000378-sJpO9KMY), in the main window only. */
   const [dockerAsk, setDockerAsk] = useState(false);
   /** The first start's Add Log Sump…, asked of the projects area (FR-000384-sJpO9KMY). */
@@ -786,8 +786,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "new-data-stream") setStreams("new");
       if (name === "edit-data-streams") setStreams("edit");
       if (name === "remove-data-stream") setRemoving({});
-      if (name === "new-sump") setNewSump("new");
-      if (name === "join-sump") setNewSump("join");
+      if (name === "new-sump") setNewSump(true);
       if (name === "create-event" || name === "edit-events") {
         void bridge.stream?.active().then(setActiveStream);
         if (name === "create-event") setEventForm({ editing: null });
@@ -1051,11 +1050,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
             detached ? void bridge.sidebar.action("preferences") : openPreferences()
           }
           onSumpChanged={streamsChanged}
-          onNewSump={(mode) =>
-            detached
-              ? void bridge.sidebar.action(mode === "join" ? "join-sump" : "new-sump")
-              : setNewSump(mode === "join" ? "join" : "new")
-          }
+          onNewSump={() => (detached ? void bridge.sidebar.action("new-sump") : setNewSump(true))}
           onNode={(name: NodeAction, target: SidebarTarget) =>
             detached ? void bridge.sidebar.action(name, target) : void runNode(name, target)
           }
@@ -1246,9 +1241,11 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       />
       <NewSumpDialog
         bridge={bridge}
-        open={newSump !== false}
-        joining={newSump === "join"}
-        onClose={() => setNewSump(false)}
+        open={newSump}
+        onClose={() => {
+          setNewSump(false);
+          streamsChanged();
+        }}
         onAdded={streamsChanged}
       />
       {bridge.update && update ? (
@@ -1300,7 +1297,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       <StatusBar
         bridge={bridge}
         onSumpAction={(name, sump) => {
-          if (name === "new-sump") setNewSump("new");
+          if (name === "new-sump") setNewSump(true);
           else if (sump && name === "edit-sump") void runNode("edit-sump", { sump: sump.id });
           else if (sump) setUninstalling(sump);
         }}

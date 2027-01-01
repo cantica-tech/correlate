@@ -10,6 +10,8 @@ export { ContextMenu, type ContextMenuProps, type MenuEntry } from "./ContextMen
 export { CopyButton, type CopyButtonProps } from "./CopyButton.js";
 export { copyText } from "./clipboard.js";
 export { Dialog, type DialogProps } from "./Dialog.js";
+export { More } from "./More.js";
 export { Panel, type PanelProps } from "./Panel.js";
 export { SegControl, type SegControlProps, type SegOption } from "./SegControl.js";
+export { Steps } from "./Steps.js";
 export { Switch, type SwitchProps } from "./Switch.js";

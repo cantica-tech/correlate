@@ -1,5 +1,6 @@
-/* ours: Add Data Source…'s three steps (REQ-000147-sJpO9KMY). */
-#as-steps {
+/* ours: the steps of Add Data Source… (REQ-000147-sJpO9KMY), Add Log Sump… and the setup
+   wizard (REQ-000148-sJpO9KMY). */
+ol.dlg-steps {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 28px;
@@ -7,42 +8,49 @@
   padding-left: 20px;
   color: var(--muted);
 }
-#as-steps [aria-current] {
+ol.dlg-steps [aria-current] {
   color: var(--fg);
 }
-#dlg-add-source .as-step {
+dialog .as-step {
   margin: 0 0 12px;
 }
-#dlg-add-source .as-choice {
+dialog .as-choice {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 2px 8px;
   align-items: baseline;
   padding: 4px 0;
 }
-#dlg-add-source .as-choice .tdoc {
+dialog .as-choice .tdoc {
   grid-column: 2;
 }
-#dlg-add-source .as-command {
+dialog .as-command {
   display: flex;
   gap: 8px;
   align-items: flex-start;
 }
-#dlg-add-source .as-command code {
+dialog .as-command code {
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
   user-select: all;
 }
-#dlg-add-source .as-command button {
+dialog .as-command button {
   flex: 0 0 auto;
 }
-#dlg-add-source .as-checks {
+dialog .as-checks {
   list-style: none;
   margin: 8px 0;
   padding: 0;
 }
-#dlg-add-source .as-targets {
+dialog .as-targets {
   max-height: 240px;
   overflow: auto;
+}
+dialog .as-more {
+  margin: 0 0 12px;
+}
+dialog .as-more > summary {
+  cursor: pointer;
+  margin: 0 0 8px;
 }

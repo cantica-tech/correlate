@@ -42,7 +42,7 @@ import { CTTC_DIALOGS } from "./cttcDialogs.js";
 import { cttcLivePrefs } from "./cttcLive.js";
 import { cttcLanesHead, cttcPanels, cttcRowsScript } from "./cttcLogs.js";
 import { cttcMenuBar } from "./cttcMenuBar.js";
-import { cttcNewSumpDialog, OWN_KEY } from "./cttcNewSump.js";
+import { cttcNewSumpDialog } from "./cttcNewSump.js";
 import { cttcSidebar, cttcWidthScript } from "./cttcSidebar.js";
 import { cttcPillMenu, cttcStatusBar } from "./cttcStatusBar.js";
 import { cttcRemoveDialog, cttcStreamsDialog } from "./cttcStreams.js";
@@ -90,6 +90,10 @@ const INTENDED: Partial<Record<string, { masks?: Mask[]; limit?: number; reason:
   "dialog-move-to": {
     reason:
       "Move to… (REQ-000073-sJpO9KMY) is new to correlate-app: its list box (.pn-choices) fills the dialog's width in the dialog's own type; drawn from page/dialogs.css on cttc's side as from shell.css on ours",
+  },
+  "newsump-dialog": {
+    reason:
+      "cttc's one long form is asked in steps (REQ-000148-sJpO9KMY): the list of steps, the choices' second lines and More Options are new; drawn from addsource.css on both sides, so the boxes, fields and actions are held to cttc strictly",
   },
   "live-prefs-window": {
     reason:
@@ -380,9 +384,9 @@ async function captureNewSump(side: "cttc" | "ours", pictures: Map<string, Buffe
         `(() => { document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(cttcNewSumpDialog())}); document.getElementById("dlg-gateway-setup").showModal(); })()`,
       );
     }
-    // Ours shows the app's key once the bridge gives it.
+    // Ours offers this computer once Docker answered.
     await page.waitForFunction(
-      `document.querySelector("#dlg-gateway-setup[open] #gw-own-key")?.value === ${JSON.stringify(OWN_KEY)}`,
+      `document.querySelector('#dlg-gateway-setup[open] [name="gw-where"][value="local"]')?.disabled === false`,
     );
     await page.evaluate("document.activeElement?.blur()");
     await page.mouse.move(1, 1);

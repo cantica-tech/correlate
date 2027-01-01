@@ -184,7 +184,7 @@ describe("BUG-000104-sJpO9KMY: the vault's passphrase dialog", () => {
 });
 
 describe("BUG-000105-sJpO9KMY: the Add Log Sump wait message", () => {
-  const form = { ...EMPTY_FORM, host: "192.0.2.7" };
+  const form = { ...EMPTY_FORM, target: "ops@192.0.2.7" };
   it("says the host pulls the image, unless a local image file is copied", () => {
     expect(waitText(form)).toBe(
       "Installing the Sump on 192.0.2.7, please wait… The host pulls the Sump's image from its registry first.",

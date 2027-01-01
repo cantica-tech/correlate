@@ -11,9 +11,9 @@
  * in a window of their own that can be closed at any time.
  */
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Button, CopyButton, Dialog } from "../components/index.js";
+import { Button, CopyButton, Dialog, Steps } from "../components/index.js";
 import { floating } from "../floating/floating.js";
-import type { ShellBridge } from "../shell/bridge.js";
+import type { ShellBridge, SumpRequester, TemplateStream } from "../shell/bridge.js";
 import { useVaultGate } from "../shell/VaultDialog.js";
 import {
   addLogSumpStream,
@@ -30,8 +30,9 @@ import {
   type Targets,
 } from "./api.js";
 import { type Check, failedChecks, letInCommand, parseTarget } from "./connect.js";
+import { PickTargets } from "./PickTargets.js";
 import { consentSteps, promoteText } from "./PromoteDialog.js";
-import { followedFrom, TargetList } from "./TargetList.js";
+import { followedFrom } from "./TargetList.js";
 import "./addsource.css";
 
 /** A refusal's words, a Sump without the log-sump plugin said plainly. */
@@ -56,19 +57,19 @@ export interface AddSourceDialogProps {
 }
 
 /** The steps' props: what the page that opened them does for them. */
-interface StepsProps extends AddSourceDialogProps {
+export interface StepsProps extends AddSourceDialogProps {
   /** Reach a source, in place of the one reached before; refused when the Sump has it already. */
   connect: (form: SourceForm) => Promise<Outcome<Stream>>;
   /** Forget the source reached, as another one is being given. */
   forget: () => void;
-  /** Keep the source reached: it is added. */
-  keep: () => void;
+  /** Keep the source reached: it is added, collecting what `added` says (a log-sump's key left out). */
+  keep: (source: Stream, added: TemplateStream) => void;
 }
 
 const STEPS = ["Where", "Connect", "What to collect"] as const;
 
-/** The three steps. */
-function AddSourceSteps({ bridge, open, onClose, connect, forget, keep }: StepsProps) {
+/** The three steps; the setup wizard has them too, in its own window (REQ-000148-sJpO9KMY). */
+export function AddSourceSteps({ bridge, open, onClose, connect, forget, keep }: StepsProps) {
   const request = bridge.sump.request;
   const { ensure } = useVaultGate();
   const [step, setStep] = useState(0);
@@ -85,7 +86,6 @@ function AddSourceSteps({ bridge, open, onClose, connect, forget, keep }: StepsP
   const [source, setSource] = useState<Stream | null>(null);
   const [targets, setTargets] = useState<Targets | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [find, setFind] = useState("");
   const [viaSubSump, setViaSubSump] = useState(false);
   const [checks, setChecks] = useState<Check[]>([]);
   const [status, setStatus] = useState("");
@@ -102,7 +102,6 @@ function AddSourceSteps({ bridge, open, onClose, connect, forget, keep }: StepsP
     setTarget("");
     setPort(22);
     setUrl("");
-    setFind("");
     setViaSubSump(false);
     setAdded(false);
     setBusy(false);
@@ -201,7 +200,12 @@ function AddSourceSteps({ bridge, open, onClose, connect, forget, keep }: StepsP
       setBusy(false);
       return setError(r.message);
     }
-    keep();
+    keep(
+      source,
+      kind === "ssh"
+        ? { kind, target: target.trim(), port, followed: r.value }
+        : { kind, url: url.trim(), dockerHost, followed: r.value },
+    );
     const n = r.value.containers.length + r.value.services.length;
     void bridge.status.add(`Added ${source.label}: collecting ${n} there`);
     if (withSubSump) {
@@ -238,15 +242,6 @@ function AddSourceSteps({ bridge, open, onClose, connect, forget, keep }: StepsP
     if (step === 0) return setStep(1);
     if (step === 1) return void ((await reach()) && setStep(2));
     await add();
-  };
-
-  const wanted = find.trim().toLowerCase();
-  const shown: Targets | null = targets && {
-    ...targets,
-    containers: targets.containers.filter((c) =>
-      `${c.name} ${c.image}`.toLowerCase().includes(wanted),
-    ),
-    services: targets.services?.filter((s) => s.name.toLowerCase().includes(wanted)) ?? null,
   };
 
   return (
@@ -295,13 +290,7 @@ function AddSourceSteps({ bridge, open, onClose, connect, forget, keep }: StepsP
         )
       }
     >
-      <ol id="as-steps" aria-label="Steps">
-        {STEPS.map((name, i) => (
-          <li key={name} aria-current={i === step ? "step" : undefined}>
-            {i === step ? <strong>{name}</strong> : name}
-          </li>
-        ))}
-      </ol>
+      <Steps id="as-steps" names={STEPS} at={step} />
 
       {step === 0 ? (
         <form className="as-step" onSubmit={(e) => void next(e)}>
@@ -461,27 +450,14 @@ function AddSourceSteps({ bridge, open, onClose, connect, forget, keep }: StepsP
         </ul>
       ) : null}
 
-      {step === 2 && shown && !added ? (
+      {step === 2 && targets && !added ? (
         <form className="as-step" onSubmit={(e) => void next(e)}>
-          <fieldset className="keys-box">
-            <legend>{`What should ${sump} collect from ${host}?`}</legend>
-            <label className="ctl block">
-              Find a container
-              <input
-                id="as-find"
-                type="search"
-                value={find}
-                onChange={(e) => setFind(e.currentTarget.value)}
-              />
-            </label>
-            <div className="as-targets">
-              {wanted && shown.containers.length + (shown.services?.length ?? 0) === 0 ? (
-                <p className="muted">Nothing there has that name.</p>
-              ) : (
-                <TargetList targets={shown} checked={checked} onChange={setChecked} />
-              )}
-            </div>
-          </fieldset>
+          <PickTargets
+            legend={`What should ${sump} collect from ${host}?`}
+            targets={targets}
+            checked={checked}
+            onChange={setChecked}
+          />
           {kind === "ssh" && bridge.stream?.promote ? (
             <fieldset className="keys-box">
               <legend>How?</legend>
@@ -535,9 +511,11 @@ const FloatingSteps = floating("AddSourceDialog", AddSourceSteps, {
   size: { width: 600, height: 520 },
 });
 
-/** Add Data Source…, and what it reached and did not add taken out again (FR-000449-sJpO9KMY). */
-export function AddSourceDialog({ bridge, open, onClose }: AddSourceDialogProps) {
-  const request = bridge.sump.request;
+/**
+ * The source the steps reached, held by the page that opened them: taken out
+ * of the Sump again unless it is kept (FR-000449-sJpO9KMY).
+ */
+export function useReached(request: SumpRequester) {
   /** The source reached and not added yet. */
   const reached = useRef<string | null>(null);
   /** Counts what makes an answer too late: another source asked for, or the dialog closed. */
@@ -572,6 +550,15 @@ export function AddSourceDialog({ bridge, open, onClose }: AddSourceDialogProps)
     reached.current = made.value.id;
     return made;
   };
+  const keep = () => {
+    reached.current = null;
+  };
+  return { connect, forget, keep };
+}
+
+/** Add Data Source…, and what it reached and did not add taken out again (FR-000449-sJpO9KMY). */
+export function AddSourceDialog({ bridge, open, onClose }: AddSourceDialogProps) {
+  const { connect, forget, keep } = useReached(bridge.sump.request);
   return (
     <FloatingSteps
       bridge={bridge}
@@ -582,9 +569,7 @@ export function AddSourceDialog({ bridge, open, onClose }: AddSourceDialogProps)
       }}
       connect={connect}
       forget={forget}
-      keep={() => {
-        reached.current = null;
-      }}
+      keep={keep}
     />
   );
 }

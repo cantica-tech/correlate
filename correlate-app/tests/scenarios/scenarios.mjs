@@ -1998,8 +1998,8 @@ export const scenarios = [
 /**
  * The Setup Wizard (REQ-000128, FR-000398 to FR-000400): a new project, a
  * Sump installed in the VM from the image file with the suite's key, its
- * own stream following the exceptions container; the answers saved as a
- * setup script holding no secret; Set Up runs every step, and the Sump
+ * exceptions container ticked in the list it then gives; the answers saved
+ * as a setup script holding no secret; Set Up runs what is left, and the Sump
  * collects the container's lines into the new project.
  */
 async function setupWizard(t) {
@@ -2021,12 +2021,23 @@ async function setupWizard(t) {
 	await main.locator("#setup-ssh-port").fill(String(VM_SUMP.port));
 	await button("Choose Key File…").click();
 	await main.waitForFunction(() => document.querySelector("#setup-key-file")?.value);
+	await main.locator("#setup-more > summary").click();
 	await wizard.getByText("From a file…").click();
 	await main.waitForFunction(() =>
 		document.querySelector("#dlg-setup-wizard")?.textContent?.includes(".tar.gz"),
 	);
-	await button("Next").click();
-	await main.locator("#setup-self-follow").fill("scn-la-exc");
+	// The project and its Sump first, then its own list of containers.
+	await button("Install Now").click();
+	t.say("Install Now pressed");
+	const listed = main.locator('#dlg-setup-wizard #docker-targets input[value="scn-la-exc"]');
+	const installBy = Date.now() + 20 * 60_000;
+	while (!(await listed.isVisible())) {
+		const said = ((await main.locator("#setup-error").textContent()) ?? "").trim();
+		if (said) throw new Error(`Install Now: ${said}`);
+		if (Date.now() > installBy) throw new Error("Install Now took over 20 minutes");
+		await A.pause(2_000);
+	}
+	await listed.check();
 	await button("Next").click();
 	await button("Next").click();
 	const planned = await main.locator("#setup-steps li").allTextContents();

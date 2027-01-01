@@ -1028,6 +1028,8 @@ export interface ShellBridge {
     switchTo(target: { id: string }): Promise<SwitchResult>;
     /** Whether Docker answers on this computer; never asked while refused (br-CONN-000006-sJpO9KMY). */
     plan?(): Promise<{ docker: boolean }>;
+    /** Install a Sump on this computer, in its Docker (REQ-000148-sJpO9KMY). */
+    provisionLocal?(options: { switchTo: boolean; template?: string }): Promise<ProvisionAnswer>;
     /** Provision a Sump on a host over SSH (REQ-000058-sJpO9KMY). */
     provisionRemote?(details: RemoteProvision): Promise<ProvisionAnswer>;
     /** Join the host's running shared Sump a provisioning offered (FR-000368-sJpO9KMY). */

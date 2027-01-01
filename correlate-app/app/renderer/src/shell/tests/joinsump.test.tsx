@@ -57,17 +57,23 @@ async function opened(already: boolean | "fails") {
       : { ok: true as const, id: "s9", already },
   );
   const add = vi.fn(async () => {});
+  const request = vi.fn(async () => ({ ok: false, error: { kind: "network", message: "no" } }));
   const onAdded = vi.fn();
   const onClose = vi.fn();
   const bridge = {
-    sump: { provisionRemote, join, identityKey: async () => ({ ok: true, publicKey: "k" }) },
+    sump: {
+      request,
+      provisionRemote,
+      join,
+      identityKey: async () => ({ ok: true, publicKey: "k" }),
+    },
     status: { add },
   } as unknown as ShellBridge;
   await act(async () =>
     root.render(<NewSumpDialog bridge={bridge} open onClose={onClose} onAdded={onAdded} />),
   );
-  await act(async () => type($<HTMLInputElement>("#gw-ssh-user") as HTMLInputElement, "ops"));
-  await act(async () => type($<HTMLInputElement>("#gw-ssh-host") as HTMLInputElement, "box"));
+  await act(async () => type($<HTMLInputElement>("#gw-target") as HTMLInputElement, "ops@box"));
+  await act(async () => $<HTMLButtonElement>("#gw-btn-connect")?.click());
   await act(async () => $<HTMLButtonElement>("#gw-btn-connect")?.click());
   return { join, add, onAdded, onClose };
 }
@@ -86,17 +92,19 @@ describe("FR-000368-sJpO9KMY: joining the host's shared Sump from Add Log Sumpâ€
       switchTo: true,
     });
     expect(add).toHaveBeenCalledWith(
-      "You joined Sump box; it is in your project, and this window is on it",
+      "You joined the Sump on box; it is in your project, and this window is on it",
     );
     expect(onAdded).toHaveBeenCalledWith("s9");
-    expect(onClose).toHaveBeenCalled();
+    // Its containers are next: closed by the user, never by the join.
+    expect($("#gw-steps [aria-current=step]")?.textContent).toBe("What to collect");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("says when this machine was already one of the Sump's users", async () => {
     const { add } = await opened(true);
     await act(async () => $<HTMLButtonElement>("#gw-btn-join")?.click());
     expect(add).toHaveBeenCalledWith(
-      "You were already a user of Sump box; it is in your project, and this window is on it",
+      "You were already a user of the Sump on box; it is in your project, and this window is on it",
     );
   });
 

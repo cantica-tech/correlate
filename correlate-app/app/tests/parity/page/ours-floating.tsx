@@ -27,7 +27,6 @@ import { VaultDialog } from "../../../renderer/src/shell/VaultDialog.js";
 import { AddSourceDialog } from "../../../renderer/src/streams/AddSourceDialog.js";
 import { RemoveDialog } from "../../../renderer/src/streams/RemoveDialog.js";
 import { StreamsDialog } from "../../../renderer/src/streams/StreamsDialog.js";
-import { OWN_KEY } from "../cttcNewSump.js";
 import { ARTIFACT_FIXTURE, EVENT_FIXTURE } from "../eventsFixture.js";
 import { bridge, DIALOGS } from "./ours-dialogs.js";
 import { REMOVE_STREAMS, TARGETS } from "./streams-data.js";
@@ -38,6 +37,10 @@ declare global {
     asked?: FloatSize;
   }
 }
+
+/** A public key as the app and a Sump give theirs. */
+const OWN_KEY =
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIParityKeyOfTheAppForTheNewSumpDialog correlate-app";
 
 const none = () => {};
 /** What the Sump answers, by path; an event's artifacts at any other. */

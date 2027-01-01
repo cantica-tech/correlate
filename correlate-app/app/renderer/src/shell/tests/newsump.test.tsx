@@ -1,14 +1,14 @@
 /**
  * Add Log Sump… (REQ-000058-sJpO9KMY, FEAT-000060-sJpO9KMY): the request a form
  * makes (the SSH key and the server image chosen), what a failure says, and
- * cttc's New Gateway markup.
+ * the first step as it opens.
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ShellBridge } from "../bridge.js";
 import { EMPTY_FORM, failureText, NewSumpDialog, provisionFor } from "../NewSumpDialog.js";
 
-const filled = { ...EMPTY_FORM, user: "ops", host: "box.example.org" };
+const filled = { ...EMPTY_FORM, target: "ops@box.example.org" };
 
 describe("REQ-000058-sJpO9KMY: the Add Log Sump form", () => {
   it("asks for this version's image with the app's own key by default", () => {
@@ -25,7 +25,7 @@ describe("REQ-000058-sJpO9KMY: the Add Log Sump form", () => {
     expect(provisionFor({ ...filled, kept: true })).toMatchObject({ kept: true });
     expect(provisionFor(filled)).not.toHaveProperty("kept");
     expect(
-      provisionFor({ ...filled, kept: true, kind: "join", sumpPort: 8766, accessKey: "k" }),
+      provisionFor({ ...filled, kept: true, where: "join", sumpPort: 8766, accessKey: "k" }),
     ).not.toHaveProperty("kept");
   });
 
@@ -47,7 +47,7 @@ describe("REQ-000058-sJpO9KMY: the Add Log Sump form", () => {
   });
 
   it("says what is missing before sending anything", () => {
-    expect(provisionFor(EMPTY_FORM)).toMatch(/SSH username/);
+    expect(provisionFor(EMPTY_FORM)).toMatch(/user@host/);
     expect(provisionFor({ ...filled, port: 0 })).toMatch(/SSH port/);
     expect(provisionFor({ ...filled, imageMode: "tarball" })).toMatch(/image file/);
     expect(provisionFor({ ...filled, imageMode: "registry" })).toMatch(/image reference/);
@@ -68,18 +68,12 @@ describe("REQ-000058-sJpO9KMY: the Add Log Sump form", () => {
     );
   });
 
-  it("is cttc's New Gateway dialog, its image choices kept", () => {
+  it("opens on where the Log Sump is, the image choices under More Options", () => {
     const out = renderToStaticMarkup(
       <NewSumpDialog bridge={{ sump: {} } as ShellBridge} open={false} onClose={() => {}} />,
     );
     expect(out).toMatch(/^<dialog id="dlg-gateway-setup"/);
-    for (const id of [
-      "gw-ssh-user",
-      "gw-ssh-host",
-      "gw-ssh-port",
-      "gw-key-paste",
-      "gw-btn-connect",
-    ]) {
+    for (const id of ["gw-target", "gw-ssh-port", "gw-more", "gw-btn-connect"]) {
       expect(out).toContain(`id="${id}"`);
     }
     expect(out).toContain("Local .tar or .tar.gz file");

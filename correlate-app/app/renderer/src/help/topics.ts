@@ -47,7 +47,7 @@ export const TOPICS: Readonly<Record<string, HelpTopic>> = {
     "add-a-sub-sump-to-a-host",
   ),
   "dlg-gateway-setup": t(
-    "Adds a Log Sump to the project: installs one on a host over SSH, or joins one that already runs there. A Log Sump collects containers' logs and telemetry, even while correlate is closed.",
+    "Adds a Log Sump to the project in three steps: where it is, connecting to that machine, then what to collect there. It collects containers' logs and telemetry, even while correlate is closed.",
     "projects.md",
     "add-a-log-sump",
   ),
@@ -87,7 +87,7 @@ export const TOPICS: Readonly<Record<string, HelpTopic>> = {
     "sump-templates",
   ),
   "dlg-setup-wizard": t(
-    "Sets a project up step by step: its Log Sump, what it collects and its events. Nothing is created until you confirm the summary.",
+    "Sets a project up step by step: its Log Sump, what it collects and its events. Install Now makes the project and its Sump at once; otherwise nothing is made until Set Up.",
     "projects.md",
     "setup-wizard-and-setup-scripts",
   ),

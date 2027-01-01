@@ -1,7 +1,7 @@
 /**
  * TEST-000400-sJpO9KMY and TEST-000401-sJpO9KMY (br-PROJ-000010-sJpO9KMY,
  * FR-000399-sJpO9KMY, FR-000400-sJpO9KMY): the setup's calls. A run goes
- * through the app's own handlers (New Project, New and Join Log Sump…) and
+ * through the app's own handlers (New Project, Add Log Sump…) and
  * the Sump's API, in order, its progress sent to the window; the window's
  * script is checked whole again first, and one still missing a value or
  * holding a secret runs nothing; a resume keeps the project made. Run Setup

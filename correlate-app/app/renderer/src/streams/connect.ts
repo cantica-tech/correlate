@@ -66,3 +66,33 @@ export function failedChecks(target: string, message: string): Check[] {
     ];
   return [];
 }
+
+/** What a tested connection to an SSH host where a Sump is to go reached (FR-000451-sJpO9KMY). */
+export function sumpHostChecks(
+  target: string,
+  failed?: { step: string; message: string },
+): Check[] {
+  const { user, host } = parseTarget(target) ?? { user: "the user", host: target };
+  const answers = { ok: true, text: `${host} answers` };
+  const signedIn = { ok: true, text: `Signed in as ${user}` };
+  if (!failed) return [answers, signedIn, { ok: true, text: "Docker answers" }];
+  if (/^no free port/.test(failed.message)) return [answers, signedIn];
+  if (/^check Docker|free ports$/.test(failed.step))
+    return [
+      answers,
+      signedIn,
+      { ok: false, text: `Docker did not answer. ${user} must be able to run docker there.` },
+    ];
+  if (failed.step !== "connect over SSH") return [];
+  if (/authentication/i.test(failed.message))
+    return [
+      answers,
+      { ok: false, text: `${user} did not let this key in. Run the command above as ${user}.` },
+    ];
+  return [
+    {
+      ok: false,
+      text: `${host} could not be reached. Check its address, its port and its network.`,
+    },
+  ];
+}

@@ -37,11 +37,11 @@ const ROOM: Record<string, number> = {
   "export-metrics": 45,
   promote: 45,
   templates: 60,
-  "new-sump": 45,
+  "new-sump": 130,
   "new-stream": 130,
   "edit-stream": 110,
   events: 130,
-  setup: 290,
+  setup: 390,
   snapshot: 350,
   preferences: 640,
 };

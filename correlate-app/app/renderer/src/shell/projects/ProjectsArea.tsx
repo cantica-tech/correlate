@@ -121,11 +121,8 @@ export interface ProjectsAreaProps {
   /** Tell the user, in the status bar's live region. */
   say: (text: string) => void;
   onPreferences: () => void;
-  /**
-   * Add Log Sump…: the Add Log Sump dialog, for the selected project; `join`:
-   * Join Log Sump…, joining a private Sump with its access key (FR-000377-sJpO9KMY).
-   */
-  onNewSump: (mode?: "join") => void;
+  /** Add Log Sump…: the Add Log Sump dialog, for the selected project. */
+  onNewSump: () => void;
   /** A Sump was renamed or given another key from its settings. */
   onSumpChanged?: () => void;
   /** A node's action that opens a dialog, run on its Sump by the window showing the live view. */

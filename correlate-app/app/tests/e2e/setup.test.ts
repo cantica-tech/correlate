@@ -42,7 +42,7 @@ async function fill(main: Page, name: string, target: string, sshPort = 22): Pro
   await button(main, "Next").click();
   await main.locator("#setup-target").fill(target);
   await main.locator("#setup-ssh-port").fill(String(sshPort));
-  await button(main, "Next").click();
+  await button(main, "Install Later").click();
   await main.locator("#setup-stream-target").fill("ops@db.invalid");
   await main.locator("#setup-stream-follow").fill("web");
   await button(main, "Add").click();
@@ -121,7 +121,7 @@ describe.skipIf(headless)("the setup wizard, in the app", () => {
         .poll(() => main.locator("#setup-error").textContent(), { timeout: 90_000 })
         .toMatch(/^Install a Sump on ops@127\.0\.0\.1 failed: \S/);
       expect(await main.locator("#setup-pages [aria-current=step]").textContent()).toBe("Log Sump");
-      await button(main, "Next").click();
+      await button(main, "Install Later").click();
       await button(main, "Next").click();
       await button(main, "Next").click();
       const states = await main
