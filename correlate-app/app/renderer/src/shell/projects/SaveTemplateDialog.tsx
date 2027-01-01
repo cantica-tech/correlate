@@ -52,6 +52,7 @@ function SaveTemplateDialogShown({ bridge, sump, onClose, say }: SaveTemplateDia
       id="dlg-save-template"
       open={sump !== null}
       onClose={busy ? () => {} : onClose}
+      icon="template"
       title="Save as Template"
       actions={
         <>

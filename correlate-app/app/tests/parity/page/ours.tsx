@@ -83,6 +83,7 @@ function Fixtures() {
           setOpen(false);
           window.parity.closes += 1;
         }}
+        icon="sump"
         title="Remove Sump"
         actions={
           <>

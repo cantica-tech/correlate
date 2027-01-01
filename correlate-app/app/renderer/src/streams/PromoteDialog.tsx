@@ -118,6 +118,7 @@ function PromoteDialogShown({ bridge, open, onClose, onPromoted }: PromoteDialog
       id="dlg-promote"
       open={open}
       onClose={busy ? () => {} : onClose}
+      icon="sump"
       title="Add Sub-Sump"
       actions={
         <>

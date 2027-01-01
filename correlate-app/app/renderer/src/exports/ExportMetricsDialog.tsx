@@ -49,7 +49,13 @@ function ExportMetricsDialogShown({ open, onExport, onClose }: ExportMetricsDial
   };
 
   return (
-    <Dialog id="dlg-export-metrics" open={open} onClose={onClose} title="Export metrics">
+    <Dialog
+      id="dlg-export-metrics"
+      open={open}
+      onClose={onClose}
+      icon="sidebar-metrics"
+      title="Export metrics"
+    >
       <div id="export-metrics-step1" hidden={step !== 1}>
         <p className="dlg-intro muted">
           Export the active metrics file's data as a plain-text or JSON file, covering its whole

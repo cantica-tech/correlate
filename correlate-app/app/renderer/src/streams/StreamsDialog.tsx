@@ -113,6 +113,7 @@ function StreamsDialogShown({ bridge, open, stream, onClose }: StreamsDialogProp
       id="dlg-set"
       open={open}
       onClose={onClose}
+      icon="container"
       title="Choose Containers"
       actions={
         <>

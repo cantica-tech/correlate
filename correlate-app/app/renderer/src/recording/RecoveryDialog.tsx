@@ -34,6 +34,7 @@ function RecoveryDialogShown({
       id="dlg-recording-resume-choice"
       open={open}
       onClose={onLater}
+      icon="recordind"
       title="Recording interrupted"
       actions={
         <>

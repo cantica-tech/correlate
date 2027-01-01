@@ -10,6 +10,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ICONS, type IconName } from "../../icons/icons.generated.js";
 import type {
   CollectedView,
   PanelSumpView,
@@ -29,6 +30,12 @@ HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
 HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
   this.removeAttribute("open");
 };
+
+/** Whether a dialog's title has the icon `name` at its left. */
+function titled(id: string, name: IconName): boolean {
+  const d = document.querySelector(`#${id} h2 > .dlg-icon:first-child path`)?.getAttribute("d");
+  return Boolean(d) && ICONS[name].includes(d as string);
+}
 
 /** A store in memory: names unique ignoring case, `default` reserved. */
 function fakeStore(mode: WorkspaceView["mode"] = "writable") {
@@ -687,6 +694,7 @@ describe("REQ-000066-sJpO9KMY: the project menu and Delete Project", () => {
     await act(async () => revert?.click());
     const dialog = document.querySelector("#dlg-confirm-delete");
     expect(dialog?.textContent).toMatch(/Revert Payments to Saved\?/);
+    expect(titled("dlg-confirm-delete", "project")).toBe(true);
     expect(dialog?.textContent).toMatch(
       /Every change to Payments since it was last saved is dropped/,
     );
@@ -873,6 +881,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     const dialog = await askRemove(id);
     expect(dialog.textContent).toMatch(/The data sources you added to deploy@host are removed/);
     expect(dialog.textContent).toMatch(/keeps running for its 1 other user:/);
+    expect(titled("dlg-confirm-delete", "sump")).toBe(true);
     const buttons = [...(dialog.querySelectorAll("button") ?? [])];
     expect(buttons.slice(-1)[0]?.textContent).toBe("Stop Using deploy@host");
     await act(async () => buttons.slice(-1)[0]?.click());
@@ -1235,6 +1244,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     const dialog = document.querySelector("#dlg-confirm-delete");
     const buttons = [...(dialog?.querySelectorAll("button") ?? [])];
     expect(buttons.slice(-2).map((b) => b.textContent)).toEqual(["Cancel", "Delete slow"]);
+    expect(titled("dlg-confirm-delete", "create-event")).toBe(true);
     await act(async () => buttons.slice(-1)[0]?.click());
     await flush();
     expect(sumpRequest).toHaveBeenCalledWith(
@@ -1566,6 +1576,7 @@ describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)
     });
     await act(async () => button("dlg-move-to", "Move")?.click());
     expect(dialog("dlg-keep-both")?.open).toBe(true);
+    expect(titled("dlg-keep-both", "recordind")).toBe(true);
     expect(dialog("dlg-keep-both")?.textContent).toContain("a.recording already is there");
     await act(async () => button("dlg-keep-both", "Keep both")?.click());
     expect(store.moveEntries).toHaveBeenLastCalledWith(
@@ -1642,6 +1653,7 @@ describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)
     expect(dialog("dlg-delete-entry")?.textContent).toContain(
       "Its view closes: a.recording is open.",
     );
+    expect(titled("dlg-delete-entry", "recordind")).toBe(true);
     const buttons = [
       ...(dialog("dlg-delete-entry")?.querySelectorAll("button:not(.dlg-help)") ?? []),
     ];

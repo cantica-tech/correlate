@@ -4,13 +4,15 @@
  * inside. Escape closes it, as the browser does and as in cttc, and the
  * owner is told; a click on the backdrop does nothing, as in cttc.
  *
- * Beside its title, a question mark says what it is for (REQ-000145-sJpO9KMY,
+ * Left of its title is the icon of what it is about, as the tree draws it.
+ * Beside the title, a question mark says what it is for (REQ-000145-sJpO9KMY,
  * `help/topics.ts`) and opens its guide in the main area; the dialog steps
  * aside meanwhile, closed on screen only, and comes back as it was.
  */
 import { type ReactNode, useContext, useEffect, useRef } from "react";
 import { DialogHelp } from "../help/DialogHelp.js";
 import { HelpContext } from "../help/helpContext.js";
+import { Icon, type IconName } from "../icons/Icon.js";
 
 /** The dialog's props. */
 export interface DialogProps {
@@ -20,6 +22,12 @@ export interface DialogProps {
   onClose: () => void;
   /** Its title, in an `<h2>`, which also names the dialog; null for none (its panes have theirs). */
   title: ReactNode;
+  /**
+   * The icon left of the title: its entity's, as in the tree
+   * (`projects/nodeIcons.ts`); null for none. Asked of every dialog, so a new
+   * one is not left without by mistake.
+   */
+  icon: IconName | null;
   /** Buttons, right-aligned in `.dlg-actions` below the body. */
   actions?: ReactNode;
   /** An `id` for the element, as cttc's `#dlg-…`. */
@@ -40,6 +48,7 @@ export function Dialog({
   open,
   onClose,
   title,
+  icon,
   actions,
   id,
   topic = id,
@@ -103,7 +112,12 @@ export function Dialog({
       aria-labelledby={title === null ? undefined : titleId}
     >
       <div className={title === null ? "dlg-title dlg-untitled" : "dlg-title"}>
-        {title === null ? null : <h2 id={titleId}>{title}</h2>}
+        {title === null ? null : (
+          <h2 id={titleId}>
+            {icon === null ? null : <Icon name={icon} className="dlg-icon" />}
+            {title}
+          </h2>
+        )}
         <DialogHelp
           topic={topic}
           button={question}

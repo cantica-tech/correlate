@@ -6,6 +6,7 @@
   "correlator": "icons/correlator/correlator.svg",
   "correlator-app": "icons/correlator/correlator-app.svg",
   "project": "icons/mycollection/svg/008-journal.svg",
+  "template": "icons/mycollection/svg/034-content.svg",
   "sump": "icons/mycollection/svg/043-water-tank.svg",
   "sumps": "icons/mycollection/svg/046-oil-tank.svg",
   "sidebar-metrics": "cttc app/renderer/assets/sidebar/metrics.svg",
@@ -45,5 +46,6 @@
   "sort-down": "cttc app/renderer/app.js (LOG_MENU_SORT_DOWN_SVG)",
   "host": "drawn for correlate-app (REQ-000144)",
   "container": "drawn for correlate-app (REQ-000144)",
-  "service": "drawn for correlate-app (REQ-000144)"
+  "service": "drawn for correlate-app (REQ-000144)",
+  "snapshot": "camera.svg, given by the user"
 }

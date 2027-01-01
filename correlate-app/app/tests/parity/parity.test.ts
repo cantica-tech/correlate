@@ -145,19 +145,30 @@ async function show(side: "cttc" | "ours", theme: (typeof THEMES)[number]): Prom
   expect(dark).toBe(theme === "dark");
 }
 
-/**
- * How a picture is taken. The question mark beside a dialog's title
- * (REQ-000145-sJpO9KMY) is ours alone: left out of the pictures, in its
- * place, so the dialog is otherwise held to cttc strictly, its size too.
- */
-const STILL = {
-  animations: "disabled",
-  caret: "hide",
-  style: ".dlg-help { visibility: hidden !important; }",
-} as const;
+/** How a picture is taken. */
+const STILL = { animations: "disabled", caret: "hide" } as const;
 
-async function shoot(selector: string): Promise<Buffer> {
-  return page.locator(selector).screenshot({ ...STILL });
+/**
+ * What is ours alone in a dialog's title, left out of the pictures so the
+ * dialog is otherwise held to cttc strictly, its size too: the question mark
+ * (REQ-000145-sJpO9KMY), hidden in its place, and the icon left of the title,
+ * which takes no place here, as it would move the title it stands before.
+ */
+const OURS_ALONE =
+  ".dlg-help { visibility: hidden !important; } .dlg-icon { display: none !important; }";
+
+/**
+ * A picture of an element, or of the whole page, without what is ours alone.
+ * The rule is an adopted stylesheet: the pages' Content-Security-Policy
+ * refuses the `<style>` of Playwright's own `style` option, silently.
+ */
+async function shoot(selector?: string): Promise<Buffer> {
+  await page.evaluate(
+    `(() => { const s = new CSSStyleSheet(); s.replaceSync(${JSON.stringify(OURS_ALONE)}); document.adoptedStyleSheets = [s]; })()`,
+  );
+  const picture = await (selector ? page.locator(selector) : page).screenshot({ ...STILL });
+  await page.evaluate("document.adoptedStyleSheets = []");
+  return picture;
 }
 
 async function openDialog(side: "cttc" | "ours"): Promise<void> {
@@ -179,7 +190,7 @@ async function capture(side: "cttc" | "ours"): Promise<Map<string, Buffer>> {
     }
     await openDialog(side);
     pictures.set(`dialog-${theme}`, await shoot("#dlg-fixture"));
-    pictures.set(`dialog-page-${theme}`, await page.screenshot({ ...STILL }));
+    pictures.set(`dialog-page-${theme}`, await shoot());
   }
   return pictures;
 }

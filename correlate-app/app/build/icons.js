@@ -40,11 +40,13 @@ const CORRELATOR_NAMES = {
 
 /**
  * The user's collection (Flaticon): file → icon name. A project is a journal;
- * a Log Sump is a tank fed by a pipe, and the Log Sumps group several tanks.
+ * a Log Sump is a tank fed by a pipe, and the Log Sumps group several tanks;
+ * a Sump template is a page's layout.
  * @type {Record<string, string>}
  */
 const COLLECTION_NAMES = {
   "008-journal.svg": "project",
+  "034-content.svg": "template",
   "043-water-tank.svg": "sump",
   "046-oil-tank.svg": "sumps",
 };
@@ -54,6 +56,9 @@ export const COLORED = new Set(["correlator-app"]);
 
 /** Icons drawn for this app, with no source to import from: kept as they are (REQ-000144-sJpO9KMY). */
 const OWN = ["host", "container", "service"];
+
+/** Icons the user gave as single files, in no set to import from: kept as they are. @type {Record<string, string>} */
+const GIVEN = { snapshot: "camera.svg, given by the user" };
 
 /**
  * cttc's inline SVGs, by shape (the first 6 hex digits of the SHA-1 of the
@@ -260,6 +265,7 @@ function importAll(dryRun) {
     write(name, svg, `${LOG_MENU_WHERE} (LOG_MENU_${constant}_SVG)`);
   }
   for (const name of OWN) sources[name] = "drawn for correlate-app (REQ-000144)";
+  Object.assign(sources, GIVEN);
   if (dryRun) {
     for (const [name, where] of Object.entries(sources)) console.log(`${name.padEnd(28)} ${where}`);
     return;

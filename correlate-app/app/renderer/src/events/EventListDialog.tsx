@@ -82,7 +82,7 @@ function EventListDialogShown(props: EventListDialogProps) {
   };
 
   return (
-    <Dialog id="dlg-event-list" open={open} onClose={onClose} title="Edit Events">
+    <Dialog id="dlg-event-list" open={open} onClose={onClose} icon="events" title="Edit Events">
       <p className="dlg-intro muted">
         This Sump's events -- update, disable/enable, or erase; download what they captured.
       </p>

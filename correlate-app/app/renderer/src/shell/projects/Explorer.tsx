@@ -9,8 +9,10 @@
  */
 import { type ReactNode, useState } from "react";
 import type { MenuEntry } from "../../components/index.js";
+import type { IconName } from "../../icons/Icon.js";
 import type { ShellBridge, StoreAnswer, WorkspaceView } from "../bridge.js";
 import { NameEditor } from "./NameEditor.js";
+import { fileIcon } from "./nodeIcons.js";
 import { DeleteEntryDialog, KeepBothDialog, MoveToDialog } from "./ProjectDialogs.js";
 import type { TreeItem } from "./Tree.js";
 
@@ -42,6 +44,15 @@ const orphaned = (row: string) => row === "orphans" || /^o[f]?:/.test(row);
 const nameOf = (row: string) => {
   const rest = row.replace(/^(f|m):[^:]+:|^o[f]?:/, "");
   return rest.slice(rest.lastIndexOf("/") + 1);
+};
+
+/** The icon of what is moved or deleted, as its row's: a folder's when they are of several kinds. */
+const iconOf = (rows: readonly string[]): IconName => {
+  const kinds = new Set(
+    rows.map((row) => (explorerRow(row) === "file" ? fileIcon(nameOf(row)) : "load-data")),
+  );
+  const [only] = kinds;
+  return kinds.size === 1 && only ? only : "load-data";
 };
 
 /** The tree that holds a row: its project's ID, or "orphans". */
@@ -79,6 +90,7 @@ interface Taken {
 /** A Move to… or Move to Project… choice. */
 interface Choosing {
   title: string;
+  icon: IconName;
   rows: string[];
   choices: { row: string; label: string }[];
 }
@@ -90,9 +102,12 @@ export function useExplorer(o: ExplorerOptions) {
   const [taken, setTaken] = useState<Taken | null>(null);
   const [choosing, setChoosing] = useState<Choosing | null>(null);
   const [choice, setChoice] = useState<string>("");
-  const [deleting, setDeleting] = useState<{ row: string; name: string; open: boolean } | null>(
-    null,
-  );
+  const [deleting, setDeleting] = useState<{
+    row: string;
+    name: string;
+    icon: IconName;
+    open: boolean;
+  } | null>(null);
 
   const can = (): boolean => {
     if (!writable) say(why);
@@ -157,7 +172,7 @@ export function useExplorer(o: ExplorerOptions) {
       label: f.path ? `${root} / ${f.path.split("/").join(" / ")}` : root,
     }));
     setChoice(choices[0]?.row ?? "");
-    setChoosing({ title: `Move ${nameOf(row)} to…`, rows: [row], choices });
+    setChoosing({ title: `Move ${nameOf(row)} to…`, icon: iconOf([row]), rows: [row], choices });
   };
 
   /**
@@ -179,7 +194,12 @@ export function useExplorer(o: ExplorerOptions) {
       );
     const choices = projects.map((p) => ({ row: `p:${p.id}/metrics`, label: p.name }));
     setChoice(choices[0]?.row ?? "");
-    setChoosing({ title: `Move ${nameOf(row)} to a project`, rows: [row], choices });
+    setChoosing({
+      title: `Move ${nameOf(row)} to a project`,
+      icon: iconOf([row]),
+      rows: [row],
+      choices,
+    });
   };
 
   const duplicate = async (row: string) => {
@@ -192,7 +212,7 @@ export function useExplorer(o: ExplorerOptions) {
     if (!can() || !store?.describe || explorerRow(row) === "root") return;
     const d = await store.describe(row);
     if (!d.ok) return say(d.message ?? "That is not in the tree any more.");
-    setDeleting({ row, name: d.name ?? nameOf(row), open: Boolean(d.open) });
+    setDeleting({ row, name: d.name ?? nameOf(row), icon: iconOf([row]), open: Boolean(d.open) });
   };
   /** Show in Finder / Explorer / Files (FR-000396-sJpO9KMY); a refusal is said. */
   const reveal = async (row: string) => {
@@ -346,6 +366,7 @@ export function useExplorer(o: ExplorerOptions) {
     <>
       <KeepBothDialog
         names={taken?.names ?? null}
+        icon={iconOf(taken?.rows ?? [])}
         onCancel={() => setTaken(null)}
         onKeepBoth={() => {
           const was = taken;

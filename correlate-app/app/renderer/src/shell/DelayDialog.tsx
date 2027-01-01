@@ -37,6 +37,7 @@ function DelayDialogShown({ delaying, onSet, onClose }: DelayDialogProps) {
       id="dlg-track-delay"
       open={delaying !== null}
       onClose={onClose}
+      icon="track"
       title={`Delay of ${delaying?.name ?? ""}`}
       actions={
         <>

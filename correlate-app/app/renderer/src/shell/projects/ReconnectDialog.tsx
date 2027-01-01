@@ -98,6 +98,7 @@ function ReconnectDialogShown({ bridge, sump, onClose, say }: ReconnectDialogPro
       id="dlg-reconnect-sump"
       open={sump !== null}
       onClose={busy ? () => {} : onClose}
+      icon="sump"
       title={sump ? `Reconnect ${sump.label}` : ""}
       actions={
         <>

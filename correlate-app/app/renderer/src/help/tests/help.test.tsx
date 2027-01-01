@@ -41,6 +41,7 @@ function Page({ detached = false }: { detached?: boolean }) {
       <Dialog
         id="dlg-remove-daemon"
         open={open}
+        icon="host"
         title="Remove Data Source"
         onClose={() => {
           closed();

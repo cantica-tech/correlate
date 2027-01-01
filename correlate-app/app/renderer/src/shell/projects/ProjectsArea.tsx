@@ -189,6 +189,8 @@ interface Confirming {
   run: (choices: Record<string, ChildChoice>, imageFile?: string) => Promise<void>;
   /** What its question mark explains (`help/topics.ts`); removing a Log Sump when left out. */
   help?: ConfirmTopic;
+  /** The icon left of its title; a Log Sump's when left out. */
+  icon?: IconName;
   /** The row the focus goes back to on Cancel. */
   back: string;
   /**
@@ -1146,6 +1148,7 @@ export function ProjectsArea({
     confirm({
       title: `Delete ${panel.name}?`,
       help: "project",
+      icon: "project",
       steps: [
         ...panel.sumps.filter((s) => s.recording).map((s) => abandonLine(s.label)),
         ...tops.flatMap((s) => {
@@ -1500,6 +1503,7 @@ export function ProjectsArea({
         if (!answer.ok && answer.steps)
           setFailedSteps({
             name: sump.label,
+            icon: "sump",
             steps: answer.steps,
             note: `${sump.label} stays in ${panel.name}; the sub-Sumps already handled have left it.`,
           });
@@ -1651,6 +1655,7 @@ export function ProjectsArea({
     confirm({
       title: `Remove ${name} from ${project?.name ?? "the project"}?`,
       help: "file",
+      icon: fileIcon(name),
       steps: [
         `${name} is no longer on disk.`,
         `It leaves ${project?.name ?? "the project"}; nothing else changes.`,
@@ -1723,6 +1728,7 @@ export function ProjectsArea({
     setConfirming({
       title: `Delete ${event.name}?`,
       help: "event",
+      icon: "create-event",
       steps: [
         `${sump.label} stops evaluating ${event.name}; what it fired and kept stays.`,
         `${event.name} leaves ${panel.name}.`,
@@ -1755,6 +1761,7 @@ export function ProjectsArea({
   ) =>
     setConfirming({
       title: `Delete ${item.name}?`,
+      icon: kind === "event" ? "create-event" : "host",
       steps: [
         `${sump.label} no longer has ${item.name}; it leaves the project. Nothing is asked of the Sump.`,
       ],
@@ -1865,6 +1872,7 @@ export function ProjectsArea({
       if (answer?.steps)
         setFailedSteps({
           name: panel.name,
+          icon: "project",
           steps: answer.steps,
           note: "The project stays; the Sumps already uninstalled have left it.",
         });
@@ -1953,6 +1961,7 @@ export function ProjectsArea({
     confirm({
       title: `Revert ${panel.name} to Saved?`,
       help: "project",
+      icon: "project",
       steps: [
         `Every change to ${panel.name} since it was last saved is dropped.`,
         `${panel.name} is shown as it was last saved; nothing is uninstalled and no file is deleted.`,

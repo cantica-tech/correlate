@@ -42,6 +42,7 @@ function AbandonDialogShown({ asking, onCancel, onAbandon }: AbandonDialogProps)
       id="dlg-abandon-recording"
       open={asking !== null}
       onClose={onCancel}
+      icon="recordind"
       title="Abandon the recording?"
       actions={
         <>

@@ -48,11 +48,17 @@ describe("br-STYLE-000001-sJpO9KMY: Button", () => {
 });
 
 describe("br-STYLE-000001-sJpO9KMY: Dialog", () => {
+  it("draws no icon when it is given none", () => {
+    const out = html(<Dialog open={false} onClose={noop} icon={null} title="t" />);
+    expect(out).toMatch(/<h2 id="dlg-title-\d+">t<\/h2>/);
+  });
+
   it("is a native dialog named by its h2, its buttons in .dlg-actions", () => {
     const out = html(
       <Dialog
         open={false}
         onClose={noop}
+        icon="sump"
         title="Remove Sump"
         id="dlg-remove"
         actions={<Button>Close</Button>}
@@ -61,7 +67,7 @@ describe("br-STYLE-000001-sJpO9KMY: Dialog", () => {
       </Dialog>,
     );
     expect(out).toMatch(
-      /^<dialog id="dlg-remove" aria-labelledby="(dlg-title-\d+)"><div class="dlg-title"><h2 id="\1">Remove Sump<\/h2><\/div>/,
+      /^<dialog id="dlg-remove" aria-labelledby="(dlg-title-\d+)"><div class="dlg-title"><h2 id="\1"><span class="icon dlg-icon" aria-hidden="true"><svg .*<\/svg><\/span>Remove Sump<\/h2><\/div>/,
     );
     expect(out).toContain(
       '<p class="dlg-intro muted">Permanently forgets it.</p><div class="dlg-actions"><button type="button">Close</button></div></dialog>',
@@ -69,7 +75,9 @@ describe("br-STYLE-000001-sJpO9KMY: Dialog", () => {
   });
 
   it("has no .dlg-actions when it has no buttons", () => {
-    expect(html(<Dialog open={false} onClose={noop} title="t" />)).not.toContain("dlg-actions");
+    expect(html(<Dialog open={false} onClose={noop} icon={null} title="t" />)).not.toContain(
+      "dlg-actions",
+    );
   });
 });
 

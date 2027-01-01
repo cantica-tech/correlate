@@ -426,6 +426,7 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
         id="dlg-setup-wizard"
         open={open}
         onClose={running ? () => {} : onClose}
+        icon="project"
         title="Setup Wizard"
         actions={
           <>
@@ -843,6 +844,7 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
         id="dlg-setup-stop"
         open={open && running && stopping}
         onClose={() => setStopping(false)}
+        icon="project"
         title="Stop the setup?"
         actions={
           <>

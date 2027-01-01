@@ -105,6 +105,7 @@ function EditSumpDialogShown({
       id="dlg-edit-sump"
       open={sump !== null}
       onClose={busy ? () => {} : onClose}
+      icon="sump"
       title={`${sump?.kind === "child" ? "Sub-Sump" : "Sump"} Settings: ${sump?.name ?? ""}`}
     >
       <form onSubmit={(e) => void save(e)}>

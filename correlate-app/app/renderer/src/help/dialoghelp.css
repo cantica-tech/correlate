@@ -53,3 +53,9 @@ button.dlg-help:focus-visible {
   line-height: 1.45;
   pointer-events: none;
 }
+/* ours: what the dialog is about, left of its title, as the tree draws it. Its
+   height is less than the line's, so the title is as tall as without. */
+.dlg-icon {
+  margin-inline-end: 7px;
+  vertical-align: -0.125em;
+}

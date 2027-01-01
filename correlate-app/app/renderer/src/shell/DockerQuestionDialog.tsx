@@ -37,6 +37,7 @@ function DockerQuestionDialogShown({ open, onAnswer, onDismiss }: DockerQuestion
       id="dlg-docker-question"
       open={open}
       onClose={onDismiss}
+      icon="host"
       title="Docker on this computer"
     >
       <p className="dlg-intro">

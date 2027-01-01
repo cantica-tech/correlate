@@ -105,6 +105,7 @@ function TemplatesDialogShown({ bridge, open, onClose, say }: TemplatesDialogPro
       id="dlg-templates"
       open={open}
       onClose={busy ? () => {} : onClose}
+      icon="template"
       title="Sump Templates"
       actions={
         <Button id="tpl-close" disabled={busy} onClick={onClose}>

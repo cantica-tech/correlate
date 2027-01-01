@@ -64,6 +64,7 @@ function UpdateDialogShown({ update, state, open, onClose }: UpdateDialogProps) 
       id="dlg-update"
       open={open}
       onClose={busy ? () => {} : onClose}
+      icon="correlator-app"
       title="Check for Updates"
       actions={actions}
     >

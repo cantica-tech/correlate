@@ -347,6 +347,7 @@ function NewSumpDialogShown({ bridge, open, onClose, onAdded, joining }: NewSump
       id="dlg-gateway-setup"
       open={open}
       onClose={busy || shown ? () => {} : onClose}
+      icon="sump"
       title={joining ? "Join Log Sump" : "Add Log Sump"}
     >
       <p id="gw-intro" className="dlg-intro muted">

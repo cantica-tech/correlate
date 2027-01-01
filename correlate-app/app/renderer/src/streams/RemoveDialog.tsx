@@ -77,6 +77,7 @@ function RemoveDialogShown({ bridge, open, onClose, onRemoved, stream }: RemoveD
       id="dlg-remove-daemon"
       open={open}
       onClose={onClose}
+      icon="host"
       title="Remove Data Source"
       actions={
         <>

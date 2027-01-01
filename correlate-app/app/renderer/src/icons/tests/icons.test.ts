@@ -72,12 +72,14 @@ describe("br-STYLE-000001-sJpO9KMY: the icon set", () => {
     }
   });
 
-  it("draws a project, a Log Sump and the Log Sumps group from the user's collection", () => {
+  it("draws projects, Log Sumps, templates and snapshots with the icons the user chose", () => {
     const sources = JSON.parse(readFileSync(path.join(DIR, "sources.json"), "utf8"));
     expect(sources).toMatchObject({
       project: "icons/mycollection/svg/008-journal.svg",
       sump: "icons/mycollection/svg/043-water-tank.svg",
       sumps: "icons/mycollection/svg/046-oil-tank.svg",
+      template: "icons/mycollection/svg/034-content.svg",
+      snapshot: "camera.svg, given by the user",
     });
   });
 

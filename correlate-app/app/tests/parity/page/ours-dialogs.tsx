@@ -109,6 +109,7 @@ export const DIALOGS: Record<DialogCase, () => ReactElement> = {
     <DeleteStepsDialog
       failed={{
         name: "Payments",
+        icon: "project",
         steps: [
           { what: "Stop the recording", ok: true },
           { what: "Uninstall lab", ok: false, message: "lab did not answer" },
@@ -128,11 +129,14 @@ export const DIALOGS: Record<DialogCase, () => ReactElement> = {
   "store-conflict": () => (
     <StoreConflictDialog name="Payments" onCancel={none} onDisk={none} onMine={none} />
   ),
-  "keep-both": () => <KeepBothDialog names={["run.recording"]} onCancel={none} onKeepBoth={none} />,
+  "keep-both": () => (
+    <KeepBothDialog names={["run.recording"]} icon="recordind" onCancel={none} onKeepBoth={none} />
+  ),
   "move-to": () => (
     <MoveToDialog
       choosing={{
         title: "Move run.recording to",
+        icon: "recordind",
         choices: [
           { row: "a", label: "Payments" },
           { row: "b", label: "Payments / old" },
@@ -147,7 +151,7 @@ export const DIALOGS: Record<DialogCase, () => ReactElement> = {
   ),
   "delete-entry": () => (
     <DeleteEntryDialog
-      deleting={{ name: "run.recording", open: true }}
+      deleting={{ name: "run.recording", icon: "recordind", open: true }}
       onCancel={none}
       onDelete={none}
     />

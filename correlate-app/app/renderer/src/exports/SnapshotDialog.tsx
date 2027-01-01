@@ -82,6 +82,7 @@ function SnapshotDialogShown({ at, take, save, onClose }: SnapshotDialogProps) {
       id="dlg-snapshot"
       open={at !== null}
       onClose={onClose}
+      icon="snapshot"
       title="Snapshot"
       actions={
         <>

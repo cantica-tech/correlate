@@ -254,6 +254,7 @@ function AddSourceSteps({ bridge, open, onClose, connect, forget, keep }: StepsP
       id="dlg-add-source"
       open={open}
       onClose={adding ? () => {} : onClose}
+      icon="host"
       title={`Add a Data Source to ${sump}`}
       actions={
         added ? (

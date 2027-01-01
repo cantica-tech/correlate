@@ -83,6 +83,7 @@ function VaultDialogShown({ vault, mode, minLength, onDone, onCancel }: VaultDia
       id="dlg-vault"
       open={mode !== null}
       onClose={onCancel}
+      icon="secure-storage"
       title={creating ? "Set the Key Vault's Passphrase" : "Unlock the Key Vault"}
       actions={
         <>

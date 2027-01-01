@@ -64,7 +64,7 @@ describe("br-STREAM-000004-sJpO9KMY: the Remove dialog", () => {
       <RemoveDialog bridge={{} as ShellBridge} open={false} onClose={() => {}} />,
     );
     expect(out).toMatch(
-      /^<dialog id="dlg-remove-daemon" aria-labelledby="dlg-title-\d+"><div class="dlg-title"><h2 id="dlg-title-\d+">Remove Data Source<\/h2>/,
+      /^<dialog id="dlg-remove-daemon" aria-labelledby="dlg-title-\d+"><div class="dlg-title"><h2 id="dlg-title-\d+"><span class="icon dlg-icon" aria-hidden="true"><svg .*?<\/svg><\/span>Remove Data Source<\/h2>/,
     );
     expect(out).toContain(
       '<select id="remove-daemon-select"><option value="" selected="">— pick a data source to remove —</option></select>',

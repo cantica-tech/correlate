@@ -10,12 +10,15 @@
 import { Button, Dialog } from "../../components/index.js";
 import { floating } from "../../floating/floating.js";
 import type { ConfirmTopic } from "../../help/topics.js";
+import type { IconName } from "../../icons/Icon.js";
 import type { ChildChoice, StoreAnswer } from "../bridge.js";
 
 /** A delete's confirmation: its steps, its button, and the sub-Sumps it may take along. */
 export interface DeleteAsked {
   /** What its question mark explains; removing a Log Sump when left out. */
   help?: ConfirmTopic;
+  /** The icon of what it is about; a Log Sump's when left out. */
+  icon?: IconName;
   title: string;
   steps: string[];
   button: string;
@@ -72,6 +75,7 @@ function ConfirmDeleteDialogShown({
       topic={asked?.help ? `dlg-confirm-delete:${asked.help}` : undefined}
       open={asked !== null}
       onClose={onCancel}
+      icon={asked?.icon ?? "sump"}
       title={asked?.title ?? ""}
       actions={
         <>
@@ -190,6 +194,7 @@ function ExportMissingDialogShown({
       id="dlg-export-missing"
       open={missing !== null}
       onClose={onCancel}
+      icon="project"
       title={`${missing?.missing.length ?? 0} file(s) of ${missing?.name ?? "the project"} are missing`}
       actions={
         <>
@@ -217,6 +222,8 @@ function ExportMissingDialogShown({
 /** A deletion's steps that did not all succeed, and what stays. */
 export interface FailedSteps {
   name: string;
+  /** The icon of what was being deleted. */
+  icon: IconName;
   steps: NonNullable<StoreAnswer["steps"]>;
   /** What is said under the steps: what stays. */
   note: string;
@@ -235,6 +242,7 @@ function DeleteStepsDialogShown({
       id="dlg-delete-steps"
       open={failed !== null}
       onClose={onClose}
+      icon={failed?.icon ?? "project"}
       title={`${failed?.name ?? "The project"} was not deleted`}
       actions={
         <Button autoFocus kind="primary" onClick={onClose}>
@@ -273,6 +281,7 @@ function StoreConflictDialogShown({
       id="dlg-store-conflict"
       open={name !== null}
       onClose={onCancel}
+      icon="project"
       title={`${name ?? "A project"} changed on disk`}
       actions={
         <>
@@ -299,9 +308,12 @@ function StoreConflictDialogShown({
 /** A move onto names already there: Keep both adds a number, nothing is replaced. */
 function KeepBothDialogShown({
   names,
+  icon,
   onCancel,
   onKeepBoth,
 }: {
+  /** The icon of what is moved. */
+  icon: IconName;
   /** The names already there; null: closed. */
   names: string[] | null;
   onCancel: () => void;
@@ -312,6 +324,7 @@ function KeepBothDialogShown({
       id="dlg-keep-both"
       open={names !== null}
       onClose={onCancel}
+      icon={icon}
       title={
         names
           ? `${names.length === 1 ? names[0] : `${names.length} names`} already ${names.length === 1 ? "is" : "are"} there`
@@ -343,7 +356,11 @@ function MoveToDialogShown({
   onCancel,
   onMove,
 }: {
-  choosing: { title: string; choices: { row: string; label: string }[] } | null;
+  choosing: {
+    title: string /** What is moved. */;
+    icon: IconName;
+    choices: { row: string; label: string }[];
+  } | null;
   /** The row chosen; "" for none. */
   choice: string;
   onChoice: (row: string) => void;
@@ -355,6 +372,7 @@ function MoveToDialogShown({
       id="dlg-move-to"
       open={choosing !== null}
       onClose={onCancel}
+      icon={choosing?.icon ?? "load-data"}
       title={choosing?.title ?? ""}
       actions={
         <>
@@ -395,7 +413,11 @@ function DeleteEntryDialogShown({
   onCancel,
   onDelete,
 }: {
-  deleting: { name: string; open: boolean } | null;
+  deleting: {
+    name: string /** What it is: a folder or a kind of file. */;
+    icon: IconName;
+    open: boolean;
+  } | null;
   onCancel: () => void;
   onDelete: () => void;
 }) {
@@ -404,6 +426,7 @@ function DeleteEntryDialogShown({
       id="dlg-delete-entry"
       open={deleting !== null}
       onClose={onCancel}
+      icon={deleting?.icon ?? "load-data"}
       title={deleting ? `Delete ${deleting.name}?` : ""}
       actions={
         <>
@@ -440,6 +463,7 @@ function UninstallSumpDialogShown({
       id="dlg-uninstall-sump"
       open={name !== null}
       onClose={onCancel}
+      icon="sump"
       title={name !== null ? `Uninstall ${name}?` : ""}
       actions={
         <>
@@ -480,6 +504,7 @@ function UseSumpDialogShown({
       id="dlg-use-sump"
       open={name !== null}
       onClose={onCancel}
+      icon="sump"
       title={name !== null ? `Use the Sump now answering as ${name}?` : ""}
       actions={
         <>

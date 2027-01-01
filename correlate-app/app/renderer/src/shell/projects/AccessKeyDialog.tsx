@@ -20,6 +20,7 @@ function AccessKeyDialogShown({ shown, onClose }: AccessKeyDialogProps) {
       id="dlg-access-key"
       open={shown !== null}
       onClose={onClose}
+      icon="sump"
       title={`New access key for ${shown?.label ?? ""}`}
     >
       <p className="dlg-intro" role="alert">

@@ -199,6 +199,7 @@ function EventFormDialogShown(props: EventFormDialogProps) {
       id="dlg-event-form"
       open={open}
       onClose={onClose}
+      icon="create-event"
       title={<span id="event-form-title">{editing ? "Edit Event" : "Create Event"}</span>}
     >
       <p className="dlg-intro muted">

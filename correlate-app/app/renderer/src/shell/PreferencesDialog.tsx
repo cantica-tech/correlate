@@ -117,7 +117,7 @@ function PreferencesDialogShown(props: PreferencesDialogProps) {
   };
 
   return (
-    <Dialog id="dlg-preferences" open={open} onClose={close} title={null}>
+    <Dialog id="dlg-preferences" open={open} onClose={close} icon={null} title={null}>
       <div className="mac-settings">
         <nav className="mac-settings-sidebar">
           <span className="mac-settings-sidebar-label">
