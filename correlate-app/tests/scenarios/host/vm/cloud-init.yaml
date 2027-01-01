@@ -1,0 +1,12 @@
+#cloud-config
+# scn-vm: Ubuntu with Docker and its Compose plugin (a Sump install runs
+# `docker compose`), the `ubuntu` user able to run them without sudo (as the
+# Sump's SSH data streams, log-sump and a Sump install need).
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - python3
+runcmd:
+  - usermod -aG docker ubuntu
+  - systemctl enable --now docker

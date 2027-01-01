@@ -2,7 +2,8 @@
 
 Product code lives only in `app/` and `server/`, never at the repository root
 or in another top-level folder, and `app/`, `server/` and `server/plugins/`
-exist. Prints the offending paths and exits 1 otherwise.
+exist. The top-level `tests/` holds tests, which are not product code. Prints
+the offending paths and exits 1 otherwise.
 
 Usage: python scripts/check_layout.py [repository root]
 (default: this script's parent folder). Standard library only.
@@ -22,6 +23,10 @@ CODE_ROOTS = {"app", "server"}
 #: Folders that must exist, relative to the repository root.
 REQUIRED_DIRS = ("app", "server", "server/plugins")
 
+#: Top-level folders of tests across both parts (the live scenarios): tests are
+#: not product code. Only at the top: a `tests` folder elsewhere is searched.
+TEST_ROOTS = {"tests"}
+
 #: Folders never searched: dependencies, environments, tool output and this
 #: script's own folder.
 SKIPPED_DIRS = {"node_modules", ".venv", ".git", "scripts", "__pycache__"}
@@ -31,7 +36,7 @@ def misplaced_sources(root: Path) -> list[Path]:
     """Return the product-code files outside `app/` and `server/`, relative to `root`."""
     found: list[Path] = []
     for entry in sorted(root.iterdir()):
-        if entry.name in CODE_ROOTS or entry.name in SKIPPED_DIRS:
+        if entry.name in CODE_ROOTS | TEST_ROOTS | SKIPPED_DIRS:
             continue
         candidates = [entry] if entry.is_file() else entry.rglob("*")
         for path in candidates:

@@ -1,0 +1,29 @@
+# Filebeat reading the Docker log of the container named $FB_TARGET and
+# writing each event's message to /shared/fb (the host's shared folder,
+# mounted into the VM), where the host's `scn-tail` prints it.
+filebeat.autodiscover:
+  providers:
+    - type: docker
+      templates:
+        - condition:
+            equals:
+              docker.container.name: ${FB_TARGET}
+          config:
+            - type: filestream
+              id: scn-${data.docker.container.id}
+              prospector.scanner.symlinks: true
+              parsers:
+                - container: ~
+              paths:
+                - /var/lib/docker/containers/${data.docker.container.id}/*-json.log
+
+output.file:
+  path: /shared/fb
+  filename: loggingalot
+  # One file for the whole run: the host's tail follows the first file it sees.
+  rotate_on_startup: false
+  codec.format:
+    string: '%{[message]}'
+
+logging.level: warning
+logging.to_stderr: true

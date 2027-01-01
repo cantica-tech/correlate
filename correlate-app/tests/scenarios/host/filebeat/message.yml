@@ -1,0 +1,25 @@
+# Filebeat reading the Docker log of the container named $FB_TARGET and
+# printing only each event's message: its stdout is the loggingalot lines
+# themselves, relayed.
+filebeat.autodiscover:
+  providers:
+    - type: docker
+      templates:
+        - condition:
+            equals:
+              docker.container.name: ${FB_TARGET}
+          config:
+            - type: filestream
+              id: scn-${data.docker.container.id}
+              prospector.scanner.symlinks: true
+              parsers:
+                - container: ~
+              paths:
+                - /var/lib/docker/containers/${data.docker.container.id}/*-json.log
+
+output.console:
+  codec.format:
+    string: '%{[message]}'
+
+logging.level: warning
+logging.to_stderr: true

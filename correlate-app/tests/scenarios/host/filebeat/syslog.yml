@@ -1,0 +1,17 @@
+# Filebeat taking syslog (RFC 5424) over TCP on port 5514 -- Docker's syslog
+# log driver in the VM sends loggingalot's lines there -- and printing each
+# message alone.
+filebeat.inputs:
+  - type: tcp
+    id: scn-syslog
+    host: "0.0.0.0:5514"
+    processors:
+      - syslog:
+          field: message
+
+output.console:
+  codec.format:
+    string: '%{[message]}'
+
+logging.level: warning
+logging.to_stderr: true
