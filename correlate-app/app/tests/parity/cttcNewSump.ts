@@ -3,7 +3,7 @@
  * cttc's `#dlg-gateway-setup` markup (`index.html:667-729` at d8a444b) as
  * cttc's code leaves it on opening (the registry and tarball rows hidden,
  * the paste box disabled, no error, no wait), with correlate-app's labels:
- * New Sump, the app's own key as the first key choice (where cttc kept the
+ * Add Log Sump, the app's own key as the first key choice (where cttc kept the
  * current key), and its image choices' wording; and the app's Log Sump
  * choice first, shared by default (REQ-000121-sJpO9KMY), drawn as cttc draws
  * its key and image choices, with its Keep on this host check
@@ -19,7 +19,7 @@ export const OWN_KEY =
 /** cttc's dialog, open, nothing filled in. */
 export function cttcNewSumpDialog(): string {
   return `<dialog id="dlg-gateway-setup">
-    <h2 id="gw-title">New Sump</h2>
+    <h2 id="gw-title">Add Log Sump</h2>
     <p id="gw-intro" class="dlg-intro muted">
       Run a Sump on a separate Docker-enabled host over ssh -- it collects that host's containers and is reached through its own SSH forward.
     </p>
