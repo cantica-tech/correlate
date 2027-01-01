@@ -5,10 +5,10 @@
  * `sump:uninstall` (REQ-000015-sJpO9KMY), and `sump:audit`
  * (REQ-000017-sJpO9KMY); `sump:identityKey` (the app's own public key, for a
  * host's `authorized_keys`) and `sump:chooseFile` (an SSH key or an image
- * file, by the system's dialog) for the New Sump dialog (REQ-000058-sJpO9KMY).
+ * file, by the system's dialog) for the Add Log Sump dialog (REQ-000058-sJpO9KMY).
  * Either provisioning call may name a template (`template`), set up on the
  * new Sump once it is added (REQ-000114-sJpO9KMY). `sump:join` joins the
- * host's running shared Sump that New Log Sump… found (FR-000368-sJpO9KMY),
+ * host's running shared Sump that Add Log Sump… found (FR-000368-sJpO9KMY),
  * or, with `accessKey`, a private Sump (FR-000377-sJpO9KMY); `sump:freePorts`
  * answers the next free ports on a host for a private Sump (FR-000375).
  * Each answers with a result object and never throws; the calling window is
@@ -46,7 +46,7 @@ const ACCESS_KEY_MAX = 256;
 /** The most an SSH key file may hold. */
 const KEY_FILE_MAX = 64 * 1024;
 
-/** What the New Sump dialog's file choosers ask the system's dialog for. */
+/** What the Add Log Sump dialog's file choosers ask the system's dialog for. */
 export type FileKind = "key" | "image";
 
 /**
@@ -69,7 +69,7 @@ export interface ProvisionIpcExtras {
   projects?: SumpProjects;
   /**
    * Sets a template up on a Sump just added, in the background
-   * (REQ-000114-sJpO9KMY): when New Log Sump… sends `template`.
+   * (REQ-000114-sJpO9KMY): when Add Log Sump… sends `template`.
    */
   applyTemplate?: (sumpId: string, templateId: string) => Promise<void>;
   /**

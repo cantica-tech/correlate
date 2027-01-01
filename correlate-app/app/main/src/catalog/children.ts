@@ -37,7 +37,7 @@ import type { Lifecycle } from "./lifecycle.js";
 export interface Child {
   /** `ch-<12 hex>`. */
   id: string;
-  /** The parent's data stream it collects, `ssh:<user>@<host>:<port>`. */
+  /** The parent's data source it collects, `ssh:<user>@<host>:<port>`. */
   stream: string;
   host: string;
   ssh_user: string;
@@ -113,7 +113,7 @@ export type ShownChildState =
 export interface ShownChild {
   state: ShownChildState;
   reason: string;
-  /** The parent's data stream it collects, when the parent listed it. */
+  /** The parent's data source it collects, when the parent listed it. */
   stream?: string;
   /** Its version, as the parent reports it. */
   version?: string | null;
@@ -123,7 +123,7 @@ export interface ShownChild {
   replication?: ChildReplication;
   /** While busy (shown `uninstalling`): what its parent is doing, "being upgraded" (FR-000338-sJpO9KMY). */
   busy?: string;
-  /** The host it runs on, as the catalog has it (FR-000339-sJpO9KMY: named in Keep Running on Its Own…). */
+  /** The host it runs on, as the catalog has it (FR-000339-sJpO9KMY: named in Remove Sub-Sump…). */
   host?: string;
 }
 

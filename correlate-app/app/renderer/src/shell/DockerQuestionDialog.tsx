@@ -10,7 +10,7 @@ import type { DockerChoice } from "./bridge.js";
 import { DOCKER_HELP } from "./PreferencesDialog.js";
 
 /**
- * Whether the first start's answer opens New Log Sump… (FR-000384-sJpO9KMY):
+ * Whether the first start's answer opens Add Log Sump… (FR-000384-sJpO9KMY):
  * only "Never Use Docker Here", kept, while no Sump is known; then a Log Sump
  * is installed on a host over SSH, and the dialog can be cancelled.
  */

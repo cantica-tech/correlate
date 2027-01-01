@@ -26,20 +26,20 @@
  *
  * Hierarchical Sumps, phase 3 (FR-000338 to FR-000341-sJpO9KMY): a
  * sub-Sump's Upgrade… (enabled only while it needs upgrading and its parent answers)
- * and Keep Running on Its Own…; Delete Log Sump… and Delete Project… on a
+ * and Remove Sub-Sump…; Remove Log Sump… and Delete Project… on a
  * parent list each sub-Sump with "Uninstall it too" (chosen) or "Keep it
  * running on its own"; an unreachable parent is only taken out, its
  * sub-Sumps then shown in an Orphaned Sub-Sumps group with Reconnect… and
  * Remove from Project…, confirmed (FR-000388-sJpO9KMY).
  *
  * A shared Sump (FEAT-000097, FR-000369 and FR-000370-sJpO9KMY): its menu
- * asks the Sump who use it; while others do, Leave Log Sump… is offered and
- * Delete Log Sump… disabled, saying how many. Edit… changes
+ * asks the Sump who use it; while others do, Remove Log Sump… is offered and
+ * Remove Log Sump… disabled, saying how many. Edit… changes
  * only this app: the Sump's name and its SSH key.
  *
  * A kept Sump (br-SUMP-000016-sJpO9KMY, FR-000413 and FR-000414-sJpO9KMY):
- * Delete Log Sump… and Delete Project… only take it out of the project; its
- * deployer has Keep on Host / Don't Keep on Host and Remove from Host…, the
+ * Remove Log Sump… and Delete Project… only take it out of the project; its
+ * deployer has Keep on Host / Don't Keep on Host and Remove Log Sump…, the
  * latter once no one else uses it.
  */
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -64,6 +64,7 @@ import type {
   WorkspaceView,
 } from "../bridge.js";
 import { AccessKeyDialog } from "./AccessKeyDialog.js";
+import { type EditedSump, EditSumpDialog, type SumpSetting } from "./EditSumpDialog.js";
 import { explorerRow, treeOf, useExplorer } from "./Explorer.js";
 import { NameEditor } from "./NameEditor.js";
 import { fileIcon } from "./nodeIcons.js";
@@ -101,12 +102,6 @@ export function upgradeWhyNot(sump: PanelSumpView, shared: SumpUsers | undefined
   return null;
 }
 
-/** Why Delete Log Sump… is disabled while others use the Sump (FR-000370-sJpO9KMY). */
-export function othersUseIt(label: string, others: number): string {
-  const who = others === 1 ? "1 other user uses" : `${others} other users use`;
-  return `${who} ${label}: only its last user deletes it. Leave Log Sump… takes it out of your project.`;
-}
-
 /**
  * A kept Sump's line for its menu and confirmations (br-SUMP-000016-sJpO9KMY):
  * who keeps it on its host, or null when it is not kept.
@@ -127,24 +122,25 @@ export interface ProjectsAreaProps {
   say: (text: string) => void;
   onPreferences: () => void;
   /**
-   * New Log Sump…: the New Sump dialog, for the selected project; `join`:
+   * Add Log Sump…: the Add Log Sump dialog, for the selected project; `join`:
    * Join Log Sump…, joining a private Sump with its access key (FR-000377-sJpO9KMY).
    */
   onNewSump: (mode?: "join") => void;
+  /** A Sump was renamed or given another key from its settings. */
+  onSumpChanged?: () => void;
   /** A node's action that opens a dialog, run on its Sump by the window showing the live view. */
   onNode?: (action: NodeAction, target: SidebarTarget) => void;
   /**
-   * The first start's New Log Sump… (FR-000384-sJpO9KMY), asked each time
+   * The first start's Add Log Sump… (FR-000384-sJpO9KMY), asked each time
    * this number grows: with no project selected a new one is named first, as
    * "Create a new project" does, so that the Sump has a project to join;
-   * then New Log Sump… opens. Cancelling the name opens nothing.
+   * then Add Log Sump… opens. Cancelling the name opens nothing.
    */
   firstSump?: number;
 }
 
 /** The node actions run by the window showing the live view. */
 export type NodeAction =
-  | "edit-sump"
   | "capture-metrics"
   | "take-snapshot"
   | "create-event"
@@ -173,7 +169,7 @@ type Tool = (typeof TOOLS)[number]["id"];
 
 /** What is being named: a new project, or a project renamed. */
 type Naming =
-  /** `andSump`: New Log Sump… opens once the project is created (FR-000384-sJpO9KMY). */
+  /** `andSump`: Add Log Sump… opens once the project is created (FR-000384-sJpO9KMY). */
   | { kind: "new"; andSump?: boolean }
   | { kind: "rename"; id: string }
   /** An archive whose name is taken or refused: named again before anything is written. */
@@ -204,6 +200,17 @@ interface Confirming {
   kind?: "danger" | "primary";
   /** Upgrade…'s image choice: the registry's, or a local image file (REQ-000130-sJpO9KMY). */
   image?: boolean;
+  /**
+   * The ways it can be done, the least destructive first and chosen
+   * (FR-000444-sJpO9KMY); the steps, button and `run` are then the chosen way's.
+   */
+  ways?: Way[];
+}
+
+/** One way to remove a Sump: what it is called, and its own confirmation. */
+interface Way {
+  label: string;
+  plan: Confirming;
 }
 
 /**
@@ -260,7 +267,7 @@ function sumpMark(s: PanelSumpView): { mark?: string; state?: string; tip?: stri
     s.recording ? "recording" : null,
     s.problem,
     s.elsewhere
-      ? "set up in the other correlate app: Reconnect… to use it here, or Remove from This App… to hide it"
+      ? "set up in the other correlate app: Reconnect… to use it here, or Remove Log Sump… to hide it"
       : s.state === "needs-reconnect"
         ? "needs reconnecting"
         : null,
@@ -673,6 +680,7 @@ export function ProjectsArea({
   say,
   onPreferences,
   onNewSump,
+  onSumpChanged,
   onNode,
   firstSump = 0,
 }: ProjectsAreaProps) {
@@ -688,7 +696,7 @@ export function ProjectsArea({
   /** Each Sump's log follow, as asked when its menu opens (FR-000381-sJpO9KMY). */
   const [logStates, setLogStates] = useState<Record<string, SumpLogState>>({});
   /**
-   * Whether each data stream is closed, as its Sump answered when the
+   * Whether each data source is closed, as its Sump answered when the
    * stream's menu last opened (FR-000374-sJpO9KMY); keyed `<sump> <stream>`.
    */
   const [closed, setClosed] = useState<Record<string, boolean>>({});
@@ -700,12 +708,18 @@ export function ProjectsArea({
   const [failedSteps, setFailedSteps] = useState<FailedSteps | null>(null);
   /** What the open confirmation has chosen for each sub-Sump it lists (FR-000340-sJpO9KMY). */
   const [choices, setChoices] = useState<Record<string, ChildChoice>>({});
+  /** Which of the confirmation's ways is chosen (FR-000444-sJpO9KMY). */
+  const [way, setWay] = useState(0);
+  /** What the confirmation shows and runs: the chosen way's, or its own. */
+  const asked = confirming?.ways?.[way]?.plan ?? confirming;
+  /** The Sump or sub-Sump whose settings are open (FR-000445-sJpO9KMY). */
+  const [settings, setSettings] = useState<{ project: string; edited: EditedSump } | null>(null);
   const [conflicts, setConflicts] = useState<{ id: string; name: string }[]>([]);
   /** Reconnect…'s imported Sump (REQ-000087-sJpO9KMY). */
   const [reconnecting, setReconnecting] = useState<PanelSumpView | null>(null);
   /** Save as Template…'s Sump (REQ-000113-sJpO9KMY). */
   const [templating, setTemplating] = useState<{ id: string; label: string } | null>(null);
-  /** Use This Sump…'s Sump, answering as another one (br-PROJ-000008-sJpO9KMY). */
+  /** Review the Change…'s Sump, answering as another one (br-PROJ-000008-sJpO9KMY). */
   const [using, setUsing] = useState<{ id: string; label: string } | null>(null);
   /** Export Project…: the files the project lists that are gone, before going on. */
   const [exportMissing, setExportMissing] = useState<{
@@ -864,7 +878,7 @@ export function ProjectsArea({
   );
 
   /** Select a row: its project becomes the selected one, a Sump row its Sump. */
-  /** A project's tab opened (or activated), so what follows acts in it (New Log Sump…). */
+  /** A project's tab opened (or activated), so what follows acts in it (Add Log Sump…). */
   const openProjectTab = useCallback(
     async (id: string) => {
       setSelectedRow(`p:${id}`);
@@ -1051,7 +1065,9 @@ export function ProjectsArea({
   };
   /** Open a confirmation; its sub-Sumps start with "Uninstall it too" chosen (FR-000340-sJpO9KMY). */
   const confirm = (c: Confirming) => {
-    setChoices(Object.fromEntries((c.children ?? []).map((x) => [x.id, "uninstall" as const])));
+    const children = [c, ...(c.ways ?? []).map((w) => w.plan)].flatMap((p) => p.children ?? []);
+    setChoices(Object.fromEntries(children.map((x) => [x.id, "uninstall" as const])));
+    setWay(0);
     setImageFile(null);
     setConfirming(c);
   };
@@ -1191,24 +1207,26 @@ export function ProjectsArea({
     });
   };
   /**
-   * Leave Log Sump… (FR-000369-sJpO9KMY): after a confirmation, the Sump
-   * removes this user and the streams they made, then it leaves the project;
-   * it keeps running for its other users.
+   * Stop using a Sump others use (FR-000369-sJpO9KMY): the Sump removes this
+   * user and the data sources they made, then it leaves the project; it keeps
+   * running for its other users.
    */
-  const askLeaveSump = (panel: PanelView, sump: PanelSumpView) => {
-    if (!writable) return say(why);
+  const leavePlan = (
+    panel: PanelView,
+    sump: PanelSumpView,
+    shared: SumpUsers | undefined,
+  ): Confirming => {
     const back = `s:${panel.id}:${sump.id}`;
-    const shared = sharing[sump.id];
     const others = shared?.ok ? Math.max(shared.users - 1, 1) : undefined;
-    confirm({
-      title: `Leave ${sump.label}?`,
+    return {
+      title: `Remove ${sump.label}?`,
       steps: [
         ...(sump.recording ? [abandonLine(sump.label)] : []),
-        `The data streams you made on ${sump.label} are removed, with your keys on it; you can no longer log in to it.`,
-        `${sump.label} keeps running for ${others === undefined ? "its other users" : `its ${others} other user${others === 1 ? "" : "s"}`}: their streams and records stay.${shared?.ok && shared.owner ? ` If you own it, the user who joined earliest owns it next.` : ""}`,
+        `The data sources you added to ${sump.label} are removed, with your keys on it; you can no longer log in to it.`,
+        `${sump.label} keeps running for ${others === undefined ? "its other users" : `its ${others} other user${others === 1 ? "" : "s"}`}: their data sources and records stay.${shared?.ok && shared.owner ? ` If you own it, the user who joined earliest owns it next.` : ""}`,
         `${sump.label} leaves ${panel.name}.`,
       ],
-      button: `Leave ${sump.label}`,
+      button: `Stop Using ${sump.label}`,
       run: async () => {
         if (!store?.leaveSump) return say("Leaving a Sump is not available here.");
         say(`Leaving ${sump.label}…`);
@@ -1218,7 +1236,7 @@ export function ProjectsArea({
         focusRow(answer.ok ? `p:${panel.id}/sumps` : back);
       },
       back,
-    });
+    };
   };
   /**
    * Replace Access Key… (FR-000376-sJpO9KMY): its owner, after a
@@ -1252,35 +1270,48 @@ export function ProjectsArea({
     });
   };
   /**
-   * Delete Log Sump… on a kept Sump (FR-000413-sJpO9KMY): after a
-   * confirmation it only leaves the project, with its sub-Sumps; it keeps
-   * running on its host and stays among the Sumps in no project.
+   * Take a Sump out of the project and leave it running (FR-000413,
+   * FR-000444-sJpO9KMY): a kept one, or one only this user uses. Its
+   * sub-Sumps leave with it; it stays among the Sumps in no project.
    */
-  const askDetachKept = (panel: PanelView, sump: PanelSumpView, kept: string) => {
+  const takeOutPlan = (
+    panel: PanelView,
+    sump: PanelSumpView,
+    kept: string | null,
+    others: number,
+  ): Confirming => {
     const back = `s:${panel.id}:${sump.id}`;
     const children = childrenOf(panel, sump);
-    confirm({
-      title: `Delete ${sump.label}?`,
+    return {
+      title: `Remove ${sump.label}?`,
       steps: [
         ...(sump.recording ? [abandonLine(sump.label)] : []),
-        `${sump.label} is kept on its host by ${kept}: it keeps running there, and nothing is uninstalled.`,
+        kept
+          ? `${sump.label} is kept on its host by ${kept}: it keeps running there, and nothing is uninstalled.`
+          : `${sump.label} keeps running and collecting on its host: nothing is uninstalled, and you stay its user.`,
         ...(children.length > 0
           ? [
               `Its sub-Sumps leave with it, and keep running: ${children.map((c) => c.label).join(", ")}.`,
             ]
           : []),
         `${sump.label} leaves ${panel.name}; the status bar's Sump switcher still lists it, to add it to a project again.`,
+        ...(kept === "you" && others > 0
+          ? [
+              `${others === 1 ? "1 other user still uses" : `${others} other users still use`} it: you can uninstall it once no one else does.`,
+            ]
+          : []),
       ],
-      button: `Delete ${sump.label}`,
+      button: `Take ${sump.label} Out`,
+      kind: "primary",
       run: async () => {
-        if (!store?.deleteSump) return say("Deleting a Sump is not available here.");
-        const answer = await store.deleteSump(sump.id);
+        if (!store?.deleteSump) return say("Removing a Sump is not available here.");
+        const answer = await store.deleteSump(sump.id, { leaveRunning: true });
         setView(answer.view);
         if (answer.message) say(answer.message);
         focusRow(answer.ok ? `p:${panel.id}/sumps` : back);
       },
       back,
-    });
+    };
   };
 
   /**
@@ -1293,8 +1324,8 @@ export function ProjectsArea({
     if (!answer.ok) return say(`Could not change ${sump.label}: ${answer.message ?? "it failed"}`);
     say(
       kept
-        ? `${sump.label} is kept on its host until you remove it with Remove from Host…`
-        : `${sump.label} is no longer kept on its host: its last user's Delete uninstalls it`,
+        ? `${sump.label} is kept on its host until you uninstall it with Remove Log Sump…`
+        : `${sump.label} is no longer kept on its host: its last user may uninstall it`,
     );
     if (store.sumpUsers)
       void store
@@ -1303,27 +1334,27 @@ export function ProjectsArea({
   };
 
   /**
-   * Remove from This App… (REQ-000139-sJpO9KMY): a Sump the other app set up
+   * Hide it in this app only (REQ-000139-sJpO9KMY): a Sump the other app set up
    * is no longer shown here, the shared projects left as they are, so it
    * works while the other app has them.
    */
-  const askHideSump = (panel: PanelView, sump: PanelSumpView) =>
-    confirm({
-      title: `Remove ${sump.label} from this app?`,
-      steps: [
-        `${sump.label} is no longer shown in ${panel.name} here. The other correlate app keeps it, and nothing is uninstalled from its host.`,
-        "Show Removed Log Sumps, in the menu of Log Sumps, brings it back.",
-      ],
-      button: `Remove ${sump.label}`,
-      run: async () => {
-        if (!store?.hideSump) return say("Removing a Sump is not available here.");
-        const answer = await store.hideSump(sump.id);
-        setView(answer.view);
-        if (answer.message) say(answer.message);
-        focusRow(answer.ok ? `p:${panel.id}/sumps` : `s:${panel.id}:${sump.id}`);
-      },
-      back: `s:${panel.id}:${sump.id}`,
-    });
+  const hidePlan = (panel: PanelView, sump: PanelSumpView): Confirming => ({
+    title: `Remove ${sump.label}?`,
+    steps: [
+      `${sump.label} is no longer shown in ${panel.name} here. The other correlate app keeps it, and nothing is uninstalled from its host.`,
+      "Show Removed Log Sumps, in the menu of Log Sumps, brings it back.",
+    ],
+    button: `Hide ${sump.label}`,
+    kind: "primary",
+    run: async () => {
+      if (!store?.hideSump) return say("Removing a Sump is not available here.");
+      const answer = await store.hideSump(sump.id);
+      setView(answer.view);
+      if (answer.message) say(answer.message);
+      focusRow(answer.ok ? `p:${panel.id}/sumps` : `s:${panel.id}:${sump.id}`);
+    },
+    back: `s:${panel.id}:${sump.id}`,
+  });
   /** Show Removed Log Sumps (REQ-000139-sJpO9KMY): a project's, back in its tree. */
   const showSumps = async (id: string) => {
     if (!store?.showSumps) return say("Showing removed Sumps is not available here.");
@@ -1334,35 +1365,77 @@ export function ProjectsArea({
   };
 
   /**
-   * Delete Log Sump…: its recording saved, then uninstalled, then out of the
-   * project. A parent's sub-Sumps first, each uninstalled or kept running on
-   * its own, as chosen (FR-000340-sJpO9KMY); a Sump that does not answer only
-   * leaves, a parent's sub-Sumps staying as orphaned (FR-000341-sJpO9KMY).
+   * Remove Log Sump… (FR-000444-sJpO9KMY): what can be done with it now, the
+   * least destructive first and chosen; asked of the user when there are
+   * several ways, confirmed alone otherwise.
    */
-  const askDeleteSump = (panel: PanelView, sump: PanelSumpView, removeKept = false) => {
-    if (!writable) return sump.elsewhere ? askHideSump(panel, sump) : say(why);
-    const shared = sharing[sump.id];
-    const kept = keptBy(shared);
-    // A kept Sump only leaves the project (FR-000413-sJpO9KMY), whoever deletes it.
-    if (kept && !removeKept && sump.live !== "unreachable" && sump.state !== "needs-reconnect")
-      return askDetachKept(panel, sump, kept);
-    if (shared?.ok && !shared.alone)
-      return say(othersUseIt(sump.label, Math.max(shared.users - 1, 1)));
+  const askRemoveSump = async (panel: PanelView, sump: PanelSumpView) => {
+    if (!writable && !sump.elsewhere) return say(why);
     if (sump.state === "uninstalling") return say(`${sump.label} is already being uninstalled.`);
+    const connected = sump.state === "active" && !lost(sump);
+    // Who use it, asked now when its menu has not yet (FR-000370-sJpO9KMY).
+    let shared = sharing[sump.id];
+    if (connected && shared === undefined && store?.sumpUsers) {
+      const users = await store.sumpUsers(sump.id);
+      shared = users;
+      setSharing((all) => ({ ...all, [sump.id]: users }));
+    }
+    const kept = keptBy(shared);
+    const others = shared?.ok && !shared.alone ? Math.max(shared.users - 1, 1) : 0;
+    const ways: Way[] = [];
+    if (sump.elsewhere)
+      ways.push({ label: "Hide it in this app only", plan: hidePlan(panel, sump) });
+    if (!connected) {
+      if (writable)
+        ways.push({
+          label: `Take it out of ${panel.name}, in the other correlate app too`,
+          plan: uninstallPlan(panel, sump),
+        });
+    } else {
+      if (kept || others === 0)
+        ways.push({
+          label: `Take it out of ${panel.name} and leave it running`,
+          plan: takeOutPlan(panel, sump, kept, others),
+        });
+      // Its deployer does not leave a kept Sump (br-SUMP-000016-sJpO9KMY).
+      if (others > 0 && kept !== "you")
+        ways.push({
+          label: "Stop using it; it keeps running for its other users",
+          plan: leavePlan(panel, sump, shared),
+        });
+      if (others === 0 && (!kept || kept === "you"))
+        ways.push({
+          label: "Uninstall it from its host, with everything it collected",
+          plan: uninstallPlan(panel, sump, kept === "you"),
+        });
+    }
+    const [only] = ways;
+    if (!only) return say(why);
+    confirm(ways.length === 1 ? only.plan : { ...only.plan, ways });
+  };
+
+  /**
+   * A Sump uninstalled, then out of the project: a parent's sub-Sumps first,
+   * each uninstalled or kept running on its own, as chosen
+   * (FR-000340-sJpO9KMY). One that does not answer only leaves, a parent's
+   * sub-Sumps staying as orphaned (FR-000341-sJpO9KMY); so does one never
+   * connected here. `removeKept`: a kept one, by its deployer.
+   */
+  const uninstallPlan = (panel: PanelView, sump: PanelSumpView, removeKept = false): Confirming => {
     const imported = sump.state === "needs-reconnect";
     const children = childrenOf(panel, sump);
     const back = `s:${panel.id}:${sump.id}`;
     // Any Sump that does not answer is only taken out (FR-000341-sJpO9KMY).
     if (!imported && sump.live === "unreachable") {
       const names = children.map((c) => c.label).join(", ");
-      return confirm({
+      return {
         title: `Remove ${sump.label} from ${panel.name}?`,
         steps: [
           ...(sump.recording ? [abandonLine(sump.label)] : []),
           `${sump.label} does not answer, so it only leaves ${panel.name}: nothing is uninstalled on its host.`,
           ...(children.length > 0
             ? [
-                `Its sub-Sumps stay in ${panel.name} as orphaned sub-Sumps: ${names}. Each keeps running on its host; Reconnect… adds it back as an ordinary Sump, and Remove from Project… takes it out.`,
+                `Its sub-Sumps stay in ${panel.name} as orphaned sub-Sumps: ${names}. Each keeps running on its host; Reconnect… adds it back as an ordinary Sump, and Remove Sub-Sump… takes it out.`,
               ]
             : []),
         ],
@@ -1375,13 +1448,14 @@ export function ProjectsArea({
           focusRow(answer.ok ? `p:${panel.id}/sumps` : back);
         },
         back,
-      });
+      };
     }
     const { choosable, out } = imported
       ? { choosable: children, out: [] }
       : splitChildren(panel, sump);
-    confirm({
-      title: removeKept ? `Remove ${sump.label} from Its Host?` : `Delete ${sump.label}?`,
+    const only = imported || sump.elsewhere;
+    return {
+      title: `Remove ${sump.label}?`,
       steps: sump.elsewhere
         ? [
             `${sump.label} was set up in the other correlate app, which shares these projects, and is not connected here, so nothing is uninstalled from its host.`,
@@ -1406,11 +1480,11 @@ export function ProjectsArea({
               `${sump.label} is uninstalled from its host: its containers, image and data (users, keys, stored records) are removed${children.length > 0 ? ", only once every sub-Sump is done" : ""}.`,
               `${sump.label} leaves ${panel.name}.`,
             ],
-      button: removeKept ? `Remove ${sump.label}` : `Delete ${sump.label}`,
+      button: `${only ? "Remove" : "Uninstall"} ${sump.label}`,
       run: async (chosen) => {
-        if (!store?.deleteSump) return say("Deleting a Sump is not available here.");
+        if (!store?.deleteSump) return say("Removing a Sump is not available here.");
         if (!imported) say(`Uninstalling ${sump.label}…`);
-        // Remove from Host… of a kept Sump, by its deployer (FR-000414-sJpO9KMY).
+        // A kept Sump, uninstalled by its deployer (FR-000414-sJpO9KMY).
         const how = removeKept ? { removeKept: true } : {};
         const answer =
           !imported && children.length > 0
@@ -1433,7 +1507,7 @@ export function ProjectsArea({
       },
       back,
       ...(!imported && choosable.length > 0 ? { children: choosable } : {}),
-    });
+    };
   };
   /**
    * Upgrade… a sub-Sump (FR-000338, FR-000386-sJpO9KMY): after a confirmation, its parent
@@ -1451,7 +1525,7 @@ export function ProjectsArea({
       help: "upgrade",
       steps: [
         `${sump.label} is recreated on its host with this app's version${sump.version ? `, from ${sump.version}` : ""}; it stops for a moment.`,
-        `Its records, data streams, events and settings are kept.`,
+        `Its records, data sources, events and settings are kept.`,
         `Its sub-Sumps then show "needs upgrading", each upgraded by its own Upgrade….`,
         `If the new ${sump.label} does not start, it is put back as it was.`,
       ],
@@ -1498,26 +1572,25 @@ export function ProjectsArea({
     });
   };
   /**
-   * Keep Running on Its Own… (FR-000339-sJpO9KMY): a confirmation naming the
+   * A sub-Sump left running on its own (FR-000339-sJpO9KMY): a confirmation naming the
    * sub-Sump, its host and what follows; then its parent detaches it, and it
    * leaves the project, or stays with the parent's reason. Once detached,
    * the Reconnect… dialog opens on where it runs, to add it back as an
    * ordinary Sump; cancelled, it is no longer in the app.
    */
-  const askDetachChild = (panel: PanelView, child: PanelSumpView) => {
-    if (!writable) return say(why);
+  const detachPlan = (panel: PanelView, child: PanelSumpView): Confirming => {
     const parent = panel.sumps.find((s) => s.id === child.parent)?.label ?? "its parent";
     const host = child.host ?? "its host";
-    confirm({
-      title: `Keep ${child.label} running on its own?`,
+    return {
+      title: `Remove ${child.label}?`,
       help: "sub-sump",
       steps: [
         `${child.label} keeps running on ${host}, owned by you.`,
-        `It is no longer fed into ${parent}: ${parent} collects the stream itself again.`,
+        `It is no longer fed into ${parent}: ${parent} collects that host itself again.`,
         `${child.label} leaves ${panel.name}.`,
         `Then the Reconnect… dialog opens, to add it back to ${panel.name} as an ordinary Sump; if you cancel it, ${child.label} is no longer in the app.`,
       ],
-      button: `Keep ${child.label} running`,
+      button: `Leave ${child.label} Running`,
       kind: "primary",
       run: async () => {
         if (!store?.detachChild) return say("Detaching a sub-Sump is not available here.");
@@ -1545,10 +1618,10 @@ export function ProjectsArea({
           });
       },
       back: childRow(panel, child),
-    });
+    };
   };
   /**
-   * Remove from Project… on an orphaned sub-Sump (FR-000341-sJpO9KMY): it only
+   * Remove Sub-Sump… on an orphaned sub-Sump (FR-000341-sJpO9KMY): it only
    * leaves; it keeps running on its host. Confirmed first (FR-000388-sJpO9KMY).
    */
   const removeOrphan = (panel: PanelView, orphan: PanelSumpView) => {
@@ -1591,18 +1664,16 @@ export function ProjectsArea({
     });
   };
   /**
-   * Delete Sub-Sump… (FR-000322-sJpO9KMY): after a confirmation, the node is
+   * A sub-Sump uninstalled (FR-000322-sJpO9KMY): after a confirmation, the node is
    * marked uninstalling and its parent asked to uninstall it; it leaves the
    * project once the parent says it is gone, and stays, with the step and
    * whether its container remains, otherwise.
    */
-  const askDeleteChild = (panel: PanelView, child: PanelSumpView) => {
-    if (!writable) return say(why);
-    if (child.state === "uninstalling") return say(`${child.label} is already being uninstalled.`);
+  const uninstallChildPlan = (panel: PanelView, child: PanelSumpView): Confirming => {
     const parent = panel.sumps.find((s) => s.id === child.parent)?.label ?? "its parent";
     const imported = child.state === "needs-reconnect";
-    setConfirming({
-      title: `Delete ${child.label}?`,
+    return {
+      title: `Remove ${child.label}?`,
       help: "sub-sump",
       steps: imported
         ? [
@@ -1611,12 +1682,12 @@ export function ProjectsArea({
           ]
         : [
             `${parent} uninstalls ${child.label} from its host: its container, image and data are removed, and its folder deleted.`,
-            `${parent} collects the stream itself again.`,
+            `${parent} collects that host itself again.`,
             `${child.label} leaves ${panel.name}.`,
           ],
-      button: `Delete ${child.label}`,
+      button: `${imported ? "Remove" : "Uninstall"} ${child.label}`,
       run: async () => {
-        if (!store?.deleteSump) return say("Deleting a sub-Sump is not available here.");
+        if (!store?.deleteSump) return say("Removing a sub-Sump is not available here.");
         if (!imported) say(`Asking ${parent} to uninstall ${child.label}…`);
         const answer = await store.deleteSump(child.id);
         setView(answer.view);
@@ -1624,6 +1695,27 @@ export function ProjectsArea({
         focusRow(answer.ok ? `s:${panel.id}:${child.parent ?? ""}` : childRow(panel, child));
       },
       back: childRow(panel, child),
+    };
+  };
+  /**
+   * Remove Sub-Sump… (FR-000444-sJpO9KMY): left running on its own, chosen
+   * first, or uninstalled; only taken out when it was never connected here,
+   * and only uninstalled when its parent, which lets it go, does not answer.
+   */
+  const askRemoveChild = (panel: PanelView, child: PanelSumpView) => {
+    if (!writable) return say(why);
+    if (child.state === "uninstalling") return say(`${child.label} is already being uninstalled.`);
+    const uninstalled = uninstallChildPlan(panel, child);
+    const parent = panel.sumps.find((s) => s.id === child.parent);
+    const answers = parent?.live === "active" && !parent.problem;
+    if (child.state === "needs-reconnect" || !answers) return confirm(uninstalled);
+    const detached = detachPlan(panel, child);
+    confirm({
+      ...detached,
+      ways: [
+        { label: "Leave it running on its own", plan: detached },
+        { label: "Uninstall it from its host", plan: uninstalled },
+      ],
     });
   };
   /** Delete Event…: asked of its Sump from here, then the Sump asked again. */
@@ -1729,9 +1821,9 @@ export function ProjectsArea({
   const revalidate = async (sump: PanelSumpView) => {
     if (!store?.revalidate) return;
     const answer = take(await store.revalidate(sump.id));
-    if (answer?.ok) say(`Asked ${sump.label} again for its data streams and events.`);
+    if (answer?.ok) say(`Asked ${sump.label} again for its data sources and events.`);
   };
-  /** Use This Sump…, confirmed: the identity it answered with is kept. */
+  /** Review the Change…, confirmed: the identity it answered with is kept. */
   const acceptSump = async (sump: { id: string; label: string }) => {
     if (!store?.acceptSump) return;
     const answer = take(await store.acceptSump(sump.id));
@@ -1900,30 +1992,15 @@ export function ProjectsArea({
         title: cannot ?? "Rename the project and its metrics folder",
         onSelect: () => startRename(id),
       },
-      {
-        label: "Delete Project…",
-        acc: "Delete",
-        danger: true,
-        disabled: !writable,
-        title: cannot ?? "Delete the project; its metrics are kept in Kept Files",
-        onSelect: () => void askDelete(id),
-      },
       "separator",
       {
-        label: "New Log Sump…",
-        disabled: !writable,
-        title: cannot ?? "Install a Sump on a host over SSH; it joins this project",
-        onSelect: () => {
-          void openProjectTab(id).then(() => onNewSump());
-        },
-      },
-      {
-        label: "Join Log Sump…",
+        label: "Add Log Sump…",
         disabled: !writable,
         title:
-          cannot ?? "Join a private Sump with its address and access key; it joins this project",
+          cannot ??
+          "Install a Sump on a host over SSH, or join one that runs already; it joins this project",
         onSelect: () => {
-          void openProjectTab(id).then(() => onNewSump("join"));
+          void openProjectTab(id).then(() => onNewSump());
         },
       },
       "separator",
@@ -1943,9 +2020,18 @@ export function ProjectsArea({
       },
       "separator",
       {
-        label: "Close Panel",
-        title: "Take the panel away; the project stays in the store, and Load brings it back",
+        label: "Close Project",
+        title:
+          "Take the project out of the sidebar; it stays in the store, and Load Project… brings it back",
         onSelect: () => void closePanel(id),
+      },
+      {
+        label: "Delete Project…",
+        acc: "Delete",
+        danger: true,
+        disabled: !writable,
+        title: cannot ?? "Delete the project; its metrics are kept in Kept Files",
+        onSelect: () => void askDelete(id),
       },
     ];
   };
@@ -1967,52 +2053,159 @@ export function ProjectsArea({
     onNode(action, target);
   };
 
-  /** The Sump node's menu (design section 3). */
-  const sumpEntries = (panel: PanelView, sump: PanelSumpView): MenuEntry[] => {
-    const busy =
-      sump.state === "uninstalling"
-        ? `${sump.label} is being uninstalled`
-        : sump.busy
-          ? `${sump.label} is ${sump.busy}`
-          : undefined;
-    const target = { sump: sump.id };
+  /** Open Sump Settings… or Sub-Sump Settings… (FR-000445-sJpO9KMY), named as the tree shows it. */
+  const openSettings = async (panel: PanelView, sump: PanelSumpView) => {
+    const listed = (await bridge.sump.list()).find((s) => s.id === sump.id);
+    setSettings({
+      project: panel.id,
+      edited: {
+        id: sump.id,
+        name: sump.label,
+        kind: sump.parent ? "child" : (listed?.kind ?? "child"),
+        sshTarget: listed?.sshTarget,
+      },
+    });
+  };
+  /** Why nothing can be asked of a Sump now: uninstalled, upgraded… */
+  const busyOf = (sump: PanelSumpView): string | undefined =>
+    sump.state === "uninstalling"
+      ? `${sump.label} is being uninstalled`
+      : sump.busy
+        ? `${sump.label} is ${sump.busy}`
+        : undefined;
+  /** Why a sub-Sump cannot be upgraded now, or null (FR-000386-sJpO9KMY). */
+  const childUpgradeWhyNot = (panel: PanelView, child: PanelSumpView): string | null => {
+    const parentView = panel.sumps.find((s) => s.id === child.parent);
+    const parent = parentView?.label ?? "its parent";
+    const busy = busyOf(child);
+    if (busy) return busy;
+    if (child.state === "needs-reconnect")
+      return `${child.label} was never connected here: reconnect ${parent} first`;
+    if (parentView?.live !== "active" || parentView.problem) return `${parent} does not answer`;
+    return child.needsUpgrade ? null : `${child.label} already runs ${parent}'s version`;
+  };
+  /**
+   * What the open settings offer beyond the name and the SSH key
+   * (FR-000445-sJpO9KMY): upgrading, the access key, staying on its host, a
+   * template. Each closes the settings when it asks something more.
+   */
+  const settingsOf = (): SumpSetting[] => {
+    const panel = view?.panels.find((p) => p.id === settings?.project);
+    const sump = panel?.sumps.find((s) => s.id === settings?.edited.id);
+    if (!panel || !sump) return [];
+    const then = (ask: () => void) => () => {
+      setSettings(null);
+      ask();
+    };
+    if (sump.parent) {
+      const not = childUpgradeWhyNot(panel, sump);
+      return [
+        {
+          id: "upgrade",
+          button: "Upgrade…",
+          about: not ?? "Recreates it at its parent's version. Its data is kept.",
+          disabled: not !== null,
+          onSelect: then(() => askUpgradeChild(panel, sump)),
+        },
+      ];
+    }
+    const busy = busyOf(sump);
     const imported = sump.state === "needs-reconnect";
-    // Others on it, as it answered (FR-000370-sJpO9KMY); unknown counts as none.
     const shared = imported ? undefined : sharing[sump.id];
-    const others = shared?.ok && !shared.alone ? Math.max(shared.users - 1, 1) : 0;
-    // Kept on its host, and who may change that (br-SUMP-000016-sJpO9KMY): its
-    // deployer, or the owner of an older Sump with none recorded.
     const kept = keptBy(shared);
+    // Who may keep it (br-SUMP-000016-sJpO9KMY): its deployer, or the owner of
+    // an older Sump with none recorded.
     const keeper =
       shared?.ok && (shared.deployedByYou || (!shared.deployer && shared.mine === true));
+    const not = upgradeWhyNot(sump, shared);
     return [
+      {
+        id: "upgrade",
+        button: "Upgrade…",
+        about: not ?? "Recreates it on its host at this app's version. Its records are kept.",
+        disabled: not !== null,
+        onSelect: then(() => askUpgradeSump(panel, sump)),
+      },
+      // A private Sump's key, replaced by its owner only (FR-000376-sJpO9KMY).
+      ...(shared?.ok && shared.private
+        ? [
+            {
+              id: "access-key",
+              button: "Replace Access Key…",
+              about:
+                busy ??
+                (shared.mine
+                  ? "Makes a new access key. The current one joins no one from then on."
+                  : `Only ${shared.owner ?? "its owner"} replaces the access key.`),
+              disabled: Boolean(busy) || !shared.mine,
+              onSelect: then(() => askReplaceKey(panel, sump)),
+            },
+          ]
+        : []),
+      ...(keeper && !lost(sump)
+        ? [
+            {
+              id: "keep",
+              button: kept ? "Don't Keep on Host" : "Keep on Host",
+              about:
+                busy ??
+                (kept
+                  ? "You keep it on its host. Turned off, its last user may uninstall it."
+                  : "Keeps it on its host until you uninstall it, whoever removes it from a project."),
+              disabled: Boolean(busy),
+              onSelect: () => void toggleKept(sump, !kept),
+            },
+          ]
+        : []),
+      {
+        id: "template",
+        button: "Save as Template…",
+        about:
+          busy ??
+          (imported
+            ? `Reconnect ${sump.label} first.`
+            : "Keeps its ports, data sources and events to start another Log Sump from; no host, user or key."),
+        disabled: Boolean(busy) || imported || !bridge.templates,
+        onSelect: then(() => setTemplating({ id: sump.id, label: sump.label })),
+      },
+    ];
+  };
+
+  /**
+   * The Sump node's menu (FR-000443-sJpO9KMY): what is wrong with it first and
+   * only then, then adding to it, saving from it, and itself; Remove last.
+   */
+  const sumpEntries = (panel: PanelView, sump: PanelSumpView): MenuEntry[] => {
+    const busy = busyOf(sump);
+    const target = { sump: sump.id };
+    const imported = sump.state === "needs-reconnect";
+    const connect = imported ? `Reconnect ${sump.label} first` : undefined;
+    const problems: MenuEntry[] = [
       // It answers as another Sump (br-PROJ-000008-sJpO9KMY): ask again, or take it.
       ...(sump.mismatch
-        ? ([
+        ? [
             {
-              label: "Revalidate",
+              label: "Check Again",
               title: `Ask ${sump.label}'s address again which Sump answers`,
               onSelect: () => void revalidate(sump),
             },
             {
-              label: "Use This Sump…",
+              label: "Review the Change…",
               disabled: !store?.acceptSump,
-              title: `Keep the Sump answering at ${sump.label}'s address as ${sump.label}; you are asked first`,
+              title: `Another Sump answers at ${sump.label}'s address: see it, and keep it as ${sump.label} if it is the right one`,
               onSelect: () => setUsing({ id: sump.id, label: sump.label }),
             },
-            "separator",
-          ] satisfies MenuEntry[])
+          ]
         : []),
       // A Sump that does not answer: asked again now (FR-000390-sJpO9KMY).
       ...(lost(sump)
-        ? ([
+        ? [
             {
               label: "Check Again",
               title: `Ask ${sump.label} now whether it answers, instead of at the next check`,
               onSelect: () => void checkAgain(panel, sump),
             },
-            "separator",
-          ] satisfies MenuEntry[])
+          ]
         : []),
       ...(imported
         ? [
@@ -2028,34 +2221,52 @@ export function ProjectsArea({
                   : why,
               onSelect: () => setReconnecting(sump),
             },
-            ...(sump.elsewhere
-              ? [
-                  {
-                    label: "Remove from This App…",
-                    danger: true,
-                    title: `${sump.label} is no longer shown here; the other correlate app keeps it`,
-                    onSelect: () => askHideSump(panel, sump),
-                  },
-                ]
-              : []),
           ]
         : []),
+      // Older than the app, and this user's to upgrade (FR-000391-sJpO9KMY).
+      ...(upgradeWhyNot(sump, sharing[sump.id]) === null
+        ? [
+            {
+              label: "Upgrade…",
+              title: `Recreate ${sump.label} on its host at this app's version; its records are kept`,
+              onSelect: () => askUpgradeSump(panel, sump),
+            },
+          ]
+        : []),
+    ];
+    return [
+      ...problems,
+      ...(problems.length > 0 ? (["separator"] as const) : []),
       {
-        label: "Edit…",
-        disabled: Boolean(busy),
-        title: busy ?? `Rename ${sump.label} in this app, or give it another SSH key`,
-        onSelect: () => node("edit-sump", target),
-      },
-      // Upgrade… (FR-000391-sJpO9KMY): recreated at the app's version on its
-      // host over SSH, by the user who installed it.
-      {
-        label: "Upgrade…",
-        disabled: Boolean(upgradeWhyNot(sump, shared)),
+        label: "Add Data Source…",
+        disabled: Boolean(busy ?? connect),
         title:
-          upgradeWhyNot(sump, shared) ??
-          `Recreate ${sump.label} on its host at this app's version; its records are kept`,
-        onSelect: () => askUpgradeSump(panel, sump),
+          busy ?? connect ?? `A host whose containers ${sump.label} collects; it is yours alone`,
+        onSelect: () => node("new-data-stream", target),
       },
+      {
+        label: "New Event…",
+        disabled: Boolean(busy ?? connect),
+        title: busy ?? connect ?? `An event ${sump.label} evaluates`,
+        onSelect: () => node("create-event", target),
+      },
+      "separator",
+      {
+        label: "Capture Time Range",
+        disabled: Boolean(busy ?? connect),
+        title:
+          busy ??
+          connect ??
+          `Drag a range on ${sump.label}'s charts; saved into ${panel.name}'s Metrics`,
+        onSelect: () => node("capture-metrics", target),
+      },
+      {
+        label: "Save Snapshot…",
+        disabled: Boolean(busy ?? connect),
+        title: busy ?? connect ?? `A snapshot of ${sump.label} now, saved where you choose`,
+        onSelect: () => node("take-snapshot", target),
+      },
+      "separator",
       // Its own log, live (FR-000381-sJpO9KMY): a Sump this user installed;
       // a sub-Sump has no SSH of the app's own, an imported one is not connected.
       ...(imported || sump.parent || !bridge.sumpLog
@@ -2071,207 +2282,61 @@ export function ProjectsArea({
               onSelect: () => void openSumpLog(panel, sump),
             },
           ]),
-      // A private Sump's key, replaced by its owner only (FR-000376-sJpO9KMY).
-      ...(shared?.ok && shared.private
-        ? [
-            {
-              label: "Replace Access Key…",
-              disabled: Boolean(busy) || !shared.mine,
-              title:
-                busy ??
-                (shared.mine
-                  ? `A new access key for ${sump.label}; the current one joins no one from then on`
-                  : `Only ${shared.owner ?? "its owner"} replaces ${sump.label}'s access key`),
-              onSelect: () => askReplaceKey(panel, sump),
-            },
-          ]
-        : []),
-      ...(keeper && !lost(sump)
-        ? [
-            {
-              label: kept ? "Don't Keep on Host" : "Keep on Host",
-              disabled: Boolean(busy),
-              title:
-                busy ??
-                (kept
-                  ? `Let ${sump.label}'s last user uninstall it with Delete Log Sump…`
-                  : `Keep ${sump.label} on its host until you remove it: deleting it, or its project, only takes it out`),
-              onSelect: () => void toggleKept(sump, !kept),
-            },
-          ]
-        : []),
-      ...(kept === "you" && !lost(sump)
-        ? [
-            {
-              label: "Remove from Host…",
-              danger: true,
-              disabled: Boolean(busy) || !writable || others > 0,
-              title:
-                busy ??
-                (!writable
-                  ? why
-                  : others > 0
-                    ? `${others === 1 ? "1 other user uses" : `${others} other users use`} ${sump.label}: you remove it once no one else does`
-                    : `Uninstall ${sump.label} from its host; it leaves ${panel.name}`),
-              onSelect: () => askDeleteSump(panel, sump, true),
-            },
-          ]
-        : []),
-      ...(others > 0
-        ? [
-            {
-              label: "Leave Log Sump…",
-              // Its deployer does not leave a kept Sump (br-SUMP-000016-sJpO9KMY).
-              disabled: Boolean(busy) || !writable || kept === "you",
-              title:
-                busy ??
-                (!writable
-                  ? why
-                  : kept === "you"
-                    ? `You keep ${sump.label} on its host: Don't Keep on Host first`
-                    : `Stop using ${sump.label}: your streams on it are removed; it keeps running for its other users`),
-              onSelect: () => askLeaveSump(panel, sump),
-            },
-          ]
-        : []),
       {
-        // A Sump that does not answer is only taken out (FR-000341, FR-000387-sJpO9KMY).
-        label: lost(sump) ? "Remove from Project…" : "Delete Log Sump…",
+        label: "Sump Settings…",
+        disabled: Boolean(busy),
+        title: busy ?? `${sump.label}'s name, SSH key, version, and staying on its host`,
+        onSelect: () => void openSettings(panel, sump),
+      },
+      "separator",
+      {
+        label: "Remove Log Sump…",
         danger: true,
-        disabled: Boolean(busy) || !writable || (others > 0 && !kept),
+        disabled: Boolean(busy) || (!writable && !sump.elsewhere),
         title:
           busy ??
-          (!writable
+          (!writable && !sump.elsewhere
             ? why
-            : kept && !lost(sump) && !imported
-              ? `${sump.label} is kept on its host by ${kept}: it leaves ${panel.name}; nothing is uninstalled`
-              : others > 0
-                ? othersUseIt(sump.label, others)
-                : imported
-                  ? `${sump.label} leaves ${panel.name}; nothing is uninstalled`
-                  : lost(sump)
-                    ? `${sump.label} does not answer: it leaves ${panel.name}; nothing is uninstalled on its host`
-                    : `Uninstall ${sump.label} from its host; it leaves ${panel.name}`),
-        onSelect: () => askDeleteSump(panel, sump),
-      },
-      // New and Join Log Sump… act on the project: on its menu and Log Sumps only (FR-000387-sJpO9KMY).
-      "separator",
-      {
-        label: "Save as Template…",
-        disabled: Boolean(busy) || imported || !bridge.templates,
-        title:
-          busy ??
-          (imported
-            ? `Reconnect ${sump.label} first`
-            : `Keep ${sump.label}'s ports, data streams and events for New Log Sump…; no host, user or key`),
-        onSelect: () => setTemplating({ id: sump.id, label: sump.label }),
-      },
-      "separator",
-      {
-        label: "Capture Metrics",
-        disabled: Boolean(busy),
-        title: busy ?? `Drag a range on ${sump.label}'s charts; saved into ${panel.name}'s Metrics`,
-        onSelect: () => node("capture-metrics", target),
-      },
-      {
-        label: "Take Snapshot…",
-        disabled: Boolean(busy),
-        title: busy ?? `A snapshot of ${sump.label} now, saved where you choose`,
-        onSelect: () => node("take-snapshot", target),
-      },
-      {
-        label: "Import Metrics File…",
-        disabled: !writable,
-        title: writable ? `Copy a file into ${panel.name}'s Metrics and open it` : why,
-        onSelect: () => void importFiles(`p:${panel.id}/metrics`),
-      },
-      "separator",
-      {
-        label: "Add Data Source…",
-        disabled: Boolean(busy) || imported,
-        title:
-          busy ??
-          (imported
-            ? `Reconnect ${sump.label} first`
-            : `A host whose containers ${sump.label} collects; it is yours alone`),
-        onSelect: () => node("new-data-stream", target),
-      },
-      {
-        label: "New Event…",
-        disabled: Boolean(busy),
-        title: busy ?? `An event ${sump.label} evaluates`,
-        onSelect: () => node("create-event", target),
+            : `Take ${sump.label} out of ${panel.name}; you choose what becomes of it`),
+        onSelect: () => void askRemoveSump(panel, sump),
       },
     ];
   };
 
   /**
-   * A sub-Sump's items (FR-000322, FR-000338, FR-000339-sJpO9KMY), on its
-   * host's menu (FR-000438-sJpO9KMY): Rename, Upgrade, enabled only while it
-   * needs upgrading and its parent answers, Keep Running on Its Own, Delete Sub-Sump…, red and last. Nothing that
-   * needs the parent is offered while it is busy.
+   * A sub-Sump's items (FR-000443-sJpO9KMY), on its host's menu
+   * (FR-000438-sJpO9KMY): Upgrade only while it needs it, its settings, and
+   * Remove, red and last. Nothing is offered while it is busy.
    */
   const childEntries = (panel: PanelView, child: PanelSumpView): MenuEntry[] => {
-    const busy =
-      child.state === "uninstalling"
-        ? `${child.label} is being uninstalled`
-        : child.busy
-          ? `${child.label} is ${child.busy}`
-          : undefined;
-    const parentView = panel.sumps.find((s) => s.id === child.parent);
-    const parent = parentView?.label ?? "its parent";
-    const answers = parentView?.live === "active" && !parentView.problem;
-    const imported = child.state === "needs-reconnect";
+    const busy = busyOf(child);
     return [
-      // Its name in this app, as a Sump's (FR-000392-sJpO9KMY).
+      ...(childUpgradeWhyNot(panel, child) === null
+        ? [
+            {
+              label: "Upgrade Sub-Sump…",
+              title: `Recreate ${child.label} at its parent's version; its data is kept`,
+              onSelect: () => askUpgradeChild(panel, child),
+            },
+          ]
+        : []),
       {
-        label: "Rename Sub-Sump…",
+        label: "Sub-Sump Settings…",
         disabled: Boolean(busy) || !writable,
-        title: busy ?? (writable ? `Rename ${child.label} in this app` : why),
-        onSelect: () => node("edit-sump", { sump: child.id }),
-      },
-      // Upgrade… stays visible, disabled with its reason when not needed (FR-000386-sJpO9KMY).
-      {
-        label: "Upgrade Sub-Sump…",
-        disabled: Boolean(busy) || !child.needsUpgrade || !answers || imported,
-        title:
-          busy ??
-          (imported
-            ? `${child.label} was never connected here: reconnect ${parent} first`
-            : !answers
-              ? `${parent} does not answer`
-              : !child.needsUpgrade
-                ? `${child.label} already runs ${parent}'s version`
-                : `${parent} recreates ${child.label} at ${parent}'s version; its data is kept`),
-        onSelect: () => askUpgradeChild(panel, child),
-      },
-      {
-        label: "Keep Sub-Sump Running on Its Own…",
-        disabled: Boolean(busy) || !writable || imported || !answers,
-        title:
-          busy ??
-          (!writable
-            ? why
-            : imported
-              ? `${child.label} was never connected here: reconnect ${parent} first`
-              : !answers
-                ? `${parent} does not answer`
-                : `${child.label} keeps running on its host, owned by you; it leaves ${panel.name}`),
-        onSelect: () => askDetachChild(panel, child),
+        title: busy ?? (writable ? `${child.label}'s name and version` : why),
+        onSelect: () => void openSettings(panel, child),
       },
       "separator",
       {
-        label: "Delete Sub-Sump…",
+        label: "Remove Sub-Sump…",
         danger: true,
         disabled: Boolean(busy) || !writable,
         title:
           busy ??
-          (!writable
-            ? why
-            : imported
-              ? `${child.label} leaves ${panel.name}; nothing is uninstalled`
-              : `${parent} uninstalls ${child.label} from its host; it leaves ${panel.name}`),
-        onSelect: () => askDeleteChild(panel, child),
+          (writable
+            ? `Take ${child.label} out of ${panel.name}; you choose whether it keeps running`
+            : why),
+        onSelect: () => askRemoveChild(panel, child),
       },
     ];
   };
@@ -2405,7 +2470,7 @@ export function ProjectsArea({
 
   /**
    * An orphaned sub-Sump's menu (FR-000341-sJpO9KMY): Reconnect… (as an
-   * ordinary Sump; the user owns it) and Remove from Project…; nothing that
+   * ordinary Sump; the user owns it) and Remove Sub-Sump…; nothing that
    * needs its parent.
    */
   const orphanEntries = (panel: PanelView, orphan: PanelSumpView): MenuEntry[] => [
@@ -2418,7 +2483,7 @@ export function ProjectsArea({
       onSelect: () => setReconnecting(orphan),
     },
     {
-      label: "Remove from Project…",
+      label: "Remove Sub-Sump…",
       danger: true,
       disabled: !writable,
       title: writable ? `${orphan.label} leaves ${panel.name}; it keeps running on its host` : why,
@@ -2473,21 +2538,13 @@ export function ProjectsArea({
         label: `Log Sumps of ${name}`,
         entries: [
           {
-            label: "New Log Sump…",
-            disabled: !writable,
-            title: writable ? `Install a Sump on a host over SSH; it joins ${name}` : why,
-            onSelect: () => {
-              void openProjectTab(group).then(() => onNewSump());
-            },
-          },
-          {
-            label: "Join Log Sump…",
+            label: "Add Log Sump…",
             disabled: !writable,
             title: writable
-              ? `Join a private Sump with its address and access key; it joins ${name}`
+              ? `Install a Sump on a host over SSH, or join one that runs already; it joins ${name}`
               : why,
             onSelect: () => {
-              void openProjectTab(group).then(() => onNewSump("join"));
+              void openProjectTab(group).then(() => onNewSump());
             },
           },
           ...(removed.length > 0
@@ -2552,7 +2609,7 @@ export function ProjectsArea({
           label: item.name,
           entries: [
             {
-              label: "Revalidate",
+              label: "Check Again",
               title: `Ask ${sump.label} again whether it has ${item.name}`,
               onSelect: () => void revalidate(sump),
             },
@@ -2640,8 +2697,8 @@ export function ProjectsArea({
     const n = nodeOf(row);
     if (!n) return;
     const { parts, panel, sump, item } = n;
-    if (parts.kind === "s") return askDeleteSump(panel, sump);
-    if (parts.kind === "cs") return askDeleteChild(panel, sump);
+    if (parts.kind === "s") return void askRemoveSump(panel, sump);
+    if (parts.kind === "cs") return askRemoveChild(panel, sump);
     if (parts.kind === "os") return removeOrphan(panel, sump);
     if (!item) return;
     if (item.disabled) return askForget(sump, parts.kind === "st" ? "stream" : "event", item, row);
@@ -2883,7 +2940,10 @@ export function ProjectsArea({
         }}
       />
       <ConfirmDeleteDialog
-        asked={confirming}
+        asked={asked && confirming ? { ...asked, title: confirming.title } : null}
+        ways={confirming?.ways?.map((w) => w.label)}
+        way={way}
+        onWay={setWay}
         choices={choices}
         onChoose={(child, choice) => setChoices((x) => ({ ...x, [child]: choice }))}
         imageFile={imageFile}
@@ -2899,10 +2959,18 @@ export function ProjectsArea({
           if (was) focusRow(was.back);
         }}
         onConfirm={() => {
-          const was = confirming;
+          const was = asked;
           setConfirming(null);
           if (was) void was.run(choices, was.image && imageFile ? imageFile : undefined);
         }}
+      />
+      <EditSumpDialog
+        bridge={bridge}
+        sump={settings?.edited ?? null}
+        settings={settingsOf()}
+        onClose={() => setSettings(null)}
+        say={say}
+        onChanged={onSumpChanged}
       />
       <UseSumpDialog
         name={using?.label ?? null}

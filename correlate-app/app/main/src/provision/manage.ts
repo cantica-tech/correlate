@@ -161,7 +161,7 @@ export async function switchSump(
  * Asks the running Sump, in its container, whether `user` may remove it
  * (`may-remove`): exit 3 while others use it (br-SUMP-000013-sJpO9KMY), 5 when
  * it is kept on its host and `user` did not deploy it, 6 when `user` keeps it
- * and `removeKept` (their Remove from Host…) is not set (br-SUMP-000016-sJpO9KMY).
+ * and `removeKept` (their Remove Log Sump…) is not set (br-SUMP-000016-sJpO9KMY).
  * A Sump from before `may-remove` (a usage error, exit 2) is asked
  * `only-user` instead. A Sump that does not run answers 0.
  */
@@ -189,7 +189,7 @@ function keptByYou(): ManageResult {
   return {
     ok: false,
     step: "check its users",
-    message: "You keep this Sump on its host: Remove from Host… removes it. Nothing was removed",
+    message: "You keep this Sump on its host: Remove Log Sump… removes it. Nothing was removed",
     containerRemains: true,
     kept: true,
   };
@@ -203,7 +203,7 @@ export function keptByAnother(said: string): ManageResult {
     step: "check its users",
     message:
       `This Sump is kept on its host${deployer ? ` by ${deployer}` : ""}; only they remove it. ` +
-      "Delete Log Sump… takes it out of your project. Nothing was removed",
+      "Remove Log Sump… takes it out of your project. Nothing was removed",
     containerRemains: true,
     kept: true,
   };
@@ -223,7 +223,7 @@ export function othersUseIt(said: string): ManageResult {
     step: "check its users",
     message:
       `${who} this Sump; only its last user deletes it. ` +
-      "Leave Log Sump… takes it out of your project. Nothing was removed",
+      "Remove Log Sump… takes it out of your project. Nothing was removed",
     containerRemains: true,
   };
 }
@@ -486,7 +486,7 @@ export async function upgradeChild(ctx: RemoteContext, id: string): Promise<Mana
 }
 
 /**
- * Keep Running on Its Own… (FR-000339-sJpO9KMY, br-FED-000009; design
+ * Remove Sub-Sump… (FR-000339-sJpO9KMY, br-FED-000009; design
  * section 4.4): the parent's `DELETE /children/{id}?mode=detach`, through the
  * parent's session. On 204 the child keeps running on its host, owned by the
  * user, no longer fed into the parent: it is retired in the catalog (the app
@@ -604,7 +604,7 @@ function forgetHere(ctx: RemoteContext, entry: SumpEntry, windows: number[]): st
 }
 
 /**
- * Leave Log Sump… (br-SUMP-000013-sJpO9KMY, FR-000369-sJpO9KMY): the Sump
+ * Remove Log Sump… (br-SUMP-000013-sJpO9KMY, FR-000369-sJpO9KMY): the Sump
  * removes this user, their keys and the streams they made (`DELETE
  * /users/me`); then, here, its forward stops, it is retired, and its key and
  * token are forgotten, as after an uninstall. Nothing changes on its host

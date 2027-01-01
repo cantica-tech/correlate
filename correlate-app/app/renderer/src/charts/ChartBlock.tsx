@@ -2,7 +2,7 @@
  * The telemetry charts (REQ-000028-sJpO9KMY Requirement 2), in cttc's markup
  * (`index.html:214-266`, `#chart-block`, `#svc-graph` with `#legend`,
  * `#charts` and `#chart-nav`, then `#host-block`): CPU %, MEM % and NET on
- * one timeline for the window's active data stream
+ * one timeline for the window's active data source
  * (br-STREAM-000001-sJpO9KMY), one line per followed container in a stable
  * color, a legend that hides or shows a container in every strip. The data
  * comes from the Sump's buckets route, at most a plot's width of maxima per
@@ -119,7 +119,7 @@ export interface ChartsShown {
 /** The chart block's props. */
 export interface ChartBlockProps {
   bridge: ShellBridge;
-  /** Changes when the data streams changed elsewhere. */
+  /** Changes when the data sources changed elsewhere. */
   version?: number;
   /** Drawn in `#chart-block` under the charts: cttc's lanes. */
   lanes?: (shown: ChartsShown) => ReactNode;
@@ -148,7 +148,7 @@ export interface ChartBlockProps {
   onCaptureMode?: (armed: boolean) => void;
   /**
    * Asked from the Sump menu (correlate-sidebar Phase 3, REQ-000070): arm
-   * Capture Metrics, or open Take Snapshot… at now; each new `seq` runs once.
+   * Capture Time Range, or open Save Snapshot… at now; each new `seq` runs once.
    */
   command?: { kind: "capture" | "snapshot"; seq: number } | null;
   /**
@@ -463,9 +463,9 @@ export function ChartBlock({
     [shownNames, slots],
   );
   const empty = !stream
-    ? "No data stream: New Data Stream… adds one."
+    ? "No data source: Add Data Source… adds one."
     : containers.length === 0
-      ? `Nothing followed on ${stream.label}: Edit Data Streams… picks containers.`
+      ? `Nothing collected on ${stream.label}: Choose Containers… picks containers.`
       : null;
   const withHost = hostCollected(stream);
   const hostLoading =
@@ -475,7 +475,7 @@ export function ChartBlock({
   const [armed, setArmed] = useState(false);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number; t: number } | null>(null);
   const [snapAt, setSnapAt] = useState<number | null>(null);
-  // The Sump menu's Capture Metrics and Take Snapshot…, as the time menu's.
+  // The Sump menu's Capture Time Range and Save Snapshot…, as the time menu's.
   const commandSeq = command?.seq;
   const commandKind = command?.kind;
   useEffect(() => {
@@ -533,7 +533,7 @@ export function ChartBlock({
   const timeMenu = useCallback((x: number, y: number, t: number) => setMenuAt({ x, y, t }), []);
   const takeAt = useCallback(
     (t: number, options: SnapshotOptions) => {
-      if (!stream) return Promise.reject(new Error("no data stream"));
+      if (!stream) return Promise.reject(new Error("no data source"));
       return takeSnapshot(
         {
           request: bridge.sump.request,

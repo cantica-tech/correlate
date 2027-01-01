@@ -26,7 +26,7 @@
  *   `store:remove` uninstalls the project's Sumps first (br-PROJ-000005).
  * - Hierarchical Sumps, phase 3 (FR-000338 to FR-000341-sJpO9KMY):
  *   `store:upgradeChild` (Upgrade… a sub-Sump through its parent),
- *   `store:detachChild` (Keep Running on Its Own…); `store:deleteSump` and
+ *   `store:detachChild` (Remove Sub-Sump…); `store:deleteSump` and
  *   `store:remove` take what becomes of each sub-Sump (`children`, sub-Sump
  *   ID → `uninstall`, `detach`, or `takeOut` for one that does not answer),
  *   `store:deleteSump` `takeOut` for an unreachable parent, whose sub-Sumps
@@ -186,11 +186,11 @@ export interface StoreIpcDeps {
   importCttc?: (chosen: string[]) => ImportResult;
   /** Migrate `.correlator` files into the store (`migrate.ts`). */
   migrate?: (files: string[]) => MigrationReport;
-  /** The discrepancy monitor, for Refresh and Revalidate. */
+  /** The discrepancy monitor, for Refresh and Check Again. */
   monitor?: Monitor;
   /**
-   * Who answers (br-PROJ-000008-sJpO9KMY): Revalidate asks the Sump's
-   * `/health` again; Use This Sump… keeps the identity it answered with.
+   * Who answers (br-PROJ-000008-sJpO9KMY): Check Again asks the Sump's
+   * `/health` again; Review the Change… keeps the identity it answered with.
    */
   identity?: {
     recheck: (sump: string) => Promise<void>;
@@ -447,13 +447,14 @@ export function registerStoreIpc(
       const r = await deleteSump(workspace, text(field(m, "sump"), "A Sump"), deps.uninstall, {
         children: childChoices(field(m, "children")),
         takeOut: field(m, "takeOut") === true,
-        // Its deployer's Remove from Host… of a kept Sump (FR-000414-sJpO9KMY).
+        leaveRunning: field(m, "leaveRunning") === true,
+        // Its deployer's Remove Log Sump… of a kept Sump (FR-000414-sJpO9KMY).
         removeKept: field(m, "removeKept") === true,
       });
       return { ok: r.ok, message: r.message, ...(r.steps ? { steps: r.steps } : {}) };
     }),
   );
-  // Leave Log Sump… (FR-000369-sJpO9KMY): out of the project once the Sump removed this user.
+  // Remove Log Sump… (FR-000369-sJpO9KMY): out of the project once the Sump removed this user.
   ipcMain.handle(
     STORE_CHANNELS.leaveSump,
     changeLater(async (m) => {
@@ -509,7 +510,7 @@ export function registerStoreIpc(
       return { ok: r.ok, message: r.message };
     }),
   );
-  // Keep Running on Its Own… (FR-000339-sJpO9KMY): then its parent's lists
+  // Remove Sub-Sump… (FR-000339-sJpO9KMY): then its parent's lists
   // read again, so its stream shows the parent collecting it.
   ipcMain.handle(
     STORE_CHANNELS.detachChild,
@@ -666,7 +667,7 @@ export function registerStoreIpc(
         catalogId = r.local();
         if (!catalogId)
           throw new Error(
-            `${sump.label} was local on the machine it came from, and this machine has no local Sump: New Log Sump… installs one.`,
+            `${sump.label} was local on the machine it came from, and this machine has no local Sump: Add Log Sump… installs one.`,
           );
       } else {
         // The archive's user@host and SSH port, unless the dialog changed them.

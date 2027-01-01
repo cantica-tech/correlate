@@ -6,7 +6,7 @@
  * It holds no secret; a script carrying one is refused, and none is ever
  * written into one. A value it leaves out (the project's name, the host) is
  * asked for when it runs; with no key file, the app's own key is used. Its
- * data streams and events have the shapes Sump templates use
+ * data sources and events have the shapes Sump templates use
  * (`templates/template.ts`).
  */
 import { parse, stringify } from "yaml";
@@ -105,7 +105,7 @@ export function secretsIn(value: unknown, path = ""): string[] {
   });
 }
 
-/** The SSH target's form, as New Log Sump… checks it (`provision/plan.ts`). */
+/** The SSH target's form, as Add Log Sump… checks it (`provision/plan.ts`). */
 const TARGET = /^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+$/;
 
 /** Check the script's Sump into `problems`; the values left out into `ask`. */
@@ -144,7 +144,7 @@ function readSump(raw: unknown, problems: string[], ask: string[]): SetupSump | 
     else if (typeof raw.target === "string" && TARGET.test(raw.target.trim()))
       sump.target = raw.target.trim();
     else problems.push('sump.target: must be "host" or "user@host"');
-    // No key file: the app's own key, as New Log Sump… offers first.
+    // No key file: the app's own key, as Add Log Sump… offers first.
     if (raw.keyFile !== undefined && raw.keyFile !== null && raw.keyFile !== "") {
       if (isText(raw.keyFile, 4096)) sump.keyFile = raw.keyFile;
       else problems.push("sump.keyFile: must be a file's path");

@@ -31,7 +31,8 @@ export interface DeleteAsked {
 }
 
 /**
- * Delete Project… and Delete Log Sump…'s confirmation: its steps, then each
+ * Delete Project…'s and Remove…'s confirmation: the ways to do it, the least
+ * destructive chosen (FR-000444-sJpO9KMY), the chosen one's steps, then each
  * sub-Sump's choice; Upgrade…'s, then where the image comes from.
  */
 function ConfirmDeleteDialogShown({
@@ -43,7 +44,15 @@ function ConfirmDeleteDialogShown({
   imageFile = null,
   onImageFile,
   onBrowseImage,
+  ways = [],
+  way = 0,
+  onWay,
 }: {
+  /** The ways it can be done, when there are several (FR-000444-sJpO9KMY). */
+  ways?: string[];
+  /** Which of them is chosen. */
+  way?: number;
+  onWay?: (way: number) => void;
   asked: DeleteAsked | null;
   choices: Record<string, ChildChoice>;
   onChoose: (child: string, choice: ChildChoice) => void;
@@ -75,6 +84,22 @@ function ConfirmDeleteDialogShown({
         </>
       }
     >
+      {ways.length > 1 ? (
+        <fieldset className="pn-child-choice pn-ways">
+          <legend>What to do with it</legend>
+          {ways.map((label, i) => (
+            <label key={label} className="ctl">
+              <input
+                type="radio"
+                name="remove-way"
+                checked={way === i}
+                onChange={() => onWay?.(i)}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
       <ol className="dlg-intro pn-steps">
         {(asked?.steps ?? []).map((step) => (
           <li key={step}>{step}</li>
@@ -437,7 +462,7 @@ function UninstallSumpDialogShown({
 }
 
 /**
- * Use This Sump…'s confirmation (br-PROJ-000008-sJpO9KMY): a Sump answering
+ * Review the Change…'s confirmation (br-PROJ-000008-sJpO9KMY): a Sump answering
  * as another one is taken as this node's Sump from now on.
  */
 function UseSumpDialogShown({
@@ -469,7 +494,7 @@ function UseSumpDialogShown({
     >
       <ol className="dlg-intro pn-steps">
         <li>{`The Sump answering at ${name ?? ""}'s address is not the one this app knew: it was reinstalled, or another Sump took the address.`}</li>
-        <li>{`It is kept as ${name ?? ""} from now on, and its data streams and events are asked for again.`}</li>
+        <li>{`It is kept as ${name ?? ""} from now on, and its data sources and events are asked for again.`}</li>
         <li>Nothing in the project is deleted.</li>
       </ol>
     </Dialog>

@@ -309,7 +309,7 @@ export class RecordingSession {
   async start(target?: RecordingTarget): Promise<RecordingState> {
     if (this.status === "idle") {
       if (!target || target.containers.length === 0) {
-        this.deps.notify("Nothing to record: follow containers on the active data stream first");
+        this.deps.notify("Nothing to record: choose containers on the active data source first");
         return this.state();
       }
       await this.deps.write(this.deps.scratch, Buffer.alloc(0));

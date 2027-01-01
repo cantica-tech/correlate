@@ -66,7 +66,7 @@ function deps(fail: { abandon?: string; uninstall?: Record<string, string> } = {
   };
 }
 
-describe("REQ-000071-sJpO9KMY: Delete Log Sump…", () => {
+describe("REQ-000071-sJpO9KMY: Remove Log Sump…", () => {
   it("TEST-000357-sJpO9KMY: abandons the recording, marks the Sump on disk, uninstalls it, then removes it", async () => {
     const { ws, store, p } = setup();
     const { log, deps: d } = deps();
@@ -205,7 +205,7 @@ describe("TEST-000414-sJpO9KMY: a kept Sump only leaves its project", () => {
     };
   };
 
-  it("Delete Log Sump… takes it out of the project, its recording abandoned, nothing uninstalled", async () => {
+  it("Remove Log Sump… takes it out of the project, its recording abandoned, nothing uninstalled", async () => {
     const { ws, store, p } = setup(["s1", "s2"]);
     const { log, deps: d } = kept();
     expect(await deleteSump(ws, "s1", d)).toEqual({
@@ -226,7 +226,7 @@ describe("TEST-000414-sJpO9KMY: a kept Sump only leaves its project", () => {
     expect(store.get(p.id)?.sumps).toEqual([]);
   });
 
-  it("Remove from Host… uninstalls it, asking its host with removeKept", async () => {
+  it("Remove Log Sump… uninstalls it, asking its host with removeKept", async () => {
     const { ws, store, p } = setup(["s1"]);
     const { calls, deps: d } = kept();
     const r = await deleteSump(ws, "s1", d, { removeKept: true });
@@ -247,6 +247,39 @@ describe("TEST-000414-sJpO9KMY: a kept Sump only leaves its project", () => {
     ]);
     expect(calls).toEqual([["s2", undefined]]);
     expect(store.get(p.id)).toBeUndefined();
+  });
+});
+
+describe("TEST-000449-sJpO9KMY: a Sump taken out of its project and left running (FR-000444)", () => {
+  /** What the Sump says of its users. */
+  const used = (alone: boolean) => {
+    const made = deps();
+    const users = async () => ({ ok: true as const, users: alone ? 1 : 2, alone, owner: "me" });
+    return { ...made, deps: { ...made.deps, users } };
+  };
+
+  it("leaves with its sub-Sumps, its recording abandoned, nothing uninstalled", async () => {
+    const { ws, store, p } = setup(["s1", "s2"]);
+    store.commitSumps(p.id, (all) =>
+      all.map((s) => (s.id === "s2" ? { ...s, parent: "s1", child: "ch-1" } : s)),
+    );
+    const { log, deps: d } = used(true);
+    expect(await deleteSump(ws, "s1", d, { leaveRunning: true })).toMatchObject({
+      ok: true,
+      message: "u@s1 left Payments; it keeps running on its host. Nothing was uninstalled.",
+    });
+    expect(log).toEqual(["abandon s1", "changed"]);
+    expect(store.get(p.id)?.sumps).toEqual([]);
+  });
+
+  it("stays when others use it: this user stops using it instead", async () => {
+    const { ws, store, p } = setup(["s1"]);
+    const { log, deps: d } = used(false);
+    const r = await deleteSump(ws, "s1", d, { leaveRunning: true });
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain("others use u@s1");
+    expect(log).toEqual([]);
+    expect(store.get(p.id)?.sumps).toHaveLength(1);
   });
 });
 
@@ -273,7 +306,7 @@ describe("REQ-000071-sJpO9KMY: a stop between the uninstall and the store write"
   });
 });
 
-describe("TEST-000322-sJpO9KMY: Delete Sub-Sump… and a parent's sub-Sumps", () => {
+describe("TEST-000322-sJpO9KMY: Remove Sub-Sump… and a parent's sub-Sumps", () => {
   function withChild() {
     const s = setup(["gw"]);
     s.ws.adoptChild("gw", "ch-1", "web1", "web1 (sub-Sump)");
@@ -469,7 +502,7 @@ describe("TEST-000392-sJpO9KMY: Upgrade… a Sump of a project", () => {
   });
 });
 
-describe("TEST-000339-sJpO9KMY: Keep Running on Its Own…", () => {
+describe("TEST-000339-sJpO9KMY: Remove Sub-Sump…", () => {
   it("TEST-000339-sJpO9KMY: detaches it through its parent; it leaves the project and its stream no longer shows via", async () => {
     const { ws, deps, log, seen, ids } = family();
     const via = () => ws.view().panels[0]?.sumps[0]?.streams.find((n) => n.id === "str-web1")?.via;
@@ -637,7 +670,7 @@ describe("TEST-000341-sJpO9KMY: a lost parent's sub-Sumps are listed as orphaned
   });
 });
 
-describe("TEST-000339-sJpO9KMY: after Keep Running on Its Own…, Reconnect… adds it back as an ordinary Sump", () => {
+describe("TEST-000339-sJpO9KMY: after Remove Sub-Sump…, Reconnect… adds it back as an ordinary Sump", () => {
   it("TEST-000339-sJpO9KMY: a detach answers where it runs; reconnected, it joins the same project as an ordinary active Sump", async () => {
     const { ws, deps, store, p } = family(["web1"]);
     const r = await detachChild(ws, "web1", deps);
@@ -722,7 +755,7 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
     ]);
     expect(store.get(p.id)).toBeUndefined();
     rmSync(dir, { recursive: true, force: true });
-    // The same on Delete Log Sump… of the parent.
+    // The same on Remove Log Sump… of the parent.
     const one = family(["web1"], { reachable: { web1: false } });
     const d = await deleteSump(one.ws, "gw", one.deps, { children: { web1: "takeOut" } });
     expect(d.ok).toBe(true);
@@ -760,7 +793,7 @@ describe("TEST-000344-sJpO9KMY: Delete Project… and a parent's delete only tak
   });
 });
 
-describe("FR-000369-sJpO9KMY: Leave Log Sump…", () => {
+describe("FR-000369-sJpO9KMY: Remove Log Sump…", () => {
   const leaving = (answer: Outcome) => {
     const { log, deps: d } = deps();
     return {
@@ -781,7 +814,7 @@ describe("FR-000369-sJpO9KMY: Leave Log Sump…", () => {
     expect(await leaveSump(ws, "s1", d)).toEqual({
       ok: true,
       message:
-        "You left u@s1; your streams on it are removed, and it left Payments. It keeps running for its other users.",
+        "You left u@s1; your data sources on it are removed, and it left Payments. It keeps running for its other users.",
     });
     expect(log).toEqual(["abandon s1", "leave s1", "changed"]);
     expect(store.get(p.id)?.sumps).toEqual([]);

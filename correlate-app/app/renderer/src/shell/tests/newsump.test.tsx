@@ -1,5 +1,5 @@
 /**
- * New Sump… (REQ-000058-sJpO9KMY, FEAT-000060-sJpO9KMY): the request a form
+ * Add Log Sump… (REQ-000058-sJpO9KMY, FEAT-000060-sJpO9KMY): the request a form
  * makes (the SSH key and the server image chosen), what a failure says, and
  * cttc's New Gateway markup.
  */

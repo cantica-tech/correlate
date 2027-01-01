@@ -107,7 +107,7 @@ describe("TEST-000336-sJpO9KMY: a sub-Sump's followed set is changed through its
           body: { containers: ["web", "db"], services: [] },
         }),
       ]);
-      expect(status).toHaveBeenCalledWith("Following 2 on ops@web1");
+      expect(status).toHaveBeenCalledWith("Collecting 2 on ops@web1");
     });
   });
 });

@@ -157,7 +157,7 @@ const {
 
 /** Each window's active Sump (br-SUMP-000010); set once the app is ready. */
 let activeSumps;
-/** Each window's active data stream (REQ-000027). */
+/** Each window's active data source (REQ-000027). */
 const activeStreams = new ActiveStreams();
 /** Each window's open file, in the analysis view (REQ-033). */
 const openFiles = new OpenFiles();
@@ -562,7 +562,7 @@ app.whenReady().then(() => {
     : undefined;
   /** The store's view has changed; set once the workspace exists. */
   let storeChanged = null;
-  // Each window's active data stream, on its active Sump (REQ-000027). A
+  // Each window's active data source, on its active Sump (REQ-000027). A
   // recording is bound to the Sump and stream it started on: switching
   // never abandons it (br-REC-000001 as narrowed 2026-12-15, REQ-000079), so
   // no guard asks. The main window's choice is its active tab's (REQ-000080).
@@ -743,7 +743,7 @@ app.whenReady().then(() => {
   // The tabs of the last run (REQ-000080): those whose project or file is
   // gone left out, said once.
   for (const text of workspace.restoreTabs()) notifications.add(text);
-  // A Sump's data streams and events, from the Sump itself (REQ-000069,
+  // A Sump's data sources and events, from the Sump itself (REQ-000069,
   // REQ-000072): one request each, logging in as a switch does.
   const askSump = (sump, path) =>
     handleSumpRequest(
@@ -841,7 +841,7 @@ app.whenReady().then(() => {
     fileOps,
     // Show in Finder / Explorer / Files (FR-000396).
     reveal: (file) => shell.showItemInFolder(file),
-    // Revalidate asks /health again; Use This Sump… keeps who answered (br-PROJ-000008).
+    // Check Again asks /health again; Review the Change… keeps who answered (br-PROJ-000008).
     identity: {
       recheck: (id) => probe.recheck(id),
       accept: (id) => identities.accept(id),
@@ -962,7 +962,7 @@ app.whenReady().then(() => {
     // (br-REC-000001, REQ-000107), then the uninstall itself.
     uninstall: {
       abandonRecording: (sump) => recording.discardOn(sump),
-      // A kept Sump is uninstalled only by its deployer's Remove from Host…;
+      // A kept Sump is uninstalled only by its deployer's Remove Log Sump…;
       // a Delete is refused with `kept`, and only leaves the project (br-SUMP-000016).
       uninstall: async (sump, options) => {
         const r = await uninstallSump(remoteCtx, sump, {
@@ -1326,7 +1326,7 @@ app.whenReady().then(() => {
     notify: (text) => notifications.add(text),
   };
   registerTemplatesIpc(ipcMain, templatesCtx);
-  // The New Sump dialog's file choosers (REQ-058): an SSH key, or a Sump image file.
+  // The Add Log Sump dialog's file choosers (REQ-058): an SSH key, or a Sump image file.
   registerProvisionIpc(keptIpc, remoteCtx, {
     applyTemplate: templateApplier(templatesCtx),
     learnIdentity: async (id) => {
@@ -1455,7 +1455,7 @@ app.whenReady().then(() => {
       file === "~" || file.startsWith("~/") ? path.join(app.getPath("home"), file.slice(1)) : file,
     log: (line) => console.log(line),
   });
-  // Create Sub-Sump on This Host… (FR-000324): the window's Sump creates a
+  // Add Sub-Sump… (FR-000324): the window's Sump creates a
   // sub-Sump for a stream, after the user's consent; it joins the catalog and
   // the store under its parent, with no connection of the app's own.
   registerPromoteIpc(ipcMain, (event) => ({

@@ -106,16 +106,16 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const [statusBar, setStatusBar] = useState(true);
   const [live, setLive] = useState<LiveSettings | null>(null);
   const [streams, setStreams] = useState<"new" | "edit" | null>(null);
-  /** The stream Edit Data Streams… opens on, from a stream node's menu (FR-000374-sJpO9KMY). */
+  /** The stream Choose Containers… opens on, from a stream node's menu (FR-000374-sJpO9KMY). */
   const [streamsOn, setStreamsOn] = useState<string | null>(null);
-  /** Remove Data Stream… open, and the stream it was asked for, if any. */
+  /** Remove Data Source… open, and the stream it was asked for, if any. */
   const [removing, setRemoving] = useState<false | { stream?: string }>(false);
   const [promoting, setPromoting] = useState(false);
-  /** The New Sump dialog: closed, New Log Sump…, or Join Log Sump… (FR-000377-sJpO9KMY). */
+  /** The Add Log Sump dialog: closed, Add Log Sump…, or Join Log Sump… (FR-000377-sJpO9KMY). */
   const [newSump, setNewSump] = useState<false | "new" | "join">(false);
   /** The first start's Docker question (FR-000378-sJpO9KMY), in the main window only. */
   const [dockerAsk, setDockerAsk] = useState(false);
-  /** The first start's New Log Sump…, asked of the projects area (FR-000384-sJpO9KMY). */
+  /** The first start's Add Log Sump…, asked of the projects area (FR-000384-sJpO9KMY). */
   const [firstSump, setFirstSump] = useState(0);
   useEffect(() => {
     if (detached) return;
@@ -175,7 +175,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   }, [bridge]);
   // The Sump menu's Edit… and its chart commands (correlate-sidebar Phase 3).
   const [editing, setEditing] = useState<EditedSump | null>(null);
-  /** The Sump the status bar's Uninstall Sump… asks about (REQ-000070-sJpO9KMY). */
+  /** The Sump the status bar's Uninstall Log Sump… asks about (REQ-000070-sJpO9KMY). */
   const [uninstalling, setUninstalling] = useState<{ id: string; name: string } | null>(null);
   const [chartCommand, setChartCommand] = useState<{
     kind: "capture" | "snapshot";
@@ -637,12 +637,14 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     setPreferences(true);
   }, [bridge]);
 
-  // Close Data Streams: pause the window's active stream, its selection kept.
+  // Pause Collecting: pause the window's active stream, its selection kept.
   const closeActive = useCallback(async () => {
     const id = await bridge.stream?.active();
-    if (!id) return void bridge.status.add("No data stream to close");
+    if (!id) return void bridge.status.add("No data source to pause");
     const r = await pauseStream(bridge.sump.request, id, true);
-    void bridge.status.add(r.ok ? `Closed data stream ${id}; its selection is kept` : r.message);
+    void bridge.status.add(
+      r.ok ? `Paused collecting ${id}; its containers are kept chosen` : r.message,
+    );
     streamsChanged();
   }, [bridge, streamsChanged]);
 
@@ -758,8 +760,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   );
 
   /**
-   * The status bar's Uninstall Sump…, confirmed (REQ-000070-sJpO9KMY): the
-   * store's Delete Log Sump…, which also uninstalls a Sump in no project. It
+   * The status bar's Uninstall Log Sump…, confirmed (REQ-000070-sJpO9KMY): the
+   * store's Remove Log Sump…, which also uninstalls a Sump in no project. It
    * is an explicit removal: a kept Sump is removed when its deployer asks,
    * and its host refuses anyone else (br-SUMP-000016-sJpO9KMY).
    */
@@ -1047,6 +1049,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
           onPreferences={() =>
             detached ? void bridge.sidebar.action("preferences") : openPreferences()
           }
+          onSumpChanged={streamsChanged}
           onNewSump={(mode) =>
             detached
               ? void bridge.sidebar.action(mode === "join" ? "join-sump" : "new-sump")
@@ -1108,7 +1111,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
             />
           ) : activeTab.kind === "project" && (tabPanel?.sumps.length ?? 0) === 0 ? (
             <div className="tab-note" id="tab-view" role="tabpanel">
-              {`${activeTab.label} has no Log Sump yet: New Log Sump… on its menu adds one.`}
+              {`${activeTab.label} has no Log Sump yet: Add Log Sump… on its menu adds one.`}
             </div>
           ) : (
             <TabMemoryProvider tab={activeTab.key} values={tabMemory}>

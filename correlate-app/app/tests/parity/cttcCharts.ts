@@ -188,7 +188,7 @@ export function cttcExportMetricsDialog(): string {
 /**
  * cttc's Create Event dialog (`index.html:458-499`) as `resetEventForm` opens
  * it, adapted as the app's is (REQ-000046-sJpO9KMY): no "Hosted on"; the
- * systems are a data stream (the charts page's), its containers and its host;
+ * systems are a data source (the charts page's), its containers and its host;
  * "Keep longer" in days.
  */
 export function cttcEventFormDialog(): string {
@@ -197,7 +197,7 @@ export function cttcEventFormDialog(): string {
     <p class="dlg-intro muted">Watch CPU/MEM/NET thresholds or a log regex on chosen systems, and automatically take a snapshot or start a recording when the condition is met. Keeps watching until disabled or deleted (see Edit Events).</p>
     <label class="ctl block">Name <input id="event-name" type="text" placeholder="e.g. high CPU on api" /></label>
     <div class="dlg-section-help muted">Systems monitored</div>
-    <div id="event-systems"><label class="ctl block">Data stream <select id="event-stream"><option value="self" selected>This Sump's host</option></select></label><label class="ctl block"><input type="checkbox" data-event-system="1" value="db"> db (container)</label><label class="ctl block"><input type="checkbox" data-event-system="1" value="web"> web (container)</label><label class="ctl block"><input type="checkbox" data-event-system="1" value="__host__"> host (host)</label></div>
+    <div id="event-systems"><label class="ctl block">Data source <select id="event-stream"><option value="self" selected>This Sump's host</option></select></label><label class="ctl block"><input type="checkbox" data-event-system="1" value="db"> db (container)</label><label class="ctl block"><input type="checkbox" data-event-system="1" value="web"> web (container)</label><label class="ctl block"><input type="checkbox" data-event-system="1" value="__host__"> host (host)</label></div>
     <label class="ctl block">Trigger <select id="event-trigger"><option value="conditions">When conditions are met</option><option value="once">Once, at a time</option><option value="cron">On a schedule (cron)</option></select></label>
     <div class="dlg-section-help muted">Conditions (one or more)</div>
     <div id="event-conditions"><div class="keys-box" data-condition-row="1">

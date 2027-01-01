@@ -542,7 +542,6 @@ describe.skipIf(!CODE || headless)(
 
         await sump.click({ button: "right" });
         const entry = (name: string) => sidebar.getByRole("menuitem", { name });
-        expect(await entry("Delete Log Sump…").isDisabled()).toBe(true);
         await entry("Reconnect…").click();
         const asked = await floatWith(app, page, "#dlg-reconnect-sump[open]");
         expect(await asked.frame.getByLabel("SSH target").inputValue()).toBe("ops@box");
@@ -556,9 +555,9 @@ describe.skipIf(!CODE || headless)(
         await expect.poll(() => asked.window.isClosed(), { timeout: 15_000 }).toBe(true);
 
         await sump.click({ button: "right" });
-        await entry("Remove from This App…").click();
+        await entry("Remove Log Sump…").click();
         const sure = await floatWith(app, page, "#dlg-confirm-delete[open]");
-        await sure.frame.getByRole("button", { name: "Remove ops@box" }).click();
+        await sure.frame.getByRole("button", { name: "Hide ops@box" }).click();
         await expect.poll(() => sump.count(), { timeout: 15_000 }).toBe(0);
         await sidebar.locator('[data-id$="/sumps"] > .pn-row').click({ button: "right" });
         await entry("Show Removed Log Sumps").click();

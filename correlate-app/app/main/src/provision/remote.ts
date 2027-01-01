@@ -59,7 +59,7 @@ export const SUMP_ON_HOST =
   `docker ps -aq --filter label=com.docker.compose.project=${REMOTE_PROJECT}; ` +
   `docker volume ls -q --filter label=com.docker.compose.project=${REMOTE_PROJECT}`;
 
-/** Why New Log Sump… stops on a host that already has a Sump, stopped or only its data. */
+/** Why Add Log Sump… stops on a host that already has a Sump, stopped or only its data. */
 export function sumpAlreadyThere(host: string): string {
   return (
     `${host} already has a Log Sump (Docker Compose project "${REMOTE_PROJECT}", ` +
@@ -69,11 +69,11 @@ export function sumpAlreadyThere(host: string): string {
   );
 }
 
-/** What New Log Sump… says of a host whose shared Sump runs (FR-000368-sJpO9KMY). */
+/** What Add Log Sump… says of a host whose shared Sump runs (FR-000368-sJpO9KMY). */
 export function sharedSumpRuns(host: string): string {
   return (
     `${host} already has a shared Log Sump, run by you or by another user there. ` +
-    "Nothing was changed on the host. Join it to use it: your streams stay yours."
+    "Nothing was changed on the host. Join it to use it: your data sources stay yours."
   );
 }
 
@@ -106,7 +106,7 @@ export function parseRunningSumps(stdout: string): RunningSump[] {
 }
 
 /**
- * Where a join goes: the host's running shared Sump. New Log Sump… answers
+ * Where a join goes: the host's running shared Sump. Add Log Sump… answers
  * it instead of installing (br-SUMP-000013-sJpO9KMY, FR-000368-sJpO9KMY).
  */
 export interface JoinOffer {
@@ -132,7 +132,7 @@ export interface RemoteInstall {
 }
 
 /**
- * The installs a host may hold: New Log Sump's, and a secondary promoted by a
+ * The installs a host may hold: Add Log Sump's, and a secondary promoted by a
  * Sump's SSH plugin (`server/plugins/ssh/src/sump_plugin_ssh/promote.py`,
  * `SECONDARY_DIR` and `SECONDARY_PROJECT`). Both may run on one host, on
  * different ports (BUG-000002-sJpO9KMY).
@@ -232,7 +232,7 @@ export function publishedSumpPort(compose: string): number | undefined {
  * The install on the host that serves `sumpPort`, read from each install's
  * compose file, so it is found whether the Sump runs or not; undefined when
  * none does. Acting on a host's Sump goes through this, never through a fixed
- * folder: a host may hold New Log Sump's Sump and a secondary side by side.
+ * folder: a host may hold Add Log Sump's Sump and a secondary side by side.
  */
 export async function findInstall(
   shell: RemoteShell,
@@ -304,7 +304,7 @@ function hostOf(target: string): string {
  * The name of a live Sump (in the catalog, or being provisioned) on the same
  * host and Sump port; a retired one does not count, so an uninstalled host
  * can be added again (br-SUMP-000002-sJpO9KMY, cttc BUG-000004-uKKrzikI). A
- * sub-Sump on that host counts on its own port only: New Sump… there stays
+ * sub-Sump on that host counts on its own port only: Add Log Sump… there stays
  * allowed on another (br-SUMP-000002 as narrowed, FR-000323-sJpO9KMY).
  */
 export function hostWithLiveSump(ctx: RemoteContext, details: RemoteDetails): string | undefined {
@@ -434,7 +434,7 @@ export function hasLocalImage(image: string): Promise<boolean | "no-docker"> {
 
 /**
  * What the user can do when the host cannot get the image: the advice that
- * ends each failure of the copy, naming the New Log Sump dialog's field.
+ * ends each failure of the copy, naming the Add Log Sump dialog's field.
  */
 function imageAdvice(image: string): string {
   return `Pull or build ${image} on this computer, or choose another Server image in the dialog: a registry reference the host can pull, or a .tar image file.`;

@@ -18,7 +18,7 @@ const bridge = {
     onState: none,
     list: async () => SUMPS,
     switchTo: async () => ({ ok: false, step: "check", message: "not here" }),
-    // The data streams, for the data-stream pill (REQ-000027-sJpO9KMY).
+    // The data sources, for the data-stream pill (REQ-000027-sJpO9KMY).
     request: async ({ path }: { path: string }) =>
       path === "/streams"
         ? {

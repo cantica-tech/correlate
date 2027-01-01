@@ -14,9 +14,9 @@ and delete them.
 ## Create an event
 
 1. Choose **New Event…** on the Sump's menu in the sidebar.
-1. Give it a **Name** and choose its **Data stream**.
+1. Give it a **Name** and choose its **Data source**.
 1. Tick the containers to watch. With none ticked, it watches every container
-   the stream follows, those you add later too. Tick **host** to watch the
+   the data source collects, those you add later too. Tick **host** to watch the
    host.
 1. Choose the **Trigger** and the **Action**, described below.
 1. Press **Create event**.

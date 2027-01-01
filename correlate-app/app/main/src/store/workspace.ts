@@ -12,7 +12,7 @@
  *   path it chose: `fileOf` gives back only a file the tree holds.
  * - The selected project's Sump is the window's (br-SUMP-000010-sJpO9KMY):
  *   a Sump of another project is never offered (br-PROJ-000004-sJpO9KMY).
- * - Each Sump's data streams and events (Phase 3, REQ-000069 and
+ * - Each Sump's data sources and events (Phase 3, REQ-000069 and
  *   REQ-000072-sJpO9KMY) are the store's last known lists, merged with what
  *   the Sump last answered (`applyLists`): what it adds joins the store; what
  *   it no longer has is shown disabled, never deleted (br-PROJ-000008).
@@ -59,13 +59,13 @@ export interface TreeFolder {
 /** A node of a tree. */
 export type TreeNode = TreeFile | TreeFolder;
 
-/** A data stream or an event under a Sump. */
+/** A data source or an event under a Sump. */
 export interface PanelNamed {
   id: string;
   name: string;
   /** Why it is disabled: its Sump answered without it (br-PROJ-000008). */
   disabled?: string;
-  /** A data stream a sub-Sump collects: "via <host> (sub-Sump)" (FR-000324-sJpO9KMY). */
+  /** A data source a sub-Sump collects: "via <host> (sub-Sump)" (FR-000324-sJpO9KMY). */
   via?: string;
   /**
    * The sub-Sump collecting it is unreachable (design section 6): the time
@@ -139,7 +139,7 @@ export interface PanelSump {
   elsewhere?: true;
   /**
    * It answers as another Sump (br-PROJ-000008-sJpO9KMY): disabled, with
-   * Revalidate and Use This Sump…; `problem` says why.
+   * Check Again and Review the Change…; `problem` says why.
    */
   mismatch?: true;
   /**
@@ -168,7 +168,7 @@ export interface PanelSump {
    * FR-000339-sJpO9KMY; design section 4.3).
    */
   busy?: string;
-  /** The host a sub-Sump runs on (FR-000339-sJpO9KMY: named by Keep Running on Its Own…). */
+  /** The host a sub-Sump runs on (FR-000339-sJpO9KMY: named by Remove Sub-Sump…). */
   host?: string;
 }
 
@@ -198,7 +198,7 @@ export interface TabView {
   project: string | null;
   /** A metric tab's file. */
   path: string | null;
-  /** A project tab's data stream, as last chosen in it. */
+  /** A project tab's data source, as last chosen in it. */
   stream: string | null;
 }
 
@@ -227,7 +227,7 @@ export interface WorkspaceView {
 export interface SumpShownState {
   state: string;
   reason: string;
-  /** The parent's data stream a sub-Sump collects. */
+  /** The parent's data source a sub-Sump collects. */
   stream?: string;
   version?: string | null;
   needsUpgrade?: boolean;
@@ -275,7 +275,7 @@ export interface WorkspaceDeps {
 export interface SumpLists {
   streams: Named[];
   events: Named[];
-  /** Its data streams a sub-Sump collects: stream ID → the sub-Sump's host (FR-000324-sJpO9KMY). */
+  /** Its data sources a sub-Sump collects: stream ID → the sub-Sump's host (FR-000324-sJpO9KMY). */
   via?: Record<string, string>;
   /** Its events that are turned off, by ID (FR-000395-sJpO9KMY). */
   off?: string[];
@@ -639,7 +639,7 @@ export class Workspace {
     this.keepTabs(left, next ? Workspace.keyOf(next) : null);
   }
 
-  /** The active project tab's data stream, chosen in it (restored with it). */
+  /** The active project tab's data source, chosen in it (restored with it). */
   tabStream(stream: string): void {
     const active = this.activeTab();
     if (active?.kind !== "project" || active.stream === stream) return;
@@ -650,7 +650,7 @@ export class Workspace {
     );
   }
 
-  /** Close a project's tab and its files' tabs (Close Panel). */
+  /** Close a project's tab and its files' tabs (Close Project). */
   private closeTabsOf(project: string): void {
     const tabs = this.tabs();
     const active = this.activeTab();
@@ -834,7 +834,7 @@ export class Workspace {
         got && !got.some((g) => g.id === n.id)
           ? {
               ...n,
-              disabled: `${s.label} no longer has this ${what}: Revalidate once it is back, or delete it from the project.`,
+              disabled: `${s.label} no longer has this ${what}: Check Again once it is back, or delete it from the project.`,
             }
           : { ...n },
       );
@@ -847,7 +847,7 @@ export class Workspace {
       problem,
       recording: this.deps.recordingSump?.() === s.id,
       stale: answered === undefined || problem !== null,
-      streams: ownNamed(s.label, rows(s.streams, answered?.streams, "data stream")).map((row) => {
+      streams: ownNamed(s.label, rows(s.streams, answered?.streams, "data source")).map((row) => {
         const collected = row.disabled ? undefined : answered?.follows?.[row.id];
         const n: PanelNamed = collected ? { ...row, collected } : row;
         const host = answered?.via?.[n.id];
@@ -1057,7 +1057,7 @@ export class Workspace {
   }
 
   /**
-   * What a Sump answered (REQ-000069-sJpO9KMY): its new data streams and
+   * What a Sump answered (REQ-000069-sJpO9KMY): its new data sources and
    * events join its project's lists, kept at once unless the project has
    * unsaved changes; those it no longer has are shown disabled, never
    * removed (br-PROJ-000008). False when no project holds the Sump.
@@ -1088,7 +1088,7 @@ export class Workspace {
   }
 
   /**
-   * Delete a disabled data stream or event from its project (the Sump has
+   * Delete a disabled data source or event from its project (the Sump has
    * it no more); refused for one the Sump still has.
    */
   removeNamed(sump: string, kind: "stream" | "event", id: string): void {
@@ -1101,7 +1101,7 @@ export class Workspace {
     if (!row.disabled)
       throw new StoreError(
         kind === "stream"
-          ? "The Sump still has this data stream: use Remove Data Stream… to remove it."
+          ? "The Sump still has this data source: use Remove Data Source… to remove it."
           : "The Sump still has this event: use Delete Event… to delete it.",
       );
     const key = kind === "stream" ? "streams" : "events";
@@ -1644,13 +1644,13 @@ export class Workspace {
    * Remove a Sump the other app set up from this app only
    * (REQ-000139-sJpO9KMY): the project store is not written, so it works
    * while the other app has the projects. Returns its name; refused for a
-   * Sump this app has an entry for, which Delete Log Sump… takes out.
+   * Sump this app has an entry for, which Remove Log Sump… takes out.
    */
   hideSump(id: string): string {
     const sump = this.store.ownerOfSump(id)?.sumps.find((s) => s.id === id);
     if (!sump) throw new StoreError("That Sump is not in a project any more.");
     if (!this.elsewhere(sump))
-      throw new StoreError(`${sump.label} is connected in this app: use Delete Log Sump….`);
+      throw new StoreError(`${sump.label} is connected in this app: use Remove Log Sump….`);
     this.store.setHidden([...this.store.hidden(), id]);
     return sump.label;
   }

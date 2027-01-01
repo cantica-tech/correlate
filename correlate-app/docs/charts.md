@@ -8,16 +8,16 @@ through time, and save what they show.
 
 **Telemetry** has three charts on one timeline: **CPU %**, **MEM %** and
 **NET** (received and sent together, in kB/s). Each followed container has a
-line in its own color. The charts show the active data stream only, and are
+line in its own color. The charts show the active data source only, and are
 read every 5 seconds.
 
 - CPU % goes above 100 when a container uses more than one core.
 - The [log panels](logs.md) under the charts show the same time range.
-- No lines? "No data stream" means you have none yet. "Nothing followed"
-  means the stream has no container picked. See [Data sources](streams.md).
+- No lines? "No data source" means you have none yet. "Nothing collected"
+  means the host has no container picked. See [Data sources](streams.md).
 
 **Host telemetry** shows the host's own CPU, memory and network under the
-containers', when the stream collects them. ▾ folds it.
+containers', when the data source collects them. ▾ folds it.
 
 ## The legend
 

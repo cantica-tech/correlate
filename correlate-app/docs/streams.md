@@ -7,8 +7,7 @@ telemetry from.
 ## What a data source is
 
 A data source is one Docker host that a Sump collects from, and the containers
-and Swarm services collected there. Some windows still call it a data stream;
-it is the same thing. A Sump can have several:
+and Swarm services collected there. A Sump can have several:
 
 - its own host, listed as the Sump's name followed by "Sources": "web-1
   Sources" for a Sump named web-1. Renaming the Sump renames it;
@@ -48,56 +47,56 @@ A Swarm service has **Copy Name** and **Stop Collecting** only.
    with yours.
 1. Press **Fetch Sources**. The containers and services running there are
    listed.
-1. Tick the ones to follow, then press **Follow Selected**.
+1. Tick the ones to collect, then press **Collect Selected**.
 
 ## Add a host from a log-sump
 
 log-sump is a separate server program that collects logs and telemetry from
 Docker hosts. Despite the name, it is not one of correlate's Log Sumps, and
-this form does not connect to those. To see another Log Sump's streams, add
-that Sump to your project with **New Log Sump…** or **Join Log Sump…**. If
-you do not run a log-sump server, you do not need this form.
+this form does not connect to those. To see what another Log Sump collects,
+add that Sump to your project with **Add Log Sump…**. If you do not run a
+log-sump server, you do not need this form.
 
 1. In **Add Data Source…**, choose **New, from a log-sump…** as the data
-   stream.
+   source.
 1. Type the log-sump's URL: the machine its server runs on and its port, 8080
    unless its configuration changes it, such as `http://logs-1:8080`. The
    Sump opens this address from its own container, so `localhost` does not
    work, even for a log-sump on the Sump's host. Add an API key given by
    whoever runs that server, then press **Fetch Hosts**. The Sump
    keeps the key and never shows it again.
-1. Choose the Docker host, press **Fetch Sources**, tick what to follow, then
-   press **Follow Selected**.
+1. Choose the Docker host, press **Fetch Sources**, tick what to collect,
+   then press **Collect Selected**.
 
 ## Change what is collected
 
 **Choose Containers…**, on the host's menu in the sidebar, opens the same
-list. **Follow Selected** makes the stream follow exactly what is ticked;
-what you untick stops being collected. Click a group's title to tick all of it
+list. **Collect Selected** collects exactly what is ticked; what you untick
+stops being collected. Click a group's title to tick all of it
 or none.
 
-A followed container that is gone shows 🚫 and "no longer available". Pressing
-**Follow Selected** drops it from the list.
+A collected container that is gone shows 🚫 and "no longer available". Pressing
+**Collect Selected** drops it from the list.
 
 ## Switch to another host
 
 Double-click a host in the sidebar, or choose **Show in Tab** on its menu. The
 project's tab then shows that host's charts and logs, live, in place of the
-one it showed before. The data stream button in the status bar
-lists them all: click it, then click a stream. Switching changes what you see,
+one it showed before. The data source button in the status bar
+lists them all: click it, then click a host. Switching changes what you see,
 not what is collected.
 
 ## Pause, resume or remove
 
 - **Pause Collecting**, on the host's menu, stops collecting and keeps its
   chosen containers. **Resume Collecting** starts it again.
-- **Close Data Streams**, on the status bar button's right-click menu, pauses
-  the active stream in the same way.
+- **Pause Collecting**, on the status bar button's right-click menu too, pauses
+  the host shown now.
 - **Remove Data Source…** stops collecting and forgets the connection, what
   was collected and the host's key. The records already collected stay. The
   Sump's own host cannot be removed: pause it instead.
 
-Changing or removing the stream you are recording asks first, since it
+Changing or removing the data source you are recording asks first, since it
 abandons the recording.
 
 ## Add a sub-Sump to a host
@@ -110,7 +109,13 @@ and what access that gives, and does nothing until you press **Create
 Sub-Sump**.
 
 The host's row then says **via sub-Sump**, with the sub-Sump's problems if it
-has any, and its menu renames, upgrades, releases or deletes the sub-Sump.
+has any, and its menu gains the sub-Sump's items:
+
+- **Upgrade Sub-Sump…**, only while it needs it.
+- **Sub-Sump Settings…** renames it.
+- **Remove Sub-Sump…** asks whether to leave it running on its own, as an
+  ordinary Log Sump, or to uninstall it. Once uninstalled, your Sump collects
+  that host itself again.
 
 ## If something goes wrong
 

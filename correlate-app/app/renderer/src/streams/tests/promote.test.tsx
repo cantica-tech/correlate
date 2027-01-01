@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Create Sub-Sump on This Host… (FR-000324-sJpO9KMY; br-FED-000001 and
+ * Add Sub-Sump… (FR-000324-sJpO9KMY; br-FED-000001 and
  * br-FED-000004-sJpO9KMY as narrowed): a promoted stream says "via <host>
  * (sub-Sump)", only SSH streams without a sub-Sump are offered, the consent
  * dialog names what will happen, Cancel sends nothing, and Create sends the
@@ -128,7 +128,7 @@ describe("TEST-000324-sJpO9KMY: the consent dialog", () => {
     await mount(b);
     const dialog = document.querySelector("#dlg-promote");
     expect(dialog?.getAttribute("aria-labelledby")).toBeTruthy();
-    expect(dialog?.querySelector("h2")?.textContent).toBe("Create Sub-Sump on This Host");
+    expect(dialog?.querySelector("h2")?.textContent).toBe("Add Sub-Sump");
     const consent = document.querySelector("#promote-consent")?.textContent ?? "";
     expect(consent).toContain("deploy@gateway installs a sub-Sump on lab, over SSH as ops");
     expect(consent).toContain("version 0.9.0");

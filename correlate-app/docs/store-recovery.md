@@ -139,7 +139,7 @@ Each message appears in the status bar and stays in its history.
 
 - `was not deleted:`
 
-  A step of Delete Project… or Delete Log Sump… failed; the project and its
+  A step of Delete Project… or Remove Log Sump… failed; the project and its
   Sumps stay as the dialog lists. Fix the cause (often a Sump host that cannot
   be reached), then delete again.
 

@@ -24,7 +24,7 @@
  * the confirmation named as not answering, a sub-Sump under a parent that
  * answers included, uninstalling nothing on its host (FR-000344-sJpO9KMY).
  *
- * Leave Log Sump… (FR-000369-sJpO9KMY) takes a shared Sump out of its
+ * Remove Log Sump… (FR-000369-sJpO9KMY) takes a shared Sump out of its
  * project once the Sump removed this user; nothing is uninstalled.
  *
  * At start, a Sump still marked was cut off by a stop: retired in the catalog
@@ -43,7 +43,7 @@ export type Outcome =
       message: string;
       /**
        * Refused because the Sump is kept on its host and this was a Delete,
-       * not its deployer's Remove from Host… (br-SUMP-000016-sJpO9KMY).
+       * not its deployer's Remove Log Sump… (br-SUMP-000016-sJpO9KMY).
        */
       kept?: true;
     };
@@ -72,7 +72,7 @@ export interface UninstallDeps {
   uninstall(sump: string, options?: { removeKept?: boolean }): Promise<Outcome>;
   /** Tell the windows the store changed. */
   changed(): void;
-  /** The catalog's name for a Sump in no project (the status bar's Uninstall Sump…). */
+  /** The catalog's name for a Sump in no project (the status bar's Uninstall Log Sump…). */
   nameOf?(sump: string): string | undefined;
   /**
    * Detach a sub-Sump through its parent (FR-000339-sJpO9KMY): it keeps
@@ -184,7 +184,12 @@ export interface DeleteOptions {
   /** Only take the Sump out of its project: it does not answer (FR-000341-sJpO9KMY). */
   takeOut?: boolean;
   /**
-   * Its deployer's Remove from Host… of a kept Sump (FR-000414-sJpO9KMY):
+   * Take it out of its project and leave it running (FR-000444-sJpO9KMY,
+   * br-SUMP-000004-sJpO9KMY): a kept Sump, or one only this user uses.
+   */
+  leaveRunning?: boolean;
+  /**
+   * Its deployer's Remove Log Sump… of a kept Sump (FR-000414-sJpO9KMY):
    * uninstalled, not only taken out of the project.
    */
   removeKept?: boolean;
@@ -267,6 +272,13 @@ export async function deleteSump(
     const shared = await deps.users?.(sump).catch(() => undefined);
     if (shared?.ok && shared.kept)
       return detachKept(workspace, owner.name, stored, deps, shared.deployer ?? null);
+    // Others use it: this user leaves it instead (br-SUMP-000013-sJpO9KMY).
+    if (options.leaveRunning && shared?.ok && !shared.alone)
+      return {
+        ok: false,
+        message: `Nothing was changed: others use ${stored.label}, so you stop using it instead of leaving it running.`,
+      };
+    if (options.leaveRunning) return detachKept(workspace, owner.name, stored, deps, undefined);
   }
   const abandoned = await deps.abandonRecording(sump);
   if (!abandoned.ok)
@@ -377,7 +389,7 @@ async function handleChild(
  * Take a Sump that does not answer out of its project, uninstalling nothing
  * (FR-000341-sJpO9KMY): its recording abandoned first; its sub-Sumps stay, as
  * orphaned, with no parent and the address each last had. Refused while it
- * answers: then Delete Log Sump… uninstalls it.
+ * answers: then Remove Log Sump… uninstalls it.
  */
 async function takeOut(
   workspace: Workspace,
@@ -410,7 +422,7 @@ async function takeOut(
 }
 
 /**
- * Leave Log Sump… (br-SUMP-000013-sJpO9KMY, FR-000369-sJpO9KMY): the
+ * Remove Log Sump… (br-SUMP-000013-sJpO9KMY, FR-000369-sJpO9KMY): the
  * recording on it abandoned, as the confirmation named it, then the Sump asked
  * to remove this user, and only once it did, the Sump taken out of its
  * project. A Sump with sub-Sumps is not left: they are deleted or kept
@@ -452,12 +464,14 @@ export async function leaveSump(
   deps.changed();
   return {
     ok: true,
-    message: `You left ${stored.label}; your streams on it are removed, and it left ${owner.name}. It keeps running for its other users.`,
+    message: `You left ${stored.label}; your data sources on it are removed, and it left ${owner.name}. It keeps running for its other users.`,
   };
 }
 
 /**
- * A kept Sump deleted from its project (FR-000413-sJpO9KMY): its recording
+ * A Sump taken out of its project and left running: a kept one
+ * (FR-000413-sJpO9KMY), or, with `deployer` undefined, one its last user
+ * leaves running (FR-000444-sJpO9KMY). Its recording
  * abandoned, then it and its sub-Sumps leave the project; it keeps running
  * on its host and stays among the Sumps in no project, nothing uninstalled
  * (br-SUMP-000016-sJpO9KMY).
@@ -467,7 +481,7 @@ async function detachKept(
   projectName: string,
   stored: StoreSump,
   deps: UninstallDeps,
-  deployer: string | null,
+  deployer: string | null | undefined,
 ): Promise<SumpDeletion> {
   const abandoned = await deps.abandonRecording(stored.id);
   if (!abandoned.ok)
@@ -485,12 +499,15 @@ async function detachKept(
   return {
     ok: true,
     kept: true,
-    message: `${stored.label} left ${projectName}; it is kept on its host${by} and keeps running. Nothing was uninstalled.`,
+    message:
+      deployer === undefined
+        ? `${stored.label} left ${projectName}; it keeps running on its host. Nothing was uninstalled.`
+        : `${stored.label} left ${projectName}; it is kept on its host${by} and keeps running. Nothing was uninstalled.`,
   };
 }
 
 /**
- * Uninstall a Sump in no project (the status bar's Uninstall Sump…,
+ * Uninstall a Sump in no project (the status bar's Uninstall Log Sump…,
  * REQ-000070-sJpO9KMY): its recording abandoned first, as for one in a
  * project, with nothing to take it out of.
  */
@@ -557,7 +574,7 @@ export async function upgradeSump(
   return { ok: true, message: `Upgraded ${sump.label} to${version}; its records were kept.` };
 }
 
-/** A sub-Sump of a project, still under its parent, for Upgrade… and Keep Running on Its Own…. */
+/** A sub-Sump of a project, still under its parent, for Upgrade… and Remove Sub-Sump…. */
 function subSump(
   workspace: Workspace,
   id: string,
@@ -613,7 +630,7 @@ export async function upgradeChild(
 }
 
 /**
- * Keep Running on Its Own… (FR-000339-sJpO9KMY): marked busy, detached
+ * Remove Sub-Sump… (FR-000339-sJpO9KMY): marked busy, detached
  * through its parent, then out of the project (and, by `deps.detach`, the
  * catalog); a failure keeps it, with the parent's reason. On success,
  * `reconnect` says where it runs, for the Reconnect… dialog that opens next.

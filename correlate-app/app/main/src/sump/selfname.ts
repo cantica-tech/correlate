@@ -1,5 +1,5 @@
 /**
- * What the app calls a Sump's own-host data stream ("self"): "<the Sump's
+ * What the app calls a Sump's own-host data source ("self"): "<the Sump's
  * name> Sources" (REQ-000142-sJpO9KMY). The Sump itself calls it "This Sump's
  * host", since it does not know the name this app gives it, so the name is put
  * in here, where its answers pass, and follows a rename.

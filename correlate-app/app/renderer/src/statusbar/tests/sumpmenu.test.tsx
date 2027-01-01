@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The Sump pill's menu (correlate-sidebar Phase 3, REQ-000070-sJpO9KMY): New
- * Sump…, Edit Sump… and Uninstall Sump… work once the shell runs them, the
+ * Sump…, Sump Settings… and Uninstall Log Sump… work once the shell runs them, the
  * last two on this window's Sump and disabled without one; without the shell
  * they stay disabled, saying they are not available yet.
  */
@@ -63,24 +63,24 @@ describe("REQ-000070-sJpO9KMY: the Sump pill's menu", () => {
       { onSumpAction: (name, sump) => void ran.push([name, sump?.id]) },
       { id: "s1", name: "Lab" },
     );
-    for (const label of ["New Sump…", "Edit Sump…", "Uninstall Sump…"]) {
+    for (const label of ["Add Log Sump…", "Sump Settings…", "Uninstall Log Sump…"]) {
       expect(entry(label)?.disabled).toBe(false);
     }
-    await act(async () => entry("Uninstall Sump…")?.click());
+    await act(async () => entry("Uninstall Log Sump…")?.click());
     expect(ran).toEqual([["uninstall-sump", "s1"]]);
   });
 
   it("disables Edit and Uninstall with no Sump in the window, New still works", async () => {
     const entry = await openMenu({ onSumpAction: () => {} }, null);
-    expect(entry("New Sump…")?.disabled).toBe(false);
-    expect(entry("Edit Sump…")?.disabled).toBe(true);
-    expect(entry("Uninstall Sump…")?.title).toBe("Remove a Sump (no Sump in this window)");
+    expect(entry("Add Log Sump…")?.disabled).toBe(false);
+    expect(entry("Sump Settings…")?.disabled).toBe(true);
+    expect(entry("Uninstall Log Sump…")?.title).toBe("Remove a Sump (no Sump in this window)");
   });
 
   it("keeps them disabled, not available yet, without the shell", async () => {
     const entry = await openMenu({}, { id: "s1", name: "Lab" });
-    expect(entry("New Sump…")?.disabled).toBe(true);
-    expect(entry("New Sump…")?.title).toBe("Provision a Sump (Not available yet)");
+    expect(entry("Add Log Sump…")?.disabled).toBe(true);
+    expect(entry("Add Log Sump…")?.title).toBe("Provision a Sump (Not available yet)");
   });
 });
 

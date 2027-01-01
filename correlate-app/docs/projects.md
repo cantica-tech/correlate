@@ -19,10 +19,11 @@ shows a panel for each project you have loaded.
 - **Rename** (F2 on a project's row) renames it in place.
 - **Save Project** (Ctrl+S) saves the active tab's project. A project with
   unsaved changes shows •.
-- **Close Panel** (the project's menu) takes the panel away. The project
+- **Close Project** (the project's menu) takes the panel away. The project
   stays in the store, and Load Project… brings it back.
 - **Delete Project…** asks first, listing what will happen:
-  1. A recording on one of its Sumps is stopped and saved.
+  1. A recording on one of its Sumps is abandoned. Cancel and stop the
+     recording first to keep it.
   1. Each of its Sumps is uninstalled from its host, except a Sump kept on
      its host: that one only leaves the project, and keeps running.
   1. Its metric files are kept in Kept Files, in a folder named
@@ -44,8 +45,9 @@ drops your unsaved changes. Cancel leaves both as they are.
 A Log Sump collects your containers' logs and telemetry. Each Sump belongs to
 exactly one project.
 
-- **New Log Sump…** (the project's menu) installs a Sump on a host over SSH;
-  it joins that project.
+- **Add Log Sump…** (the menu of the project, or of its Log Sumps) installs a
+  Sump on a host over SSH, or joins one that runs there. It goes in that
+  project.
 - The status bar's Sump switcher lists the active project's Sumps, then the
   Sumps in no project. Choosing a Sump in no project adds it to the active
   project, unsaved until Save.
@@ -56,14 +58,12 @@ exactly one project.
 - A Sump's row shows its state: ⚠ when it cannot be reached or needs
   reconnecting, ⏺ while it records.
 - Its data sources and events appear under it. A data source the Sump no longer
-  has is shown disabled, with the reason, and offers Revalidate and Delete…
-  (from the project only). Nothing is ever deleted on its own.
-- **Delete Log Sump…** uninstalls the Sump from its host, then takes it out of
-  the project. A Sump kept on its host only leaves the project; see below.
+  has is shown disabled, with the reason. Its menu has **Check Again**, and an
+  item to take it out of the project. Nothing is ever deleted on its own.
 
 ### Add a Log Sump
 
-1. Choose **New Log Sump…** on the project's menu.
+1. Choose **Add Log Sump…** on the project's menu.
 1. Choose the host's shared Sump, a private one (see below), or to join a
    private one that runs already. When the host has a shared Sump, correlate
    offers to join it instead of installing a second one.
@@ -77,34 +77,66 @@ exactly one project.
 ### Private Log Sumps
 
 A private Log Sump runs beside the host's shared one, on ports of its own.
-People join it with **Join Log Sump…**, its address and its access key. The
-key is shown once, to its owner, who alone can replace it: after that the old
-key lets no one else in, and those who joined stay.
+People join it with **Add Log Sump…**, choosing to join a private Sump and
+giving its address and its access key. The key is shown once, to its owner,
+who alone can replace it, in **Sump Settings…**: after that the old key lets
+no one else in, and those who joined stay.
 
 ### Sump templates
 
-**Save as Template…** on a Sump's menu keeps its ports, data sources and
-events, to start the next Sump from in **New Log Sump…** or the setup wizard.
+**Save as Template…**, in **Sump Settings…**, keeps its ports, data sources and
+events, to start the next Sump from in **Add Log Sump…** or the setup wizard.
 No host, user or key is kept. **File > Sump Templates…** lists the templates,
 to change or delete them.
+
+### Sump settings
+
+**Sump Settings…**, on a Sump's menu, has what you change rarely:
+
+- its name, and another SSH key to reach it with. The new key must log in
+  before it replaces the old one;
+- **Upgrade…**, when the app is newer than the Sump;
+- **Replace Access Key…**, for a private Sump you own;
+- **Keep on Host**, described below;
+- **Save as Template…**, described above.
+
+Save a changed name or key first: the buttons wait until you do. A sub-Sump
+has **Sub-Sump Settings…**, on its host's menu, with its name and its upgrade.
 
 ### Sumps kept on their host
 
 A Sump can stay on its host until the person who installed it, its
-deployer, removes it. Tick **Keep on this host until I remove it** in New
-Log Sump…, or later choose **Keep on Host** on the Sump's menu. Only its
-deployer sees that item; **Don't Keep on Host** turns it off again. For a
+deployer, removes it. Tick **Keep on this host until I remove it** in Add
+Log Sump…, or later press **Keep on Host** in Sump Settings…. Only its
+deployer sees that button; **Don't Keep on Host** turns it off again. For a
 Sump installed before this existed, its owner can keep it and becomes its
 deployer.
 
-- **Delete Log Sump…** and **Delete Project…** only take a kept Sump out of
-  the project. It keeps running on its host, and the status bar's Sump
-  switcher still lists it, so you can add it to a project again.
-- **Remove from Host…**, on its deployer's menu, uninstalls it: its
-  containers, image and data. It is offered once no one else uses the Sump.
-  For a kept Sump in no project, its deployer uses the status bar's
-  **Uninstall Sump…** instead.
-- Its deployer cannot leave a kept Sump. Turn Keep on Host off first.
+Delete Project… only takes a kept Sump out of the project. Its deployer
+cannot stop using it: they take it out of the project, or uninstall it once no
+one else uses it.
+
+### Remove a Log Sump
+
+**Remove Log Sump…**, last on a Sump's menu, asks what should become of it. It
+offers only what can be done now, with the choice that destroys least already
+selected, and lists what each one does before you confirm:
+
+- **Hide it in this app only**: for a Sump the other correlate app set up.
+- **Take it out of the project and leave it running**: when only you use it,
+  or when it is kept on its host. The status bar's Sump switcher still lists
+  it, so you can add it to a project again.
+- **Stop using it**: when others use it too. Your data sources on it are
+  removed, and it keeps running for them.
+- **Uninstall it from its host**: its containers, its image and everything it
+  collected are removed. It is offered once no one else uses the Sump, and for
+  a kept one only to its deployer.
+
+With one choice left, the dialog only asks you to confirm it. A Sump that does
+not answer can only be taken out: nothing is uninstalled on its host.
+
+A Sump in no project has **Uninstall Log Sump…** instead, on the menu of the
+status bar's Sump pill.
 
 ## Updates and Sump upgrades
 
@@ -125,7 +157,8 @@ release is never offered.
   AppImage in its folder. Finish the install yourself and start the new
   version. Nothing is downloaded until you click.
 - After the update, each Sump you installed shows "needs upgrading". Its
-  **Upgrade…** takes it to the app's version over SSH and keeps its records.
+  **Upgrade…**, on its menu and in Sump Settings…, takes it to the app's
+  version over SSH and keeps its records.
 - A Sump newer than the app is never taken back: its Upgrade… says to
   update the app first.
 - When the host cannot reach the registry, choose **From a local .tar or
@@ -205,8 +238,8 @@ Pause and Stop Recording, and the chart's ⏺ ⏸ ⏹) act on the active tab:
 - While a recording runs in one project, the other projects' tabs cannot
   pause or stop it; their items say where it runs. Click the status bar's
   recording text to go to its tab.
-- Switching tabs, Sumps or data streams never stops a recording. Closing its
-  tab doesn't either. Removing or editing the recording's own data stream
+- Switching tabs, Sumps or data sources never stops a recording. Closing its
+  tab doesn't either. Removing or editing the recording's own data source
   asks first, since it drops what is not saved. Cancel and stop the recording
   to keep it.
 - If correlate closes while it records, it asks at the next start how to go
@@ -222,9 +255,9 @@ Pause and Stop Recording, and the chart's ⏺ ⏸ ⏹) act on the active tab:
 1. **Log Sump**: install one on a host over SSH, install one on this
    computer (offered only when Docker may be used here and answers; the page
    says why otherwise), or join one running on a host. A Sump template can
-   fill the ports, the image, the data streams and the events.
-1. **Data streams**: what the Sump's own stream follows, and the streams to
-   add, over SSH or from a log-sump, with the containers each follows.
+   fill the ports, the image, the data sources and the events.
+1. **Data sources**: what is collected on the Sump's own host, and the hosts to
+   add, over SSH or from a log-sump, with the containers collected on each.
 1. **Events**: those a template or a script brings. Add more with New
    Event… once the project is set up.
 1. **Summary**: every step that will run, in order.
@@ -295,14 +328,14 @@ wizard asks for it again.
   the host. Your key is added to the Sump's users and the owner stays. A
   Sump this computer already knows is linked at once; one that was local on
   the other computer is linked to this computer's local Sump. Until then,
-  Delete Log Sump only takes such a Sump out of the project.
+  Remove Log Sump… only takes such a Sump out of the project.
 - A Sump set up in the other correlate app (the desktop app or the VS Code
   extension, which share the projects) shows ⚠; point at the mark to read
   why. **Reconnect…** connects this app to it, and asks for its address when
-  the projects do not have it. **Remove from This App…** stops showing it
-  here only; **Show Removed Log Sumps**, in the menu of Log Sumps, brings it
-  back. Both work while the other app is open. **Delete Log Sump…** takes it
-  out of the project in both apps, once the projects are writable.
+  the projects do not have it. **Remove Log Sump…** can hide it in this app
+  only; **Show Removed Log Sumps**, in the menu of Log Sumps, brings it back.
+  Both work while the other app is open. Once the projects are writable,
+  Remove Log Sump… can also take it out of the project in both apps.
 
 ## If something goes wrong
 

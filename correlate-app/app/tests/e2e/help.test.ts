@@ -96,7 +96,7 @@ describe.skipIf(headless)("REQ-000145-sJpO9KMY: a dialog's question mark, in the
     try {
       await create(main, "Payments");
       await row(main, "Payments").click({ button: "right" });
-      await main.getByRole("menuitem", { name: "New Log Sump…" }).click();
+      await main.getByRole("menuitem", { name: "Add Log Sump…" }).click();
       // A first Sump asks for the key vault's passphrase where there is no keychain.
       const vault = main.locator("#dlg-vault[open]");
       const dialog = main.locator("dialog[open]:not(#dlg-vault)");

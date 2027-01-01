@@ -1,5 +1,5 @@
 /**
- * Our side of the New Sump dialog's parity check (REQ-000058-sJpO9KMY): our
+ * Our side of the Add Log Sump dialog's parity check (REQ-000058-sJpO9KMY): our
  * NewSumpDialog, open, nothing filled in, on a bridge giving the app's key.
  */
 import { createRoot } from "react-dom/client";

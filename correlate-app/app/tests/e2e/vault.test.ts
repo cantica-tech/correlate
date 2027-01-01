@@ -37,17 +37,17 @@ const vaultState = (main: Page) =>
     ).correlate.vault.state({ create: true }),
   );
 
-/** New Log Sump… from the Log Sumps group of `project`. */
+/** Add Log Sump… from the Log Sumps group of `project`. */
 async function newLogSump(main: Page, project: string): Promise<void> {
   const panel = main.locator(`section[aria-label^="Project ${project}"]`).first();
   await panel.locator('[role="treeitem"][aria-label^="Log Sumps"] > .pn-row').first().click({
     button: "right",
   });
-  await main.locator('#ctxmenu [role="menuitem"]', { hasText: "New Log Sump…" }).click();
+  await main.locator('#ctxmenu [role="menuitem"]', { hasText: "Add Log Sump…" }).click();
   await main.locator("#dlg-gateway-setup").waitFor({ state: "visible" });
 }
 
-/** The app's own key, once New Log Sump… shows it. */
+/** The app's own key, once Add Log Sump… shows it. */
 async function ownKey(main: Page): Promise<string> {
   await main.waitForFunction(
     () => (document.querySelector("#gw-own-key") as HTMLInputElement | null)?.value,

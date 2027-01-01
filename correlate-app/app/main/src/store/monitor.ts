@@ -1,7 +1,7 @@
 /**
  * The discrepancy monitor (Phase 3 of the correlate-sidebar roadmap,
  * REQ-000069 and REQ-000072-sJpO9KMY; br-PROJ-000008-sJpO9KMY): asks each
- * Sump of the loaded panels for its data streams and events, and hands the
+ * Sump of the loaded panels for its data sources and events, and hands the
  * answer to the workspace, which adds what is new and shows disabled what the
  * Sump no longer has. It never deletes anything.
  *
@@ -17,7 +17,7 @@ export type ListsAnswer = { ok: true; value: SumpLists } | { ok: false; problem:
 
 /** What the monitor needs from the rest of the app. */
 export interface MonitorDeps {
-  /** Ask a Sump for its data streams and events (logging in as needed). */
+  /** Ask a Sump for its data sources and events (logging in as needed). */
   ask(sump: string): Promise<ListsAnswer>;
   /** Whether a Sump can be asked now: not unreachable, retired or being uninstalled. */
   canAsk(sump: string): boolean;

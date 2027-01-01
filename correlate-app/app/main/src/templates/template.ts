@@ -1,26 +1,26 @@
 /**
  * A Sump template (FEAT-000096-sJpO9KMY, REQ-000113-sJpO9KMY): what New Log
  * Sump… asks for and what is then set up on the new Sump. It holds the
- * image choice, the Sump and SSH ports, the data streams and what they
+ * image choice, the Sump and SSH ports, the data sources and what they
  * follow, and the events' definitions; never the Sump's host, an SSH user, a
  * key or any secret, so a template can be shown and exported safely
  * (decision 1). A template is not linked to the Sumps made from it.
  */
 
-/** The image a Sump made from the template runs, as New Log Sump… offers it. */
+/** The image a Sump made from the template runs, as Add Log Sump… offers it. */
 export type TemplateImage =
   | { kind: "default" }
   | { kind: "registry"; ref: string }
   | { kind: "file"; path: string };
 
-/** What a data stream follows. */
+/** What a data source follows. */
 export interface TemplateFollowed {
   containers: string[];
   services: string[];
 }
 
 /**
- * A data stream to add: over SSH (`target` `user@host` or `host`, `port`),
+ * A data source to add: over SSH (`target` `user@host` or `host`, `port`),
  * or a log-sump Docker host (`url`, `dockerHost`; its API key never kept).
  */
 export type TemplateStream =
@@ -115,30 +115,30 @@ export function imageProblem(value: unknown): string | undefined {
   return "the image choice must be default, registry or file";
 }
 
-/** Why `value` is not a template's data stream, or undefined. */
+/** Why `value` is not a template's data source, or undefined. */
 export function templateStreamProblem(value: unknown): string | undefined {
-  if (!isRecord(value)) return "a data stream must be an object";
+  if (!isRecord(value)) return "a data source must be an object";
   const followed = followedProblem(value.followed);
   if (followed) return followed;
   if (value.kind === "ssh") {
-    if (!isText(value.target)) return "an SSH stream needs its target";
-    if (!isPort(value.port)) return "an SSH stream's port must be 1-65535";
+    if (!isText(value.target)) return "an SSH data source needs its target";
+    if (!isPort(value.port)) return "an SSH data source's port must be 1-65535";
     return undefined;
   }
   if (value.kind === "logsump") {
-    if (!isText(value.url, 2048)) return "a log-sump stream needs its server's URL";
-    if (!isText(value.dockerHost)) return "a log-sump stream needs its Docker host";
+    if (!isText(value.url, 2048)) return "a log-sump data source needs its server's URL";
+    if (!isText(value.dockerHost)) return "a log-sump data source needs its Docker host";
     if ("apiKey" in value || "api_key" in value) return "a template never holds a key";
     return undefined;
   }
-  return "a data stream's kind must be ssh or logsump";
+  return "a data source's kind must be ssh or logsump";
 }
 
 /** Why `value` is not a template's event, or undefined. */
 export function templateEventProblem(value: unknown): string | undefined {
   if (!isRecord(value)) return "an event must be an object";
   if (!isText(value.name, 256)) return "an event needs its name";
-  if (!isText(value.stream, 512)) return "an event needs its data stream";
+  if (!isText(value.stream, 512)) return "an event needs its data source";
   return undefined;
 }
 
@@ -156,7 +156,7 @@ export function templateProblem(value: unknown): string | undefined {
     const self = followedProblem(value.selfFollowed);
     if (self) return `the Sump's own stream: ${self}`;
   }
-  if (!Array.isArray(value.streams)) return "a template's data streams must be a list";
+  if (!Array.isArray(value.streams)) return "a template's data sources must be a list";
   for (const s of value.streams) {
     const problem = templateStreamProblem(s);
     if (problem) return problem;

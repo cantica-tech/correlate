@@ -3,7 +3,7 @@
  * 5): cttc's `#dlg-set` markup (`index.html:312-375` at d8a444b) as cttc's
  * code leaves it after a fetch (`set-dialog.ts`: the status line, the
  * `#docker-targets` groups with ✔ marks and a gone target), with
- * correlate-app's labels and data: a data stream select where cttc had its
+ * correlate-app's labels and data: a data source select where cttc had its
  * connection fields (its choices correlate-app's, the log-sump one of
  * REQ-000057-sJpO9KMY included), and no transforms box (correlate-app has
  * none yet).
@@ -33,10 +33,10 @@ export function cttcStreamsDialog(): string {
     .join("");
   const options = STREAMS.map((s) => `<option value="${s.id}">${s.label}</option>`).join("");
   return `<dialog id="dlg-set">
-    <h2 id="dlg-set-title">Edit Data Streams</h2>
+    <h2 id="dlg-set-title">Choose Containers</h2>
     <fieldset class="dlg-section" id="set-source-box">
       <legend>${svg("set-source", "legend-icon")}Set source</legend>
-      <label class="ctl block">Data stream <select id="stream-select">${options}<option value="">New, over SSH…</option><option value="new:logsump">New, from a log-sump…</option></select></label>
+      <label class="ctl block">Data source <select id="stream-select">${options}<option value="">New, over SSH…</option><option value="new:logsump">New, from a log-sump…</option></select></label>
       <div class="ctl fetch-row">
         <button id="btn-ps-refresh" class="btn-fetch" title="Lists the containers and services running there now">${svg("fetch", "btn-fetch-icon")}<span id="btn-ps-refresh-label">Fetch Sources</span></button>
       </div>
@@ -50,8 +50,8 @@ export function cttcStreamsDialog(): string {
       <div id="docker-targets"><div class="group" title="Click to select/deselect all of this group">Containers (docker logs)</div>${rows}${gone}</div>
     </fieldset>
     <div class="dlg-actions">
-      <button id="dlg-cancel" title="Close without changing what is followed">Cancel</button>
-      <button id="dlg-ok" class="primary" title="Follow exactly the ticked containers and services">Follow Selected</button>
+      <button id="dlg-cancel" title="Close without changing what is collected">Cancel</button>
+      <button id="dlg-ok" class="primary" title="Collect exactly the ticked containers and services">Collect Selected</button>
     </div>
   </dialog>`;
 }
@@ -65,15 +65,15 @@ export function cttcRemoveDialog(): string {
     .map((s) => `<option value="${s.id}">${s.label}</option>`)
     .join("");
   return `<dialog id="dlg-remove-daemon">
-    <h2>Remove Data Stream</h2>
-    <p class="dlg-intro muted">Stops collecting a data stream and forgets it: its connection, its selection and its host key. Its records stay. Close Data Streams keeps it; this doesn't.</p>
-    <label class="ctl block">Saved data streams
-      <select id="remove-daemon-select"><option value="">— pick a data stream to remove —</option>${options}</select>
+    <h2>Remove Data Source</h2>
+    <p class="dlg-intro muted">Stops collecting a data source and forgets it: its connection, its selection and its host key. Its records stay. Pause Collecting keeps it; this doesn't.</p>
+    <label class="ctl block">Saved data sources
+      <select id="remove-daemon-select"><option value="">— pick a data source to remove —</option>${options}</select>
     </label>
     <div id="remove-daemon-status" class="muted"></div>
     <div class="dlg-actions">
       <button id="dlg-remove-daemon-close" title="Close without removing anything">Close</button>
-      <button id="dlg-remove-daemon-delete" class="btn-danger" disabled title="Stop collecting this data stream and forget it">Delete</button>
+      <button id="dlg-remove-daemon-delete" class="btn-danger" disabled title="Stop collecting this data source and forget it">Delete</button>
     </div>
   </dialog>`;
 }

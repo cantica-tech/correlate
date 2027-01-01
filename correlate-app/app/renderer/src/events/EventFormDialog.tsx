@@ -2,7 +2,7 @@
  * cttc's Create Event / Edit Event dialog (`#dlg-event-form`,
  * `index.html:458-499`, `dialogs.ts`; REQ-000046-sJpO9KMY Requirement 3).
  * Changed from cttc's: no "Hosted on" (events always run on the Sump, D7);
- * the systems are the window's Sump's data stream, its containers (none
+ * the systems are the window's Sump's data source, its containers (none
  * ticked: all, those it follows later too) and its host; the action's minutes
  * in one field; "Keep longer" in days (at most 30) instead of seconds.
  *
@@ -83,7 +83,7 @@ export interface EventFormDialogProps {
   /** The event edited, or null to create one. */
   editing: SumpEvent | null;
   request: SumpRequester;
-  /** The window's active data stream, picked first when creating. */
+  /** The window's active data source, picked first when creating. */
   activeStream: string | null;
   /** The containers ticked first when creating, as a container's row asks (FR-000439-sJpO9KMY). */
   containers?: readonly string[] | null;
@@ -156,7 +156,7 @@ function EventFormDialogShown(props: EventFormDialogProps) {
     if (trigger === "once" && (at === null || !Number.isFinite(at)))
       return say("pick when it fires");
     if (!name.trim()) return say("give the event a name");
-    if (!stream) return say("pick a data stream");
+    if (!stream) return say("pick a data source");
     const spec: EventSpec = {
       name: name.trim(),
       stream,
@@ -219,13 +219,13 @@ function EventFormDialogShown(props: EventFormDialogProps) {
       <div className="dlg-section-help muted">Systems monitored</div>
       <div id="event-systems">
         <label className="ctl block">
-          Data stream{" "}
+          Data source{" "}
           <select
             id="event-stream"
             value={stream}
             onChange={(e) => setStream(e.currentTarget.value)}
           >
-            {stream === "" ? <option value="">— pick a data stream —</option> : null}
+            {stream === "" ? <option value="">— pick a data source —</option> : null}
             {streams.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.label}

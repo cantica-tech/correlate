@@ -40,7 +40,7 @@ export interface Track {
 /** Per container name. */
 export type Tracks = Record<string, Track>;
 
-/** A data stream or an event of a Sump, as last known. */
+/** A data source or an event of a Sump, as last known. */
 export interface Named {
   id: string;
   name: string;
@@ -134,7 +134,7 @@ export interface StoreProject {
 export interface StoreTab {
   kind: "project" | "metric" | "sumplog";
   id: string;
-  /** A project tab's data stream, to restore (REQ-000080-sJpO9KMY). */
+  /** A project tab's data source, to restore (REQ-000080-sJpO9KMY). */
   stream?: string;
 }
 

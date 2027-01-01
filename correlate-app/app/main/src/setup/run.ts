@@ -2,7 +2,7 @@
  * The setup runner (FEAT-000101-sJpO9KMY, FR-000399-sJpO9KMY): a checked
  * setup script's steps, run one at a time, in order, through the app's
  * existing calls: create the project, install or join its Sump, set what
- * the Sump's own stream follows, add each data stream and each event. A step
+ * the Sump's own stream follows, add each data source and each event. A step
  * that fails stops the run with its reason; the steps done stay done and
  * are never undone; after the user corrects the failed step, the run
  * resumes from it, running the steps done no more (`br-PROJ-000010-sJpO9KMY`).
@@ -39,9 +39,9 @@ export interface SetupCalls {
     project: string,
     secrets: SetupSecrets,
   ): Promise<Outcome<{ id: string; accessKey?: string }>>;
-  /** Set what the Sump's own stream follows. */
+  /** Set what is collected on the Sump's own host. */
   followSelf(sumpId: string, followed: TemplateFollowed): Promise<Outcome>;
-  /** Add a data stream and set what it follows; `apiKey` for a log-sump stream. */
+  /** Add a data source and set what it follows; `apiKey` for a log-sump stream. */
   addStream(sumpId: string, stream: TemplateStream, apiKey?: string): Promise<Outcome>;
   /** Add an event. */
   addEvent(sumpId: string, event: SetupScript["events"][number]): Promise<Outcome>;
@@ -81,11 +81,15 @@ export function stepsOf(script: SetupScript): SetupStep[] {
   ];
   const self = script.selfFollowed;
   if (self && (self.containers.length > 0 || self.services.length > 0))
-    steps.push({ key: "self", label: "Set what the Sump's own stream follows", state: "waiting" });
+    steps.push({
+      key: "self",
+      label: "Set what is collected on the Sump's own host",
+      state: "waiting",
+    });
   script.streams.forEach((s, i) => {
     steps.push({
       key: `stream:${i}`,
-      label: `Add data stream ${streamLabel(s)}`,
+      label: `Add data source ${streamLabel(s)}`,
       state: "waiting",
     });
   });

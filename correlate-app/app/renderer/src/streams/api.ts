@@ -1,11 +1,11 @@
 /**
- * The data streams' calls to the window's Sump (REQ-000025-sJpO9KMY), through
+ * The data sources' calls to the window's Sump (REQ-000025-sJpO9KMY), through
  * the Sump bridge only (br-CONN-000008-sJpO9KMY): the Sump keeps the streams
  * and what is followed on each, and collects it.
  */
 import type { SecondaryInfo, SumpErrorInfo, SumpRequester } from "../shell/bridge.js";
 
-/** A data stream, as the Sump lists it. */
+/** A data source, as the Sump lists it. */
 export interface Stream {
   id: string;
   /** `file`: an opened file in the analysis view (REQ-000033-sJpO9KMY);
@@ -14,7 +14,7 @@ export interface Stream {
   label: string;
   /** An SSH stream's host (REQ-000032-sJpO9KMY: the host block's title). */
   host?: string | null;
-  /** Paused by Close Data Streams (REQ-000027-sJpO9KMY). */
+  /** Paused by Pause Collecting (REQ-000027-sJpO9KMY). */
   paused?: boolean;
   /** How many containers and services it follows. */
   following?: number;
@@ -92,7 +92,7 @@ async function call<T>(
 
 const streamPath = (id: string) => `/streams/${encodeURIComponent(id)}`;
 
-/** The Sump's data streams. */
+/** The Sump's data sources. */
 export async function listStreams(request: SumpRequester): Promise<Outcome<Stream[]>> {
   const r = await call<{ streams: Stream[] }>(request, "GET", "/streams");
   return r.ok ? { ok: true, value: r.value.streams } : r;
@@ -180,7 +180,7 @@ export function removeStream(request: SumpRequester, id: string) {
   return call<null>(request, "DELETE", streamPath(id));
 }
 
-/** Close Data Streams (`true`): collection stops, the followed set kept. */
+/** Pause Collecting (`true`): collection stops, the followed set kept. */
 export function pauseStream(request: SumpRequester, id: string, paused: boolean) {
   return call<{ paused: boolean }>(request, "PUT", `${streamPath(id)}/paused`, { paused });
 }

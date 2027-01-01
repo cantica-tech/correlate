@@ -1,6 +1,6 @@
 /**
  * The data-stream picker's last stream, per Sump (REQ-000026-sJpO9KMY
- * Requirement 3, decided in FEAT-000027-sJpO9KMY): Edit Data Streams… opens
+ * Requirement 3, decided in FEAT-000027-sJpO9KMY): Choose Containers… opens
  * on the stream last submitted on that Sump. Kept in the settings file under
  * `pickerLastStream`, beside the theme; only short plain strings are kept.
  */

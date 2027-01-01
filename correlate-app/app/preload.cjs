@@ -23,7 +23,7 @@
  * entry by name on this window (REQ-000023-sJpO9KMY).
  * `window.correlate.picker` remembers the data-stream picker's last stream
  * per Sump (REQ-000026-sJpO9KMY). `window.correlate.stream` reads and sets
- * this window's active data stream (REQ-000027-sJpO9KMY). `window.correlate.logs`
+ * this window's active data source (REQ-000027-sJpO9KMY). `window.correlate.logs`
  * keeps the log panels' choices and runs Export .log (REQ-000029-sJpO9KMY);
  * `window.correlate.series` keeps each stream's containers' order and hidden
  * set (REQ-000030-sJpO9KMY); `window.correlate.live` the live view's
@@ -366,7 +366,7 @@ contextBridge.exposeInMainWorld("correlate", {
     setLastStream: (choice) => ipcRenderer.invoke(PICKER_SET_LAST_CHANNEL, choice),
   },
   stream: {
-    /** This window's active data stream on its Sump, or null. */
+    /** This window's active data source on its Sump, or null. */
     active: () => ipcRenderer.invoke(STREAM_ACTIVE_CHANNEL),
     /** Make a stream this window's active one: `{ ok, stream }` or `{ ok: false, message }`. */
     setActive: (stream) => ipcRenderer.invoke(STREAM_SET_ACTIVE_CHANNEL, stream),
@@ -424,7 +424,7 @@ contextBridge.exposeInMainWorld("correlate", {
     adopt: (paths) => ipcRenderer.invoke(STORE_CHANNELS.adopt, paths),
     /** Ask a Sump (`sump`), or every Sump of the panels, for its streams and events now. */
     revalidate: (sump) => ipcRenderer.invoke(STORE_CHANNELS.revalidate, { sump }),
-    /** Use This Sump… (br-PROJ-000008): keep the identity `sump` answered with. */
+    /** Review the Change… (br-PROJ-000008): keep the identity `sump` answered with. */
     acceptSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.acceptSump, { sump }),
     /** Edit…'s name for a Sump or sub-Sump, in its project (FR-000392). */
     relabelSump: (sump, label) => ipcRenderer.invoke(STORE_CHANNELS.relabelSump, { sump, label }),
@@ -443,10 +443,12 @@ contextBridge.exposeInMainWorld("correlate", {
         sump,
         ...(options?.children ? { children: options.children } : {}),
         ...(options?.takeOut === true ? { takeOut: true } : {}),
-        // Remove from Host… of a kept Sump, by its deployer (FR-000414).
+        // Out of its project, left running on its host (FR-000444).
+        ...(options?.leaveRunning === true ? { leaveRunning: true } : {}),
+        // Remove Log Sump… of a kept Sump, by its deployer (FR-000414).
         ...(options?.removeKept === true ? { removeKept: true } : {}),
       }),
-    /** Leave Log Sump… (FR-000369): the Sump removes this user, then it leaves its project. */
+    /** Remove Log Sump… (FR-000369): the Sump removes this user, then it leaves its project. */
     leaveSump: (sump) => ipcRenderer.invoke(STORE_CHANNELS.leaveSump, { sump }),
     /** Who use a Sump (FR-000370): `{ ok, users, alone, owner }` or `{ ok: false, message }`. */
     sumpUsers: (sump) => ipcRenderer.invoke(STORE_CHANNELS.sumpUsers, { sump }),
@@ -458,7 +460,7 @@ contextBridge.exposeInMainWorld("correlate", {
     // `imageFile`: a local image file the upgrade loads instead of pulling (REQ-000130).
     upgradeSump: (sump, imageFile) =>
       ipcRenderer.invoke(STORE_CHANNELS.upgradeSump, { sump, imageFile }),
-    /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339). */
+    /** Remove Sub-Sump…: detach a sub-Sump through its parent (FR-000339). */
     detachChild: (sump) => ipcRenderer.invoke(STORE_CHANNELS.detachChild, { sump }),
     /** The metric file explorer (REQ-000073): a folder made in the folder `row`. */
     newFolder: (row, name) => ipcRenderer.invoke(STORE_CHANNELS.newFolder, { row, name }),

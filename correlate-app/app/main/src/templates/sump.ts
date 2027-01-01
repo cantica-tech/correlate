@@ -91,7 +91,7 @@ function templateEvent(event: Record<string, unknown>): TemplateEvent {
 
 /**
  * What Sump `sump` holds, as a template named `name` (decision 2): its
- * ports, its data streams (a log-sump's key never: the Sump never sends it),
+ * ports, its data sources (a log-sump's key never: the Sump never sends it),
  * what its own stream follows, and its events' definitions. The image is
  * this version's, since a Sump does not say which it runs; it can be changed
  * afterwards.
@@ -104,7 +104,7 @@ export async function captureTemplate(
   { ok: true; value: Omit<SumpTemplate, "id" | "createdAt"> } | { ok: false; message: string }
 > {
   const streams = await ask<{ streams: ListedStream[] }>(call, sump.id, "GET", "/streams");
-  if (!streams.ok) return { ok: false, message: `Its data streams: ${streams.message}` };
+  if (!streams.ok) return { ok: false, message: `Its data sources: ${streams.message}` };
   const events = await ask<{ events: Record<string, unknown>[] }>(call, sump.id, "GET", "/events");
   if (!events.ok) return { ok: false, message: `Its events: ${events.message}` };
   const listed = streams.value.streams ?? [];
@@ -139,11 +139,11 @@ export const streamPath = (id: string) => `/streams/${encodeURIComponent(id)}`;
 
 /**
  * Set template `template` up on Sump `sump` (decisions 4 and 5): each data
- * stream added and what it follows set, what the Sump's own stream follows
+ * stream added and what it follows set, what is collected on the Sump's own host
  * set, and each event created. A log-sump stream needs its key, which a
  * template never holds: it is listed as not set up. Each refused part is
  * listed with the Sump's reason; the rest is applied, and nothing applied is
- * undone. The ports and the image are New Log Sump…'s, not this.
+ * undone. The ports and the image are Add Log Sump…'s, not this.
  */
 export async function applyTemplate(
   call: SumpCall,
@@ -154,22 +154,22 @@ export async function applyTemplate(
   const follow = async (id: string, label: string, followed: TemplateFollowed) => {
     if (!anyFollowed(followed)) return;
     const set = await ask(call, sump, "PUT", `${streamPath(id)}/followed`, followed);
-    if (set.ok) done.applied.push(`what ${label} follows`);
-    else done.failed.push(`what ${label} follows: ${set.message}`);
+    if (set.ok) done.applied.push(`what is collected on ${label}`);
+    else done.failed.push(`what is collected on ${label}: ${set.message}`);
   };
   if (template.selfFollowed && anyFollowed(template.selfFollowed)) {
     const listed = await ask<{ streams: ListedStream[] }>(call, sump, "GET", "/streams");
     const self = listed.ok ? listed.value.streams?.find((s) => s.kind === "self") : undefined;
-    if (self) await follow(self.id, "the Sump's own stream", template.selfFollowed);
+    if (self) await follow(self.id, "the Sump's own host", template.selfFollowed);
     else
       done.failed.push(
-        `what the Sump's own stream follows: ${listed.ok ? "it has no stream of its own" : listed.message}`,
+        `what is collected on the Sump's own host: ${listed.ok ? "it does not collect its own host" : listed.message}`,
       );
   }
   for (const stream of template.streams) {
-    const label = `data stream ${streamLabel(stream)}`;
+    const label = `data source ${streamLabel(stream)}`;
     if (stream.kind === "logsump") {
-      done.failed.push(`${label}: it needs its API key; add it with New Data Stream…`);
+      done.failed.push(`${label}: it needs its API key; add it with Add Data Source…`);
       continue;
     }
     const added = await ask<{ id: string }>(call, sump, "POST", "/streams", {

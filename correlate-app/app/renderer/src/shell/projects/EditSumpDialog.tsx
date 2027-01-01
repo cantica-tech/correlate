@@ -1,19 +1,21 @@
 /**
- * The Sump menu's Edit… (correlate-sidebar Phase 3, REQ-000070-sJpO9KMY;
- * design section 9: in place of Edit Sump…): the Sump's name, and for a
+ * Sump Settings… and Sub-Sump Settings… (FR-000445-sJpO9KMY; Edit… before,
+ * REQ-000070-sJpO9KMY): the Sump's name, and for a
  * remote Sump another SSH private key, pasted. The new key must log in
  * before it replaces the old one; a failed change keeps the current
  * connection (br-SUMP-000003-sJpO9KMY). A sub-Sump has its name only: it has
  * no SSH key of the app's own (FR-000392-sJpO9KMY). The name is what its
  * project's tree shows, kept in the project (unsaved until Save) and in the
- * catalog.
+ * catalog. From the tree, under them, what is done to the Sump itself
+ * (`SumpSetting`), once nothing typed is left to save.
  */
 import { type FormEvent, useEffect, useState } from "react";
 import { Button, Dialog } from "../../components/index.js";
 import { floating } from "../../floating/floating.js";
 import type { ListedSump, ShellBridge } from "../bridge.js";
+import "./settings.css";
 
-/** The Sump or sub-Sump Edit… opens on: its id, its name as the tree shows it. */
+/** The Sump or sub-Sump the settings open on: its id, its name as the tree shows it. */
 export interface EditedSump {
   id: string;
   name: string;
@@ -21,11 +23,24 @@ export interface EditedSump {
   sshTarget?: string;
 }
 
+/** Something done to the Sump from its settings: upgrade it, keep it on its host… */
+export interface SumpSetting {
+  id: string;
+  /** Its button's words. */
+  button: string;
+  /** What it does, or why it cannot be done now. */
+  about: string;
+  disabled: boolean;
+  onSelect: () => void;
+}
+
 /** The dialog's props. */
 export interface EditSumpDialogProps {
   bridge: ShellBridge;
   /** The Sump being edited; null keeps the dialog closed. */
   sump: EditedSump | null;
+  /** What else its settings offer; none when left out. */
+  settings?: SumpSetting[];
   onClose: () => void;
   /** Tell the user, in the status bar. */
   say: (text: string) => void;
@@ -33,8 +48,15 @@ export interface EditSumpDialogProps {
   onChanged?: () => void;
 }
 
-/** Edit…: rename the Sump, or give a remote one another key (FR-000386-sJpO9KMY). */
-function EditSumpDialogShown({ bridge, sump, onClose, say, onChanged }: EditSumpDialogProps) {
+/** Rename the Sump, give a remote one another key, or change it on its host. */
+function EditSumpDialogShown({
+  bridge,
+  sump,
+  settings = [],
+  onClose,
+  say,
+  onChanged,
+}: EditSumpDialogProps) {
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
@@ -44,6 +66,8 @@ function EditSumpDialogShown({ bridge, sump, onClose, say, onChanged }: EditSump
     setKey("");
     setError("");
   }, [sump]);
+  /** Typed and not saved yet: what would close the settings waits. */
+  const unsaved = sump !== null && (name.trim() !== sump.name || key.trim() !== "");
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -81,7 +105,7 @@ function EditSumpDialogShown({ bridge, sump, onClose, say, onChanged }: EditSump
       id="dlg-edit-sump"
       open={sump !== null}
       onClose={busy ? () => {} : onClose}
-      title={`Edit ${sump?.name ?? "the Sump"}`}
+      title={`${sump?.kind === "child" ? "Sub-Sump" : "Sump"} Settings: ${sump?.name ?? ""}`}
     >
       <form onSubmit={(e) => void save(e)}>
         <label className="ctl block">
@@ -111,6 +135,27 @@ function EditSumpDialogShown({ bridge, sump, onClose, say, onChanged }: EditSump
               value={key}
               onChange={(e) => setKey(e.currentTarget.value)}
             />
+          </fieldset>
+        ) : null}
+        {settings.length > 0 ? (
+          <fieldset className="keys-box us-settings">
+            <legend>On its host</legend>
+            {settings.map((s) => (
+              <div key={s.id} className="us-setting">
+                <p id={`us-${s.id}-about`} className="dlg-intro muted">
+                  {s.about}
+                </p>
+                <Button
+                  id={`us-${s.id}`}
+                  aria-describedby={`us-${s.id}-about`}
+                  disabled={busy || s.disabled || unsaved}
+                  title={unsaved && !s.disabled ? "Save your changes first" : undefined}
+                  onClick={s.onSelect}
+                >
+                  {s.button}
+                </Button>
+              </div>
+            ))}
           </fieldset>
         ) : null}
         <div id="us-error" className="error" role="alert" hidden={!error}>

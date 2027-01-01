@@ -175,7 +175,7 @@ describe("TEST-000399-sJpO9KMY: the setup wizard's pages", () => {
     expect(error()).toBe("The Sump port and the log input port must differ.");
     await act(async () => type($<HTMLInputElement>("#setup-fluent-port"), "5141"));
     await click("Next");
-    expect(page()).toBe("Data streams");
+    expect(page()).toBe("Data sources");
     await click("Back");
     await click("Back");
     expect($<HTMLInputElement>("#setup-project")?.value).toBe("Shop");
@@ -196,7 +196,7 @@ describe("TEST-000399-sJpO9KMY: the setup wizard's pages", () => {
     expect($<HTMLInputElement>("#setup-sump-port")?.value).toBe("8800");
     await act(async () => type($<HTMLInputElement>("#setup-target"), "ops@shop"));
     await click("Next");
-    expect($("#setup-streams")?.textContent).toContain("db:22, following web");
+    expect($("#setup-streams")?.textContent).toContain("db:22, collecting web");
     expect($<HTMLInputElement>("#setup-self-follow")?.value).toBe("web");
     await click("Remove");
     expect($("#setup-streams")?.textContent).toBe("");
@@ -204,13 +204,13 @@ describe("TEST-000399-sJpO9KMY: the setup wizard's pages", () => {
     expect($("#setup-events")?.textContent).toContain("Errors (on self)");
   });
 
-  it("adds a data stream, and a log-sump one needs its API key", async () => {
+  it("adds a data source, and a log-sump one needs its API key", async () => {
     await opened();
     await toStreams();
     await act(async () => type($<HTMLInputElement>("#setup-stream-target"), "ops@db"));
     await act(async () => type($<HTMLInputElement>("#setup-stream-follow"), "api, worker"));
     await click("Add");
-    expect($("#setup-streams")?.textContent).toContain("ops@db:22, following api, worker");
+    expect($("#setup-streams")?.textContent).toContain("ops@db:22, collecting api, worker");
     const logsump = document.querySelector<HTMLInputElement>(
       'input[name="setup-stream-kind"]:not(:checked)',
     );
@@ -219,7 +219,7 @@ describe("TEST-000399-sJpO9KMY: the setup wizard's pages", () => {
     await act(async () => type($<HTMLInputElement>("#setup-stream-docker-host"), "h1"));
     await click("Add");
     await click("Next");
-    expect(error()).toBe("Data stream 2: give the log-sump's API key.");
+    expect(error()).toBe("Data source 2: give the log-sump's API key.");
   });
 
   it("offers no install on this computer when Docker is refused here", async () => {
@@ -242,7 +242,7 @@ describe("TEST-000399-sJpO9KMY: the setup wizard's pages", () => {
     expect([...document.querySelectorAll("#setup-steps li")].map((l) => l.textContent)).toEqual([
       "Create project Shop",
       "Install a Sump on ops@shop",
-      "Add data stream db:22",
+      "Add data source db:22",
     ]);
   });
 });
@@ -262,7 +262,7 @@ describe("TEST-000432-sJpO9KMY: an install on this computer only when Docker ans
     expect(label()).toBe(" Install a Sump on this computer");
     await act(async () => local()?.click());
     await click("Next");
-    expect(page()).toBe("Data streams");
+    expect(page()).toBe("Data sources");
   });
 
   it("is disabled, saying why, when Docker is absent or cannot be asked; a host over SSH stays offered", async () => {
@@ -313,7 +313,7 @@ describe("TEST-000432-sJpO9KMY: an install on this computer only when Docker ans
     expect(local()?.disabled).toBe(false);
     expect(local()?.checked).toBe(true);
     await click("Next");
-    expect(page()).toBe("Data streams");
+    expect(page()).toBe("Data sources");
   });
 });
 
@@ -406,7 +406,7 @@ describe("TEST-000401-sJpO9KMY: a script fills the wizard; Save as Setup Scriptâ
     expect(pageFor([])).toBe(4);
     const h = await opened({ from: { script, ask: [], notes: [] } });
     expect(page()).toBe("Summary");
-    expect($("#setup-steps")?.textContent).toContain("Add data stream db:22");
+    expect($("#setup-steps")?.textContent).toContain("Add data source db:22");
     expect(h.run).not.toHaveBeenCalled();
   });
 

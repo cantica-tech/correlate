@@ -6,7 +6,7 @@ import {
   STREAM_SET_ACTIVE_CHANNEL,
 } from "../streams.js";
 
-// REQ-000027-sJpO9KMY Requirement 3: each window's active data stream.
+// REQ-000027-sJpO9KMY Requirement 3: each window's active data source.
 
 describe("REQ-000027-sJpO9KMY: the active stream", () => {
   it("is per window, and belongs to the Sump it was set on", () => {

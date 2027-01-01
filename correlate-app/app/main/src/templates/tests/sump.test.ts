@@ -158,7 +158,7 @@ describe("TEST-000363-sJpO9KMY: Save as Template… copies a Sump", () => {
     const { call } = fakeSump({ "GET /streams": { status: 403, detail: "not yours" } });
     expect(await captureTemplate(call, { id: "s1", sumpPort: 8765 }, "web")).toEqual({
       ok: false,
-      message: "Its data streams: not yours",
+      message: "Its data sources: not yours",
     });
   });
 });
@@ -176,13 +176,13 @@ describe("TEST-000364-sJpO9KMY: a template set up on a new Sump", () => {
     });
     const done = await applyTemplate(call, "s2", TEMPLATE);
     expect(done.applied).toEqual([
-      "what the Sump's own stream follows",
-      "data stream ops@db1:2222",
-      "what data stream ops@db1:2222 follows",
+      "what is collected on the Sump's own host",
+      "data source ops@db1:2222",
+      "what is collected on data source ops@db1:2222",
       "event cpu high",
     ]);
     expect(done.failed).toEqual([
-      "data stream log-sump edge at http://logs:8080: it needs its API key; add it with New Data Stream…",
+      "data source log-sump edge at http://logs:8080: it needs its API key; add it with Add Data Source…",
     ]);
     expect(calls.every((c) => c.sump === "s2")).toBe(true);
     expect(calls.find((c) => c.method === "POST" && c.path === "/streams")?.body).toEqual({
@@ -200,12 +200,12 @@ describe("TEST-000364-sJpO9KMY: a template set up on a new Sump", () => {
       "POST /events": { id: "ev-9" },
     });
     const done = await applyTemplate(call, "s2", TEMPLATE);
-    expect(done.failed).toContain("data stream ops@db1:2222: db1 did not answer over SSH");
+    expect(done.failed).toContain("data source ops@db1:2222: db1 did not answer over SSH");
     expect(done.applied).toContain("event cpu high");
     expect(appliedNotices("web", "db2", done)).toEqual([
       "Template web set up on db2, except 2 parts",
-      "Not set up on db2 from web: data stream ops@db1:2222: db1 did not answer over SSH",
-      "Not set up on db2 from web: data stream log-sump edge at http://logs:8080: it needs its API key; add it with New Data Stream…",
+      "Not set up on db2 from web: data source ops@db1:2222: db1 did not answer over SSH",
+      "Not set up on db2 from web: data source log-sump edge at http://logs:8080: it needs its API key; add it with Add Data Source…",
     ]);
   });
 
@@ -214,7 +214,7 @@ describe("TEST-000364-sJpO9KMY: a template set up on a new Sump", () => {
     const done = await applyTemplate(call, "s2", { ...TEMPLATE, streams: [], events: [] });
     expect(done).toEqual({
       applied: [],
-      failed: ["what the Sump's own stream follows: it has no stream of its own"],
+      failed: ["what is collected on the Sump's own host: it does not collect its own host"],
     });
     expect(appliedNotices("web", "db2", { applied: ["x"], failed: [] })).toEqual([
       "Template web set up on db2",

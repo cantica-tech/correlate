@@ -1,5 +1,5 @@
 /**
- * Each window's active data stream (REQ-000027-sJpO9KMY Requirement 3,
+ * Each window's active data source (REQ-000027-sJpO9KMY Requirement 3,
  * decided in FEAT-000028-sJpO9KMY): the one its views show
  * (br-STREAM-000001-sJpO9KMY), kept by the main process like the window's
  * active Sump (br-SUMP-000010-sJpO9KMY). It belongs to the Sump it was set

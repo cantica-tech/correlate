@@ -89,9 +89,9 @@ export function cttcPillMenu(): string {
     `<button${disabled ? " disabled" : ""}>${icon ? `<span class="ctxmenu-icon">${svg(icon)}</span>` : ""}<span>${label}</span></button>`;
   return (
     '<div id="ctxmenu" data-owner="gateway">' +
-    entry("New Sump…", "new") +
-    entry("Edit Sump…", "edit") +
-    entry("Uninstall Sump…", "remove") +
+    entry("Add Log Sump…", "new") +
+    entry("Sump Settings…", "edit") +
+    entry("Uninstall Log Sump…", "remove") +
     '<div class="ctxmenu-sep"></div>' +
     entry("Current Status", "current-status", false) +
     "</div>"

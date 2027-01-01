@@ -1,5 +1,5 @@
 /**
- * cttc's Docker host pill, for the window's active data stream
+ * cttc's Docker host pill, for the window's active data source
  * (REQ-000027-sJpO9KMY Requirement 4): `#docker-host-status` beside the
  * Sump's pill, `up` while the stream collects, `down` when paused, `checking`
  * otherwise; a click opens its switcher (every stream, the active one
@@ -64,7 +64,7 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
    */
   const switchStream = async (s: Stream) => {
     const r = await bridge.stream?.setActive(s.id);
-    if (r && !r.ok) return void bridge.status.add(r.message ?? "Could not switch data streams");
+    if (r && !r.ok) return void bridge.status.add(r.message ?? "Could not switch data sources");
     setActive(s.id);
   };
 
@@ -113,27 +113,27 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
   }, [open.kind, promotedId, bridge]);
   const state = streamPillState(stream);
   const label = stream
-    ? `Data stream ${stream.label}: ${state === "up" ? "collecting" : state === "down" ? "paused" : "nothing followed"}`
-    : "No data stream";
+    ? `Data source ${stream.label}: ${state === "up" ? "collecting" : state === "down" ? "paused" : "nothing collected"}`
+    : "No data source";
   const menu: MenuEntry[] = [
-    { label: "New Data Stream…", icon: "connect", onSelect: () => onAction("new-data-stream") },
+    { label: "Add Data Source…", icon: "connect", onSelect: () => onAction("new-data-stream") },
     {
-      label: "Edit Data Streams…",
+      label: "Choose Containers…",
       icon: "set-source",
       onSelect: () => onAction("edit-data-streams"),
     },
     {
-      label: "Close Data Streams",
+      label: "Pause Collecting",
       icon: "disconnect",
       onSelect: () => onAction("close-data-streams"),
     },
     {
-      label: "Remove Data Stream…",
+      label: "Remove Data Source…",
       icon: "remove",
       onSelect: () => onAction("remove-data-stream"),
     },
     {
-      label: "Create Sub-Sump on This Host…",
+      label: "Add Sub-Sump…",
       icon: "sump",
       onSelect: () => onAction("promote-data-stream"),
     },
@@ -174,10 +174,10 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
           id="docker-host-dropdown"
           className="gateway-dropdown"
           role="menu"
-          aria-label="Switch data stream"
+          aria-label="Switch data source"
         >
           {streams.length === 0 ? (
-            <div className="gateway-empty">No data streams yet — New Data Stream… adds one.</div>
+            <div className="gateway-empty">No data sources yet — Add Data Source… adds one.</div>
           ) : (
             streams.flatMap((s, i) => [
               i > 0 ? <div className="gateway-item-sep" key={`sep-${s.id}`} /> : null,
@@ -219,7 +219,7 @@ export function StreamPill({ bridge, onAction, version = 0 }: StreamPillProps) {
         <ContextMenu
           x={open.x}
           y={open.y}
-          label="Data stream"
+          label="Data source"
           entries={menu}
           onClose={() => setOpen((o) => (o.kind === "menu" ? { kind: "none" } : o))}
         />

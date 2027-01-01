@@ -5,7 +5,7 @@
  * keyring), the vault that holds the app's SSH identity is created with a
  * passphrase, at least `minLength` characters and given twice, and unlocked
  * with it on each run. `VaultDialog` asks for it; `VaultGate` puts it in front
- * of whatever needs the vault open (New Log Sump…, Reconnect…, Create
+ * of whatever needs the vault open (Add Log Sump…, Reconnect…, Create
  * Sub-Sump…), through `useVaultGate().ensure()`, and asks to unlock a locked
  * vault when the main window starts, so the Sumps can be logged in to.
  */

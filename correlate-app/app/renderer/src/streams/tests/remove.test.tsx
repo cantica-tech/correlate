@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * BUG-000114-sJpO9KMY: Remove Data Stream… lists every stream the Sump can
+ * BUG-000114-sJpO9KMY: Remove Data Source… lists every stream the Sump can
  * forget, log-sump ones too ("self" aside, br-STREAM-000004-sJpO9KMY), and
  * opened from a stream's node it has that stream chosen (FR-000264-sJpO9KMY).
  */
@@ -76,7 +76,7 @@ describe("BUG-000114-sJpO9KMY: the Remove dialog", () => {
     await open(bridge);
     const options = [...(select()?.options ?? [])].map((o) => [o.value, o.textContent]);
     expect(options).toEqual([
-      ["", "— pick a data stream to remove —"],
+      ["", "— pick a data source to remove —"],
       ["ssh:ops@lab:22", "ops@lab"],
       ["logsump:http://lab:18080:dh-1", "logsump:http://lab:18080:dh-1 (log-sump)"],
     ]);
@@ -95,7 +95,7 @@ describe("BUG-000114-sJpO9KMY: the Remove dialog", () => {
       path: `/streams/${encodeURIComponent("logsump:http://lab:18080:dh-1")}`,
     });
     expect(said).toEqual([
-      "Removed data stream logsump:http://lab:18080:dh-1; its collection stopped",
+      "Removed data source logsump:http://lab:18080:dh-1; its collection stopped",
     ]);
   });
 

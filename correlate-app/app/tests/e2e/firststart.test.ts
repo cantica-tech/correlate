@@ -1,7 +1,7 @@
 /**
  * The first start's Docker question in the running app (TEST-000385-sJpO9KMY,
  * FR-000384-sJpO9KMY): answered "Never Use Docker Here" with no Sump known,
- * a project is named first (there is none yet), then New Log Sump… opens,
+ * a project is named first (there is none yet), then Add Log Sump… opens,
  * and Cancel leaves the app without a Sump; a name cancelled opens nothing;
  * closed
  * without an answer, nothing opens. Each test has its own home whose settings
@@ -27,7 +27,7 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe.skipIf(headless)("the first start's Docker question", () => {
-  it("TEST-000385-sJpO9KMY: Never Use Docker Here opens New Log Sump…, which can be cancelled", async () => {
+  it("TEST-000385-sJpO9KMY: Never Use Docker Here opens Add Log Sump…, which can be cancelled", async () => {
     const { app, main } = await start(home);
     try {
       await main.locator("#dlg-docker-question[open]").waitFor();
@@ -37,7 +37,7 @@ describe.skipIf(headless)("the first start's Docker question", () => {
       await main.keyboard.press("Enter");
       await row(main, "First").waitFor();
       await main.locator("#dlg-gateway-setup[open]").waitFor({ timeout: 15_000 });
-      expect(await main.locator("#dlg-gateway-setup h2").textContent()).toBe("New Sump");
+      expect(await main.locator("#dlg-gateway-setup h2").textContent()).toBe("Add Log Sump");
       // Where safe storage cannot be used, the key vault first asks for a new
       // passphrase, as from the menu item; this home is thrown away.
       const vault = main.locator("#dlg-vault[open]");
@@ -60,7 +60,7 @@ describe.skipIf(headless)("the first start's Docker question", () => {
     }
   }, 120_000);
 
-  it("TEST-000385-sJpO9KMY: the project's name cancelled opens no New Log Sump…", async () => {
+  it("TEST-000385-sJpO9KMY: the project's name cancelled opens no Add Log Sump…", async () => {
     const { app, main } = await start(home);
     try {
       await main.locator("#dlg-docker-question[open]").waitFor();

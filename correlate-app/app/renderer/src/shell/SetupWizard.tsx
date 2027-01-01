@@ -2,7 +2,7 @@
  * The setup wizard (FEAT-000101-sJpO9KMY, REQ-000128-sJpO9KMY): File > Setup
  * Wizard… walks through a new project, its Sump (installed on this computer
  * or on a host over SSH, optionally from a Sump template, or joined), its
- * data streams and its events, then sums them up; Set Up runs them one at a
+ * data sources and its events, then sums them up; Set Up runs them one at a
  * time, each shown waiting, running, done or failed (FR-000398-sJpO9KMY,
  * FR-000399-sJpO9KMY). A failed step stops the run and keeps what is done;
  * its answers can be corrected and the run resumed from it.
@@ -33,7 +33,7 @@ import { ACCESS_KEY_USE } from "./NewSumpDialog.js";
 import { useVaultGate } from "./VaultDialog.js";
 
 /** The wizard's pages, in order. */
-export const PAGES = ["Project", "Log Sump", "Data streams", "Events", "Summary"] as const;
+export const PAGES = ["Project", "Log Sump", "Data sources", "Events", "Summary"] as const;
 
 /** The wizard's answers: a script and the secrets for its run. */
 export interface SetupAnswers {
@@ -44,7 +44,7 @@ export interface SetupAnswers {
   apiKeys: Record<number, string>;
 }
 
-/** A new wizard's answers: New Log Sump…'s defaults. */
+/** A new wizard's answers: Add Log Sump…'s defaults. */
 export function emptyAnswers(): SetupAnswers {
   return {
     script: {
@@ -139,9 +139,9 @@ export function sumpProblem(a: SetupAnswers, docker: DockerHere): string {
 export function streamsProblem(a: SetupAnswers): string {
   for (const [i, s] of a.script.streams.entries()) {
     if (s.kind === "ssh" && (!TARGET.test(s.target) || !isPort(s.port)))
-      return `Data stream ${i + 1}: its target is "host" or "user@host", its port 1 to 65535.`;
+      return `Data source ${i + 1}: its target is "host" or "user@host", its port 1 to 65535.`;
     if (s.kind === "logsump" && !a.apiKeys[i]?.trim())
-      return `Data stream ${i + 1}: give the log-sump's API key.`;
+      return `Data source ${i + 1}: give the log-sump's API key.`;
   }
   return "";
 }
@@ -162,12 +162,12 @@ export function summaryOf(script: SetupScript): string[] {
     lines.push(`Join ${s.private ? "the private Sump" : "the Sump"} on ${s.target}`);
   else lines.push(`Install ${s.private ? "a private Sump" : "a Sump"} on ${s.target}`);
   if (script.selfFollowed && followedText(script.selfFollowed))
-    lines.push(`Follow ${followedText(script.selfFollowed)} on the Sump's own stream`);
+    lines.push(`Collect ${followedText(script.selfFollowed)} on the Sump's own host`);
   for (const st of script.streams)
     lines.push(
       st.kind === "ssh"
-        ? `Add data stream ${st.target}:${st.port}`
-        : `Add data stream log-sump ${st.dockerHost} at ${st.url}`,
+        ? `Add data source ${st.target}:${st.port}`
+        : `Add data source log-sump ${st.dockerHost} at ${st.url}`,
     );
   for (const e of script.events) lines.push(`Add event ${e.name}`);
   return lines;
@@ -668,7 +668,7 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
 
         <form onSubmit={next} hidden={page !== 2}>
           <label className="ctl block">
-            The Sump's own stream follows (containers, comma separated)
+            Collected on the Sump's own host (containers, comma separated)
             <input
               id="setup-self-follow"
               type="text"
@@ -688,11 +688,11 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
                 {s.kind === "ssh"
                   ? `${s.target}:${s.port}`
                   : `log-sump ${s.dockerHost} at ${s.url}`}
-                {followedText(s.followed) ? `, following ${followedText(s.followed)}` : ""}
+                {followedText(s.followed) ? `, collecting ${followedText(s.followed)}` : ""}
                 {s.kind === "logsump" ? (
                   <input
                     type="password"
-                    aria-label={`API key of data stream ${i + 1}`}
+                    aria-label={`API key of data source ${i + 1}`}
                     placeholder="API key"
                     disabled={locked}
                     value={answers.apiKeys[i] ?? ""}
@@ -709,7 +709,7 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
             ))}
           </ul>
           <fieldset className="keys-box" disabled={locked}>
-            <legend>Add a data stream</legend>
+            <legend>Add a data source</legend>
             <label className="radio-row">
               <input
                 type="radio"

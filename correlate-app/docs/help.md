@@ -9,7 +9,7 @@ an extension of VS Code. This guide is for both.
 1. On the first start, answer whether correlate may use Docker on this
    computer. You can change the answer later in Preferences > Settings.
 1. Create a project with the first button of the sidebar's toolbar.
-1. Choose **New Log Sump…** on the project's menu. A Log Sump collects the logs
+1. Choose **Add Log Sump…** on the project's menu. A Log Sump collects the logs
    and telemetry of the containers on its host, which you reach over SSH.
 1. Open the project with a double click. Its charts and logs follow live.
 
@@ -20,7 +20,7 @@ an extension of VS Code. This guide is for both.
 - [Projects, Sumps and metrics](projects.md): projects, Log Sumps, metric
   files, tabs, recording, the setup wizard, import and export, and updates.
 - [Data sources](streams.md): the hosts a Log Sump collects from, and the
-  containers it follows there.
+  containers it collects there.
 - [Charts and the timeline](charts.md): reading the charts, moving through
   time, snapshots, captures and opened metric files.
 - [Logs](logs.md): the log panels, their search, and the entries behind a

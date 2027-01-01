@@ -5,7 +5,7 @@ import { SIDEBAR_ACTIONS } from "../sidebar.js";
 // so the detached window can ask for any of them and nothing else. The Sump
 // and Events sections are gone (correlate-sidebar Phase 3,
 // REQ-000070-sJpO9KMY): their Edit and Uninstall entries became the tree's
-// Update… and Delete Log Sump…, the others stay for the menus and the bar.
+// Update… and Remove Log Sump…, the others stay for the menus and the bar.
 
 describe("REQ-000021-sJpO9KMY: the sidebar's actions", () => {
   it("are the menus' entries, the project panels' and the tree's node actions", () => {

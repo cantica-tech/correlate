@@ -354,7 +354,7 @@ describe("TEST-000353-sJpO9KMY: a capture is shown, and the shown file's snapsho
   });
 });
 
-describe("BUG-000114-sJpO9KMY: Remove Data Stream… on a stream's node", () => {
+describe("BUG-000114-sJpO9KMY: Remove Data Source… on a stream's node", () => {
   it("opens the dialog with that stream chosen; the pill's opens it with none", async () => {
     const lab = { id: "ssh:ops@lab:22", kind: "ssh", label: "ops@lab" };
     const relay = { id: "logsump:http://lab:18080:dh-1", kind: "logsump", label: "relay" };

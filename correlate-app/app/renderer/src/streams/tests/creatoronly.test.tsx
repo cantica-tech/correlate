@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The Streams dialog without Private (TEST-000372-sJpO9KMY,
- * REQ-000120-sJpO9KMY): a data stream is seen only by who added it, so the
+ * REQ-000120-sJpO9KMY): a data source is seen only by who added it, so the
  * dialog draws no Private switch and no "Added by", and adding a stream
  * sends no `private` flag. Edit opens on the stream a stream node's menu
  * names (TEST-000375-sJpO9KMY).

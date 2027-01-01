@@ -57,7 +57,7 @@ function setup(sump: EditedSump, relabelOk = true) {
 }
 
 describe("TEST-000387-sJpO9KMY, TEST-000393-sJpO9KMY: Edit… on a Sump or a sub-Sump", () => {
-  it("is titled Edit and saves with Save; a remote Sump also offers a new key", async () => {
+  it("is titled Sump Settings and saves with Save; a remote Sump also offers a new key", async () => {
     const s = setup({ id: "s1", name: "deploy@host", kind: "remote", sshTarget: "deploy@host" });
     await act(async () =>
       root.render(
@@ -69,12 +69,40 @@ describe("TEST-000387-sJpO9KMY, TEST-000393-sJpO9KMY: Edit… on a Sump or a sub
         />,
       ),
     );
-    expect($("#dlg-edit-sump h2")?.textContent).toBe("Edit deploy@host");
+    expect($("#dlg-edit-sump h2")?.textContent).toBe("Sump Settings: deploy@host");
     expect($("#us-key")).not.toBeNull();
     const buttons = [...($("#dlg-edit-sump")?.querySelectorAll("button:not(.dlg-help)") ?? [])].map(
       (b) => b.textContent,
     );
     expect(buttons).toEqual(["Cancel", "Save"]);
+  });
+
+  it("TEST-000450-sJpO9KMY: what is done on its host says what it does, and waits while a change is not saved", async () => {
+    const s = setup({ id: "s1", name: "deploy@host", kind: "remote" });
+    const onSelect = vi.fn();
+    const settings = [
+      { id: "upgrade", button: "Upgrade…", about: "Up to date", disabled: true, onSelect },
+      { id: "keep", button: "Keep on Host", about: "Keeps it there", disabled: false, onSelect },
+    ];
+    await act(async () =>
+      root.render(
+        <EditSumpDialog
+          bridge={s.bridge}
+          sump={s.sump}
+          settings={settings}
+          onClose={s.onClose}
+          say={(t) => s.said.push(t)}
+        />,
+      ),
+    );
+    const keep = $<HTMLButtonElement>("#us-keep");
+    expect($<HTMLButtonElement>("#us-upgrade")?.disabled).toBe(true);
+    expect($(`#${keep?.getAttribute("aria-describedby")}`)?.textContent).toBe("Keeps it there");
+    await act(async () => keep?.click());
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    await type($<HTMLInputElement>("#us-name") as HTMLInputElement, "box");
+    expect(keep?.disabled).toBe(true);
+    expect(keep?.title).toBe("Save your changes first");
   });
 
   it("renames a sub-Sump in its project and the catalog, offering no key", async () => {

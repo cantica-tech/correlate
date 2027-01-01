@@ -410,7 +410,7 @@ describe("REQ-000139-sJpO9KMY: a Sump the other app set up, while that app has t
     const { call } = channels(ws, catalog);
     expect(await call(STORE_CHANNELS.hideSump, { sump: "cat-d" })).toMatchObject({
       ok: false,
-      message: "ops@cat-d is connected in this app: use Delete Log Sump….",
+      message: "ops@cat-d is connected in this app: use Remove Log Sump….",
     });
     expect(await call(STORE_CHANNELS.hideSump, { sump: "nope" })).toMatchObject({ ok: false });
     expect(panel(ws)?.sumps).toHaveLength(1);

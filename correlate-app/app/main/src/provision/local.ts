@@ -198,7 +198,7 @@ export type JoinResult =
 /** What provisioning says of this machine when its Sump already runs (FR-000368-sJpO9KMY). */
 export const LOCAL_SUMP_RUNS =
   "This machine already runs a Log Sump, started by you or by another user here. " +
-  "Nothing was changed. Join it to use it: your streams stay yours.";
+  "Nothing was changed. Join it to use it: your data sources stay yours.";
 
 /**
  * The running `sump` container of Compose project `project` on this machine,
@@ -423,7 +423,7 @@ export async function joinLocal(
     return {
       ok: false,
       step: "find the Sump",
-      message: `no Sump runs on this machine on port ${options.sumpPort}; New Log Sump… installs one`,
+      message: `no Sump runs on this machine on port ${options.sumpPort}; Add Log Sump… installs one`,
     };
   }
   archiveRetiredLocal(ctx);

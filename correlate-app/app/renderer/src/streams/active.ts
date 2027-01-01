@@ -1,5 +1,5 @@
 /**
- * Which data stream a window shows (REQ-000027-sJpO9KMY Requirement 3): its
+ * Which data source a window shows (REQ-000027-sJpO9KMY Requirement 3): its
  * active one while the Sump still has it; else the picker's last stream on
  * this Sump, "self", or the first stream; else none.
  */
@@ -41,9 +41,9 @@ export function secondaryLabel(stream: Stream): string {
 /** Current Status's rows for a stream. */
 export function streamRows(stream: Stream): [string, string][] {
   return [
-    ["Data stream", stream.label],
+    ["Data source", stream.label],
     ["Kind", stream.kind === "self" ? "the Sump's host" : "SSH"],
-    ["Following", String(stream.following ?? 0)],
+    ["Chosen", String(stream.following ?? 0)],
     [
       "Collecting",
       stream.secondary
@@ -52,7 +52,7 @@ export function streamRows(stream: Stream): [string, string][] {
           ? "paused"
           : (stream.following ?? 0) > 0
             ? "yes"
-            : "nothing followed",
+            : "nothing collected",
     ],
   ];
 }

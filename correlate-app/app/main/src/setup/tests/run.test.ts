@@ -71,9 +71,9 @@ describe("TEST-000400-sJpO9KMY: a setup's run", () => {
     expect(stepsOf(script()).map((s) => s.label)).toEqual([
       "Create project Shop",
       "Install a Sump on ops@shop",
-      "Set what the Sump's own stream follows",
-      "Add data stream db1:22",
-      "Add data stream db2:22",
+      "Set what is collected on the Sump's own host",
+      "Add data source db1:22",
+      "Add data source db2:22",
       "Add event Errors",
     ]);
     const join = { ...script(), selfFollowed: null, streams: [], events: [] };
@@ -128,7 +128,7 @@ describe("TEST-000400-sJpO9KMY: a setup's run", () => {
     ran.length = 0;
     expect(await run.resume(corrected)).toBe("done");
     expect(ran).toEqual(["stream db3 on sump-1", "event Errors on sump-1"]);
-    expect(run.steps[4]).toMatchObject({ label: "Add data stream db3:22", state: "done" });
+    expect(run.steps[4]).toMatchObject({ label: "Add data source db3:22", state: "done" });
     expect(run.steps[4].reason).toBeUndefined();
   });
 

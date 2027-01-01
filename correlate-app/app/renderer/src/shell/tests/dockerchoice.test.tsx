@@ -4,7 +4,7 @@
  * FR-000378-sJpO9KMY): the Settings pane's switch shows and keeps the choice,
  * and the first start's question keeps the answer, or nothing when closed.
  * TEST-000385-sJpO9KMY (FR-000384-sJpO9KMY): the answer "Never Use Docker
- * Here", kept while no Sump is known, opens New Log Sump….
+ * Here", kept while no Sump is known, opens Add Log Sump….
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -88,7 +88,7 @@ describe("TEST-000379-sJpO9KMY: the choice in the renderer", () => {
   });
 });
 
-describe("TEST-000385-sJpO9KMY: New Log Sump… after the first start's answer", () => {
+describe("TEST-000385-sJpO9KMY: Add Log Sump… after the first start's answer", () => {
   const kept = (refused: boolean, noSump: boolean | undefined, ok = true) => ({
     ok,
     refused,

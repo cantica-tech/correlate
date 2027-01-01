@@ -354,7 +354,7 @@ describe("FR-000368-sJpO9KMY: joining this machine's running Sump", () => {
     expect(await joinLocal(ctx, { sumpPort: 8771 })).toEqual({
       ok: false,
       step: "find the Sump",
-      message: "no Sump runs on this machine on port 8771; New Log Sump… installs one",
+      message: "no Sump runs on this machine on port 8771; Add Log Sump… installs one",
     });
     expect(ctx.lifecycle.get("local")).toBeUndefined();
   });

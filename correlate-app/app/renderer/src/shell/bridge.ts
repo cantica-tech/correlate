@@ -157,13 +157,13 @@ export interface RemoteProvision {
   kept?: boolean;
 }
 
-/** What a data stream follows, in a template. */
+/** What a data source follows, in a template. */
 export interface TemplateFollowed {
   containers: string[];
   services: string[];
 }
 
-/** A template's data stream (FEAT-000096-sJpO9KMY): its key never held. */
+/** A template's data source (FEAT-000096-sJpO9KMY): its key never held. */
 export type TemplateStream =
   | { kind: "ssh"; target: string; port: number; followed: TemplateFollowed }
   | {
@@ -367,7 +367,7 @@ export type SumpUsers =
     }
   | { ok: false; message: string };
 
-/** The host's running shared Sump, which New Log Sump… offers to join (FR-000368-sJpO9KMY). */
+/** The host's running shared Sump, which Add Log Sump… offers to join (FR-000368-sJpO9KMY). */
 export interface ProvisionJoin {
   sshTarget: string;
   sshPort: number;
@@ -577,7 +577,7 @@ export interface PanelSumpView {
   elsewhere?: true;
   /**
    * It answers as another Sump (br-PROJ-000008-sJpO9KMY): disabled, with
-   * Revalidate and Use This Sump…; `problem` says why.
+   * Check Again and Review the Change…; `problem` says why.
    */
   mismatch?: true;
   /**
@@ -612,7 +612,7 @@ export interface PanelSumpView {
  */
 export type ChildChoice = "uninstall" | "detach" | "takeOut";
 
-/** A Sump's data stream or event (Phase 3, REQ-000069-sJpO9KMY). */
+/** A Sump's data source or event (Phase 3, REQ-000069-sJpO9KMY). */
 export interface PanelNamedView {
   id: string;
   name: string;
@@ -725,7 +725,7 @@ export type SidebarAsk =
   | "load-project"
   | "import-project"
   | "export-project"
-  /** The first start's New Log Sump…, when the sidebar is not in this window (BUG-000122-sJpO9KMY). */
+  /** The first start's Add Log Sump…, when the sidebar is not in this window (BUG-000122-sJpO9KMY). */
   | "first-sump";
 
 /** What showing files answers. */
@@ -773,7 +773,7 @@ export interface ShellBridge {
   menu: {
     action(name: string): Promise<{ ok: boolean; message?: string }>;
   };
-  /** This window's active data stream (REQ-000027-sJpO9KMY). */
+  /** This window's active data source (REQ-000027-sJpO9KMY). */
   stream?: {
     active(): Promise<string | null>;
     setActive(stream: string): Promise<{ ok: boolean; step?: string; message?: string }>;
@@ -817,7 +817,7 @@ export interface ShellBridge {
     adopt(paths: string[]): Promise<StoreAnswer>;
     /** Ask a Sump (or every Sump of the panels) for its streams and events now. */
     revalidate?(sump?: string): Promise<StoreAnswer>;
-    /** Use This Sump… (br-PROJ-000008-sJpO9KMY): keep the identity a Sump answered with. */
+    /** Review the Change… (br-PROJ-000008-sJpO9KMY): keep the identity a Sump answered with. */
     acceptSump?(sump: string): Promise<StoreAnswer>;
     /** Edit…'s name for a Sump or sub-Sump, in its project (FR-000392-sJpO9KMY). */
     relabelSump?(sump: string, label: string): Promise<StoreAnswer>;
@@ -835,11 +835,13 @@ export interface ShellBridge {
       options?: {
         children?: Record<string, ChildChoice>;
         takeOut?: boolean;
-        /** Its deployer's Remove from Host… of a kept Sump (FR-000414-sJpO9KMY). */
+        /** Take it out of its project and leave it running (FR-000444-sJpO9KMY). */
+        leaveRunning?: boolean;
+        /** Its deployer's Remove Log Sump… of a kept Sump (FR-000414-sJpO9KMY). */
         removeKept?: boolean;
       },
     ): Promise<StoreAnswer>;
-    /** Leave Log Sump… (FR-000369-sJpO9KMY): the Sump removes this user, then it leaves its project. */
+    /** Remove Log Sump… (FR-000369-sJpO9KMY): the Sump removes this user, then it leaves its project. */
     leaveSump?(sump: string): Promise<StoreAnswer>;
     /** Who use a Sump, for its menu (FR-000370-sJpO9KMY). */
     sumpUsers?(sump: string): Promise<SumpUsers>;
@@ -853,7 +855,7 @@ export interface ShellBridge {
      * `.tar.gz` file, when given (REQ-000130-sJpO9KMY).
      */
     upgradeSump?(sump: string, imageFile?: string): Promise<StoreAnswer>;
-    /** Keep Running on Its Own…: detach a sub-Sump through its parent (FR-000339-sJpO9KMY). */
+    /** Remove Sub-Sump…: detach a sub-Sump through its parent (FR-000339-sJpO9KMY). */
     detachChild?(sump: string): Promise<StoreAnswer>;
     /** The metric file explorer (REQ-000073-sJpO9KMY). */
     newFolder?(row: string, name: string): Promise<StoreAnswer>;

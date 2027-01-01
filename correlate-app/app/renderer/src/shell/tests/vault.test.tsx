@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The key vault's passphrase in the window (BUG-000104-sJpO9KMY), rendered:
- * where safe storage cannot be used, New Log Sump… first asks for a new
+ * where safe storage cannot be used, Add Log Sump… first asks for a new
  * passphrase given twice; a locked vault is asked to unlock as the main
  * window starts, a wrong passphrase said in the dialog; Cancel leaves it
  * locked. Also the New Sump wait message by image choice (BUG-000105-sJpO9KMY).

@@ -112,7 +112,7 @@ describe("REQ-000022-sJpO9KMY: the bar's markup", () => {
         label="Sump"
         onClose={() => {}}
         entries={[
-          { label: "New Sump…", icon: "new", disabled: true, onSelect: () => {} },
+          { label: "Add Log Sump…", icon: "new", disabled: true, onSelect: () => {} },
           "separator",
           { label: "Current Status", onSelect: () => {} },
         ]}

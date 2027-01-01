@@ -148,7 +148,7 @@ describe("br-EXPORT-000003-sJpO9KMY: capturing a range", () => {
 
   it.each([
     [{ ...live, view: "other" }, /live view or of a file/],
-    [{ ...live, stream: "a b" }, /not a data stream/],
+    [{ ...live, stream: "a b" }, /not a data source/],
     [{ ...live, containers: ["ok", 7] }, /up to 200 names/],
     [{ ...live, to: live.from }, /needs a range/],
   ])("refuses %j", (message, why) => {

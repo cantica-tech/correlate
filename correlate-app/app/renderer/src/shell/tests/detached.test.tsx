@@ -2,7 +2,7 @@
 /**
  * BUG-000122-sJpO9KMY: with the sidebar in its own window (or VS Code's side
  * bar), the main window has no copy of it, which answered the File menu's
- * project entries a second time, unseen; and the first start's New Log Sump…
+ * project entries a second time, unseen; and the first start's Add Log Sump…
  * is asked of the window that shows it.
  */
 import { act } from "react";

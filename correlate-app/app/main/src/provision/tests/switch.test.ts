@@ -120,14 +120,14 @@ describe("br-SUMP-000003-sJpO9KMY: a switch moves a window only to a Sump that a
   );
 });
 
-/** A compose file publishing the Sump on `port`, as New Log Sump and promote.py write it. */
+/** A compose file publishing the Sump on `port`, as Add Log Sump and promote.py write it. */
 const composeOn = (port: number) =>
   `services:\n  sump:\n    ports:\n      - "127.0.0.1:${port}:8765"\n      - "127.0.0.1:5140:5140"\n`;
 
 /**
  * A host recording each command; `downFails` makes the uninstall fail;
  * `installs` maps an install folder to the Sump port its compose file
- * publishes (New Log Sump's on 8765 by default).
+ * publishes (Add Log Sump's on 8765 by default).
  */
 function host(
   downFails = false,
@@ -359,7 +359,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
       step: "check its users",
       message:
         "2 other users still use this Sump; only its last user deletes it. " +
-        "Leave Log Sump… takes it out of your project. Nothing was removed",
+        "Remove Log Sump… takes it out of your project. Nothing was removed",
       containerRemains: true,
     });
     expect(h.commands.some((c) => c.includes(" down "))).toBe(false);
@@ -405,7 +405,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
       step: "check its users",
       message:
         "This Sump is kept on its host by alice; only they remove it. " +
-        "Delete Log Sump… takes it out of your project. Nothing was removed",
+        "Remove Log Sump… takes it out of your project. Nothing was removed",
       containerRemains: true,
       kept: true,
     });
@@ -523,7 +523,7 @@ describe("br-SUMP-000004-sJpO9KMY: uninstall fully removes a Sump", () => {
   });
 });
 
-describe("FR-000369-sJpO9KMY: Leave Log Sump… on this machine", () => {
+describe("FR-000369-sJpO9KMY: Remove Log Sump… on this machine", () => {
   it("asks the Sump to remove this user, then forgets the Sump here; nothing runs on its host", async () => {
     const h = host();
     const a = catalog.recordConnect({

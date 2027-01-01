@@ -71,7 +71,7 @@ export const MENUS: readonly Menu[] = [
       {
         action: "setup-wizard",
         label: "Setup Wizard…",
-        title: "Set a new project up step by step: its log Sump, data streams and events",
+        title: "Set a new project up step by step: its log Sump, data sources and events",
       },
       {
         action: "run-setup-script",
@@ -114,13 +114,13 @@ export const MENUS: readonly Menu[] = [
       {
         action: "sump-templates",
         label: "Sump Templates…",
-        title: "The templates New Log Sump… can start from: rename, change or delete them",
+        title: "The templates Add Log Sump… can start from: rename, change or delete them",
       },
       "separator",
       {
         action: "start-recording",
         label: "Start or Resume Recording",
-        title: "Record the active data stream, or resume a paused recording",
+        title: "Record the active data source, or resume a paused recording",
       },
       {
         action: "pause-recording",

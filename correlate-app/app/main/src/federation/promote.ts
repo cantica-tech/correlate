@@ -1,9 +1,9 @@
 /**
- * Create Sub-Sump on This Host… (br-FED-000001 and br-FED-000004-sJpO9KMY as
+ * Add Sub-Sump… (br-FED-000001 and br-FED-000004-sJpO9KMY as
  * narrowed for sub-Sumps, FR-000324-sJpO9KMY; design
  * `docs/design/hierarchical-sumps.md` sections 2 to 4): after the user's
  * consent in the app, the window's Sump (the parent) provisions a sub-Sump
- * on the host of one of its SSH data streams, owned by this app's user (only
+ * on the host of one of its SSH data sources, owned by this app's user (only
  * the public key is sent, br-VAULT-000001), through `POST /children`.
  *
  * The sub-Sump then joins the catalog as `kind: "child"` under its parent,
@@ -61,7 +61,7 @@ function said(error: unknown): string {
  */
 export async function promoteStream(deps: PromoteDeps, streamId: unknown): Promise<PromoteResult> {
   if (typeof streamId !== "string" || !streamId.startsWith("ssh:")) {
-    return { ok: false, message: "only a data stream over SSH can have a sub-Sump" };
+    return { ok: false, message: "only a data source over SSH can have a sub-Sump" };
   }
   const sump = deps.sump();
   if (!sump) return { ok: false, message: "this window has no Sump" };

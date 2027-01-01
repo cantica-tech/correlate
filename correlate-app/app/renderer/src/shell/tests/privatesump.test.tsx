@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Private Log Sumps in the New Sump dialog (REQ-000121-sJpO9KMY): Private
+ * Private Log Sumps in the Add Log Sump dialog (REQ-000121-sJpO9KMY): Private
  * fills the ports with the next free ones on the host, editable, and sends
  * them (TEST-000376-sJpO9KMY); the access key is shown once, with Copy, until
  * Done (TEST-000377-sJpO9KMY); Join Log Sump… joins with the port and the
@@ -85,7 +85,7 @@ async function opened(joining = false) {
 
 const kind = (k: string) => $<HTMLInputElement>(`input[name="gw-kind"][value="${k}"]`);
 
-describe("TEST-000376-sJpO9KMY: New Log Sump… makes a private Sump on free ports", () => {
+describe("TEST-000376-sJpO9KMY: Add Log Sump… makes a private Sump on free ports", () => {
   it("offers shared by default; Private fills the next free ports, which may be changed", async () => {
     const { freePorts, provisionRemote } = await opened();
     expect(kind("shared")?.checked).toBe(true);

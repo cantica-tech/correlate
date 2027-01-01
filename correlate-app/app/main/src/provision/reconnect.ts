@@ -10,7 +10,7 @@
  * (`br-SUMP-000011`).
  *
  * Joining a host's running shared Sump (FR-000368-sJpO9KMY) is the same
- * walk: New Log Sump… found it, and `joining` only changes the words. The Sump
+ * walk: Add Log Sump… found it, and `joining` only changes the words. The Sump
  * is found by its compose file in the SSH user's home folder, or else by
  * Docker, whichever OS user installed it, and the key is added in its running
  * container.
@@ -109,7 +109,7 @@ async function runningSump(shell: RemoteShell, sumpPort: number): Promise<string
 /**
  * Join a private Sump through its forward at `baseUrl` with its access key
  * (FR-000377-sJpO9KMY): `user` and this machine's `publicKey` are added there.
- * Each refusal says why, in words for New Log Sump…'s Join.
+ * Each refusal says why, in words for Add Log Sump…'s Join.
  */
 async function joinWithKey(
   name: string,
@@ -134,7 +134,7 @@ async function joinWithKey(
       if (error.status === 404)
         throw new ProvisionError(
           "join with the access key",
-          "this Sump has no access key: it is a shared Sump, joined from New Log Sump…",
+          "this Sump has no access key: it is a shared Sump, joined from Add Log Sump…",
         );
       throw new ProvisionError("join with the access key", detail || error.message);
     }
@@ -203,7 +203,7 @@ export async function reconnectRemote(
       if (!inSump) {
         throw new ProvisionError(
           "find the Sump",
-          `no Sump runs on ${details.sshTarget} on port ${details.sumpPort}; New Log Sump… installs one`,
+          `no Sump runs on ${details.sshTarget} on port ${details.sumpPort}; Add Log Sump… installs one`,
         );
       }
       const added = await must(

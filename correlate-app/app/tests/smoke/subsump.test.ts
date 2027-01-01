@@ -959,7 +959,7 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("sub-Sumps on a real Docker host"
       }
 
       // 8. Delete (TEST-000348; br-FED-000009, scenarios 9 "uninstall" and 3):
-      // the app's own Delete Log Sump… on the parent (`deleteSump`), each
+      // the app's own Remove Log Sump… on the parent (`deleteSump`), each
       // uninstall its real one (`uninstallSump`): the sub-Sump's through the
       // parent's session, the parent's by its compose project here.
       const catalog = Catalog.open(path.join(dir, "catalog.db"));

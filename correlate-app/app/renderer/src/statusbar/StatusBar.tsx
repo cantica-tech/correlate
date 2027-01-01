@@ -49,7 +49,7 @@ export interface StatusBarProps {
   /** Tells the shell this window's Sump changed. */
   onSwitched?: (id: string) => void;
   /**
-   * Runs the Sump pill's New Sump…, Edit Sump… and Uninstall Sump…
+   * Runs the Sump pill's Add Log Sump…, Sump Settings… and Uninstall Log Sump…
    * (correlate-sidebar Phase 3, REQ-000070-sJpO9KMY), the last two on this
    * window's Sump; without it they stay disabled, as before.
    */
@@ -59,7 +59,7 @@ export interface StatusBarProps {
   ) => void;
   /** Runs a data-stream action from the data-stream pill's menu (REQ-000027-sJpO9KMY). */
   onStreamAction?: (name: string) => void;
-  /** Changes when the data streams changed elsewhere. */
+  /** Changes when the data sources changed elsewhere. */
   streamsVersion?: number;
   /**
    * Text held in the bar while it is set, over the passing messages and kept
@@ -145,7 +145,7 @@ export function StatusBar({
         show(event.entry.text);
       }),
       bridge.sump.onState((record) => setStates((m) => new Map(m).set(record.id, record))),
-      // The window moved to another Sump (New Sump…, Switch, an uninstall):
+      // The window moved to another Sump (Add Log Sump…, Switch, an uninstall):
       // the pill follows it (BUG-000109-sJpO9KMY).
       bridge.sump.onActive?.((a) => setActive(a ? { id: a.id, name: a.name } : null)) ?? (() => {}),
     ];
@@ -233,9 +233,9 @@ export function StatusBar({
     };
   };
   const menu: MenuEntry[] = [
-    sumpEntry("New Sump…", "new", "new-sump", "Provision a Sump"),
-    sumpEntry("Edit Sump…", "edit", "edit-sump", "Rename a Sump or replace its key"),
-    sumpEntry("Uninstall Sump…", "remove", "uninstall-sump", "Remove a Sump"),
+    sumpEntry("Add Log Sump…", "new", "new-sump", "Provision a Sump"),
+    sumpEntry("Sump Settings…", "edit", "edit-sump", "Rename a Sump or replace its key"),
+    sumpEntry("Uninstall Log Sump…", "remove", "uninstall-sump", "Remove a Sump"),
     ...(adopt
       ? [
           {
@@ -357,7 +357,7 @@ export function StatusBar({
             aria-label="Switch Sump"
           >
             {open.sumps === null ? null : open.sumps.length === 0 ? (
-              <div className="gateway-empty">No Sumps yet — New Sump… adds one.</div>
+              <div className="gateway-empty">No Sumps yet — Add Log Sump… adds one.</div>
             ) : (
               open.sumps.flatMap((sump, i) => [
                 i > 0 ? <div className="gateway-item-sep" key={`sep-${sump.id}`} /> : null,

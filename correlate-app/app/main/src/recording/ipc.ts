@@ -44,7 +44,7 @@ export const diskDeps: Pick<RecordingDeps, "read" | "write" | "copy"> = {
 /** Check Start's message: the window's stream, its containers, whether its host is recorded. */
 export function parseTarget(message: unknown, sump: string): RecordingTarget {
   const m = (message ?? {}) as Record<string, unknown>;
-  if (typeof m.stream !== "string" || !NAME.test(m.stream)) throw new Error("not a data stream");
+  if (typeof m.stream !== "string" || !NAME.test(m.stream)) throw new Error("not a data source");
   const containers = Array.isArray(m.containers) ? m.containers : [];
   if (containers.length > 200 || !containers.every((c) => typeof c === "string" && NAME.test(c))) {
     throw new Error("containers are up to 200 names");

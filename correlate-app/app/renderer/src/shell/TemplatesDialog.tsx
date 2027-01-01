@@ -1,7 +1,7 @@
 /**
  * Sump Templates… (REQ-000115-sJpO9KMY, FEAT-000096-sJpO9KMY decision 2):
  * the templates, each shown with what it holds. The one selected can be
- * renamed, its image choice and ports changed, a data stream's Private
+ * renamed, its image choice and ports changed, a data source's Private
  * switched, a stream or an event removed, and it can be deleted after a
  * confirmation. A change is saved whole by the main process, which refuses a
  * name already used or a port out of range; no Sump made from a template
@@ -28,7 +28,7 @@ export function streamText(stream: TemplateStream): string {
       ? `SSH ${stream.target}:${stream.port}`
       : `log-sump ${stream.dockerHost} at ${stream.url} (its key is asked when set up)`;
   const n = stream.followed.containers.length + stream.followed.services.length;
-  return `${where}, following ${n}`;
+  return `${where}, collecting ${n}`;
 }
 
 /** What the edit pane holds: the template as it will be saved. */
@@ -113,7 +113,7 @@ function TemplatesDialogShown({ bridge, open, onClose, say }: TemplatesDialogPro
       }
     >
       <p className="dlg-intro muted">
-        New Log Sump… can start from a template. Changing or deleting one changes no Sump made from
+        Add Log Sump… can start from a template. Changing or deleting one changes no Sump made from
         it.
       </p>
       {templates.length === 0 && !error ? (
@@ -230,14 +230,14 @@ function TemplatesDialogShown({ bridge, open, onClose, say }: TemplatesDialogPro
             />
           </label>
           <fieldset className="keys-box">
-            <legend>Data streams</legend>
+            <legend>Data sources</legend>
             {draft.streams.length === 0 ? <p className="muted">None.</p> : null}
             <ul id="tpl-streams" className="tpl-list">
               {draft.streams.map((s, i) => (
                 <li key={`${s.kind}-${streamText(s)}`}>
                   <span>{streamText(s)}</span>{" "}
                   <Button
-                    title="Remove this data stream from the template"
+                    title="Remove this data source from the template"
                     onClick={() => change({ streams: draft.streams.filter((_, j) => j !== i) })}
                   >
                     Remove

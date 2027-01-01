@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * New Log Sump… on a host whose shared Sump runs (FR-000368-sJpO9KMY,
+ * Add Log Sump… on a host whose shared Sump runs (FR-000368-sJpO9KMY,
  * TEST-000369-sJpO9KMY): the refusal offers Join; Join sends the form's SSH
  * details with the found Sump port, nothing about an image or template, and
  * says whether this machine was already a user.
@@ -72,7 +72,7 @@ async function opened(already: boolean | "fails") {
   return { join, add, onAdded, onClose };
 }
 
-describe("FR-000368-sJpO9KMY: joining the host's shared Sump from New Log Sump…", () => {
+describe("FR-000368-sJpO9KMY: joining the host's shared Sump from Add Log Sump…", () => {
   it("offers Join with the refusal, and joins with the found port, no image", async () => {
     const { join, add, onAdded, onClose } = await opened(false);
     expect($("#gw-error")?.textContent).toMatch(/already has a shared Log Sump/);

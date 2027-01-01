@@ -157,7 +157,7 @@ describe("REQ-000087-sJpO9KMY: reconnecting an imported Sump", () => {
     ).toBe(true);
   });
 
-  it("changes nothing when no Sump runs on the host, pointing to New Log Sump", async () => {
+  it("changes nothing when no Sump runs on the host, pointing to Add Log Sump", async () => {
     const ctx = context();
     const host = await sshHost(unlockedIdentity(ctx).key, healthyHost);
     cleanups.push(() => host.close());
@@ -169,7 +169,7 @@ describe("REQ-000087-sJpO9KMY: reconnecting an imported Sump", () => {
     expect(result).toEqual({
       ok: false,
       step: "find the Sump",
-      message: "no Sump runs on ops@127.0.0.1 on port 8765; New Log Sump… installs one",
+      message: "no Sump runs on ops@127.0.0.1 on port 8765; Add Log Sump… installs one",
     });
     expect(host.commands.some((c) => c.includes("add-key"))).toBe(false);
     expect(catalog.list()).toEqual([]);

@@ -2,7 +2,7 @@
 /**
  * Sump templates in the window (FEAT-000096-sJpO9KMY), rendered:
  * Save as Template… sends the Sump and the name, a refusal kept in the
- * dialog (TEST-000363-sJpO9KMY); New Log Sump… started from a template fills
+ * dialog (TEST-000363-sJpO9KMY); Add Log Sump… started from a template fills
  * its image and ports and sends the template (TEST-000364-sJpO9KMY); Sump
  * Templates… lists, changes and deletes them (TEST-000365-sJpO9KMY).
  */
@@ -110,7 +110,7 @@ describe("TEST-000363-sJpO9KMY: Save as Template…", () => {
   });
 });
 
-describe("TEST-000364-sJpO9KMY: New Log Sump… from a template", () => {
+describe("TEST-000364-sJpO9KMY: Add Log Sump… from a template", () => {
   it("fills the image and ports, and sends the template", () => {
     const form = withTemplate({ ...EMPTY_FORM, user: "ops", host: "db2" }, WEB);
     expect(form).toMatchObject({

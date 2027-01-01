@@ -72,7 +72,7 @@ const FLOATING: Record<string, () => ReactElement> = {
   ),
   abandon: () => (
     <AbandonDialog
-      asking={{ action: "Remove the data stream", status: "recording" }}
+      asking={{ action: "Remove the data source", status: "recording" }}
       onCancel={none}
       onAbandon={none}
     />

@@ -1,0 +1,21 @@
+/* ours: Sump Settings…'s actions, each with what it does (FR-000445-sJpO9KMY). */
+.us-setting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.us-setting + .us-setting {
+  margin-top: 8px;
+}
+.us-setting p {
+  flex: 1 1 auto;
+  margin: 0;
+}
+.us-setting button {
+  flex: 0 0 auto;
+}
+@media (max-width: 420px) {
+  .us-setting {
+    flex-wrap: wrap;
+  }
+}

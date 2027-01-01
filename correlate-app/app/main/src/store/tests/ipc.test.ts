@@ -365,7 +365,7 @@ describe("REQ-000069 to REQ-000071-sJpO9KMY: the tree's Sump channels", () => {
     uninstalled.length = 0;
   });
 
-  it("asks one Sump again on Revalidate, every Sump with none named", async () => {
+  it("asks one Sump again on Check Again, every Sump with none named", async () => {
     const passes: (string[] | undefined)[] = [];
     const monitor = { pass: async (only?: string[]) => void passes.push(only) };
     const { call } = setup({}, { monitor: monitor as never });
@@ -375,7 +375,7 @@ describe("REQ-000069 to REQ-000071-sJpO9KMY: the tree's Sump channels", () => {
     expect(await call(STORE_CHANNELS.revalidate, { sump: 3 })).toMatchObject({ ok: false });
   });
 
-  it("TEST-000368-sJpO9KMY: Revalidate asks who answers first; Use This Sump keeps it and asks again", async () => {
+  it("TEST-000368-sJpO9KMY: Check Again asks who answers first; Use This Sump keeps it and asks again", async () => {
     const steps: string[] = [];
     const monitor = { pass: async (only?: string[]) => void steps.push(`pass ${only}`) };
     let accepts: { ok: true } | { ok: false; message: string } = { ok: true };
@@ -404,7 +404,7 @@ describe("REQ-000069 to REQ-000071-sJpO9KMY: the tree's Sump channels", () => {
     sumpIn(store, p.id);
     const r = await call(STORE_CHANNELS.removeNamed, { sump: "s1", kind: "stream", id: "st1" });
     expect(r).toMatchObject({ ok: false });
-    expect(r.message).toMatch(/Remove Data Stream/);
+    expect(r.message).toMatch(/Remove Data Source/);
     expect(
       await call(STORE_CHANNELS.removeNamed, { sump: "s1", kind: "file", id: "st1" }),
     ).toMatchObject({ ok: false, message: "A stream or an event" });
@@ -788,7 +788,7 @@ describe("REQ-000087-sJpO9KMY: store:reconnectSump", () => {
     const none = await call(STORE_CHANNELS.reconnectSump, { sump: "imp-2" });
     expect(none).toMatchObject({
       ok: false,
-      message: expect.stringMatching(/no local Sump: New Log Sump/),
+      message: expect.stringMatching(/no local Sump: Add Log Sump/),
     });
     expect(await call(STORE_CHANNELS.reconnectSump, { sump: "nope" })).toMatchObject({
       ok: false,

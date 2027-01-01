@@ -205,7 +205,8 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("Sump templates against real Sump
       const sumpRow = panel.locator('[role="treeitem"][aria-label^="local"] > .pn-row').first();
       await sumpRow.waitFor({ timeout: 60_000 });
       await sumpRow.click({ button: "right" });
-      await main.locator('#ctxmenu [role="menuitem"]', { hasText: "Save as Template…" }).click();
+      await main.locator('#ctxmenu [role="menuitem"]', { hasText: "Sump Settings…" }).click();
+      await main.locator("#us-template").click();
       await main.locator("#save-template-name").fill("smoke template");
       await main.locator("#save-template-ok").click();
       await main.locator("#dlg-save-template").waitFor({ state: "hidden", timeout: 60_000 });
@@ -251,7 +252,10 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("Sump templates against real Sump
       template,
     );
     expect(done.failed, appliedNotices(template.name, "second", done).join("\n")).toEqual([]);
-    expect(done.applied).toEqual(["what the Sump's own stream follows", `event ${event.name}`]);
+    expect(done.applied).toEqual([
+      "what is collected on the Sump's own host",
+      `event ${event.name}`,
+    ]);
     const streams = value<{ streams: { kind: string; followed: { containers: string[] } }[] }>(
       await second.call({ method: "GET", path: "/streams" }),
     );

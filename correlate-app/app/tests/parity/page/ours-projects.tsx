@@ -36,7 +36,7 @@ const sump = (id: string, label: string, recording = false) => ({
       via: "via web1 (sub-Sump)",
       collected: { kind: "ssh", containers: ["api"], services: ["jobs"], paused: false },
     },
-    { id: "api", name: "api", disabled: "deploy@ops no longer has this data stream" },
+    { id: "api", name: "api", disabled: "deploy@ops no longer has this data source" },
   ],
   events: [{ id: "slow", name: "slow requests" }],
 });

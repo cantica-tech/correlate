@@ -1,5 +1,5 @@
 /**
- * New Sump… (REQ-000058-sJpO9KMY, FEAT-000060-sJpO9KMY): cttc's New Gateway
+ * Add Log Sump… (REQ-000058-sJpO9KMY, FEAT-000060-sJpO9KMY): cttc's New Gateway
  * dialog (`#dlg-gateway-setup`, `index.html:667-729`) for correlate-app: a Sump
  * provisioned on a host over SSH (REQ-000016-sJpO9KMY), owned by this app's
  * own key, reached through its own SSH forward (br-SUMP-000009).
@@ -189,7 +189,7 @@ export const KEY_SHOWN_ONCE =
 
 /** What a private Sump's access key is for, under the key (REQ-000142-sJpO9KMY). */
 export const ACCESS_KEY_USE =
-  "What it is: the secret that lets someone else use this private Sump. How to use it: they choose Join Log Sump… on their project's menu, and give this key, the Sump's host and port, and an SSH login of their own on that host. You need no key: you are its owner.";
+  "What it is: the secret that lets someone else use this private Sump. How to use it: they choose Add Log Sump… on their project's menu, then Join a private Sump with its access key, and give this key, the Sump's host and port, and an SSH login of their own on that host. You need no key: you are its owner.";
 
 /** What the app's own key is for, under the key (REQ-000142-sJpO9KMY). */
 export const OWN_KEY_USE =
@@ -347,7 +347,7 @@ function NewSumpDialogShown({ bridge, open, onClose, onAdded, joining }: NewSump
       id="dlg-gateway-setup"
       open={open}
       onClose={busy || shown ? () => {} : onClose}
-      title={joining ? "Join Log Sump" : "New Sump"}
+      title={joining ? "Join Log Sump" : "Add Log Sump"}
     >
       <p id="gw-intro" className="dlg-intro muted">
         Run a Sump on a separate Docker-enabled host over ssh -- it collects that host's containers

@@ -116,7 +116,7 @@ describe("TEST-000350-sJpO9KMY: the data-stream picker asks to abandon only for 
     await apply(bridge);
     expect(asking()).not.toBeNull();
     expect(host.querySelector("#dlg-abandon-recording")?.textContent).toContain(
-      "Editing data stream ops@web1 will abandon the recording in progress",
+      "Editing data source ops@web1 will abandon the recording in progress",
     );
     await press("dlg-abandon-recording-cancel");
     await act(async () => {});

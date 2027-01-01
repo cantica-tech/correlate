@@ -1,7 +1,7 @@
 /**
  * Save as Template… (REQ-000113-sJpO9KMY, FEAT-000096-sJpO9KMY decision 2):
  * a name for the template, then the main process copies from the Sump, through
- * its session, its ports, data streams and events, never a host, user, key or
+ * its session, its ports, data sources and events, never a host, user, key or
  * secret. A refusal (a name already used, the Sump not answering) keeps the
  * dialog open with the reason.
  */
@@ -65,7 +65,7 @@ function SaveTemplateDialogShown({ bridge, sump, onClose, say }: SaveTemplateDia
       }
     >
       <p className="dlg-intro muted">
-        {`Copies ${sump?.label ?? "the Sump"}'s ports, data streams and events into a template for New Log Sump…. Its host, SSH user, keys and secrets are not kept; a log-sump stream's key is asked again.`}
+        {`Copies ${sump?.label ?? "the Sump"}'s ports, data sources and events into a template for Add Log Sump…. Its host, SSH user, keys and secrets are not kept; a log-sump stream's key is asked again.`}
       </p>
       <form onSubmit={(e) => void save(e)}>
         <label className="ctl block">

@@ -29,7 +29,7 @@ version that runs is in the sidebar's title.
   Sump set up in the desktop app asks for **Reconnect…** once here, as this
   extension has keys of its own, even while the desktop app is open; if the
   projects do not say where it runs, you give its address. Or take it out of
-  this extension only with **Remove from This App…**, and bring it back with
+  this extension only with **Remove Log Sump…**, and bring it back with
   **Show Removed Log Sumps** in the menu of Log Sumps. Its keys, preferences
   and what it has open are in `~/.correlate-vscode`; projects it had there
   before come in once, with their metrics.

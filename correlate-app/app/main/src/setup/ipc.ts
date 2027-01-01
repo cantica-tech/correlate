@@ -172,12 +172,12 @@ export function setupCalls(ctx: SetupContext, event: SetupEvent): SetupCalls {
       );
       if (!listed.ok) return listed;
       const self = listed.value.streams?.find((s) => s.kind === "self");
-      if (!self) return { ok: false, message: "The Sump has no stream of its own." };
+      if (!self) return { ok: false, message: "The Sump does not collect its own host." };
       return follow(sump, self.id, followed);
     },
     async addStream(sump, stream, apiKey) {
       if (stream.kind === "logsump" && !apiKey)
-        return { ok: false, message: "A log-sump stream needs its API key." };
+        return { ok: false, message: "A log-sump data source needs its API key." };
       const body =
         stream.kind === "ssh"
           ? { target: stream.target, port: stream.port }

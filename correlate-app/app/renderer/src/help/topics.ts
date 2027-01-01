@@ -47,9 +47,9 @@ export const TOPICS: Readonly<Record<string, HelpTopic>> = {
     "add-a-log-sump",
   ),
   "dlg-edit-sump": t(
-    "Changes the Log Sump's name in this app, and the SSH key you reach it with. Nothing changes on its host or for its other users.",
+    "The Log Sump's name, the SSH key you reach it with, and what you do to it rarely: upgrade it, keep it on its host, save it as a template.",
     "projects.md",
-    "log-sumps",
+    "sump-settings",
   ),
   "dlg-reconnect-sump": t(
     "Connects this computer to a Log Sump that came with an imported project, or that the other correlate app set up. Give its address and an SSH key it accepts.",
@@ -64,7 +64,7 @@ export const TOPICS: Readonly<Record<string, HelpTopic>> = {
   "dlg-uninstall-sump": t(
     "Uninstalls a Log Sump from its host: its containers, its image and the records it holds.",
     "projects.md",
-    "log-sumps",
+    "remove-a-log-sump",
   ),
   "dlg-use-sump": t(
     "Another Log Sump now answers at this one's address. Use it if the Sump was reinstalled; cancel if you did not expect it.",
@@ -94,7 +94,7 @@ export const TOPICS: Readonly<Record<string, HelpTopic>> = {
   "dlg-confirm-delete": t(
     "Lists, in order, what this action does before it does any of it. Cancel changes nothing.",
     "projects.md",
-    "log-sumps",
+    "remove-a-log-sump",
   ),
   "dlg-confirm-delete:project": t(
     "Lists, in order, what happens to the project, its Log Sumps and its metric files. Nothing is done until you confirm.",

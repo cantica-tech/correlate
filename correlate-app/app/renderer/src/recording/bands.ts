@@ -3,13 +3,13 @@
  * (cttc's `drawHighlightBands`, `app.js:723`, ui-REC-004; REQ-000040-sJpO9KMY):
  * while it is in progress or paused, one band per completed segment and, while
  * recording, one growing to now; never one across a pause's gap. Only on the
- * live view of the recording's own data stream.
+ * live view of the recording's own data source.
  */
 import type { RecordingState } from "../shell/bridge.js";
 
 /** The ranges a recording holds, and where its current segment started. */
 export interface Recorded {
-  /** The recording's data stream. */
+  /** The recording's data source. */
   stream: string;
   segments: readonly { from: number; to: number }[];
   /** While recording: the current segment's start. */

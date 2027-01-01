@@ -67,7 +67,7 @@ describe.skipIf(headless)("the setup wizard, in the app", () => {
         .toEqual([
           "Create project Atlas",
           "Install a Sump on ops@sump.invalid",
-          "Add data stream ops@db.invalid:22",
+          "Add data source ops@db.invalid:22",
         ]);
       await button(main, "Save as Setup Script…").click();
       await expect

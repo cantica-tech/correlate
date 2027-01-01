@@ -3,7 +3,7 @@
  * host faked: installed beside the shared one in a folder and Compose project
  * of its own, on ports checked free first (TEST-000376-sJpO9KMY); its access
  * key made by the Sump and answered once (TEST-000377-sJpO9KMY); the next
- * free ports found for New Log Sump…; the details checked.
+ * free ports found for Add Log Sump…; the details checked.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

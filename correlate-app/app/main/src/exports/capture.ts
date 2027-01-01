@@ -18,7 +18,7 @@ const NAME = /^[\x21-\x7e]{1,200}$/;
 /** What to capture: the view it comes from, what it shows, and the range (ms). */
 export interface CaptureRequest {
   view: "live" | "file";
-  /** The live view's data stream (unused for a file). */
+  /** The live view's data source (unused for a file). */
   stream: string;
   /** The containers shown. */
   containers: string[];
@@ -34,7 +34,7 @@ export function parseCapture(message: unknown): CaptureRequest {
   const view = m.view === "file" ? "file" : m.view === "live" ? "live" : null;
   if (!view) throw new Error("a capture is of the live view or of a file");
   if (view === "live" && (typeof m.stream !== "string" || !NAME.test(m.stream)))
-    throw new Error("not a data stream");
+    throw new Error("not a data source");
   const containers = Array.isArray(m.containers) ? m.containers : [];
   if (containers.length > 200 || !containers.every((c) => typeof c === "string" && NAME.test(c)))
     throw new Error("containers are up to 200 names");

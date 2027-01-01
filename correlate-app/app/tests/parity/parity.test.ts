@@ -296,8 +296,10 @@ async function captureMenuBar(side: "cttc" | "ours", pictures: Map<string, Buffe
       await page.goto(pathToFileURL(path.join(here, `page/${side}-menubar.html`)).href);
       if (side === "cttc") {
         const open = name === "closed" ? null : name;
+        // Nothing there answers a pointer: the Mac's own, resting where the
+        // window opens, lit up the menu entry under it.
         await page.evaluate(
-          `document.getElementById("stage").innerHTML = ${JSON.stringify(cttcMenuBar(open, true))}`,
+          `{ const stage = document.getElementById("stage"); stage.style.pointerEvents = "none"; stage.innerHTML = ${JSON.stringify(cttcMenuBar(open, true))}; }`,
         );
       } else {
         await page.waitForSelector("#menubar");
@@ -357,7 +359,7 @@ async function captureRemove(side: "cttc" | "ours", pictures: Map<string, Buffer
   }
 }
 
-/** The New Sump dialog, open, nothing filled in (REQ-000058-sJpO9KMY). */
+/** The Add Log Sump dialog, open, nothing filled in (REQ-000058-sJpO9KMY). */
 async function captureNewSump(side: "cttc" | "ours", pictures: Map<string, Buffer>): Promise<void> {
   for (const theme of THEMES) {
     await page.emulateMedia({ colorScheme: theme });

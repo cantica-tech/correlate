@@ -9,7 +9,7 @@ import { SumpHttpError } from "../../sump/errors.js";
 import { type Child, childName, joinChild, type PromoteDeps, promoteStream } from "../promote.js";
 
 // FR-000324-sJpO9KMY (br-FED-000001 and br-FED-000004-sJpO9KMY as narrowed
-// for sub-Sumps): Create Sub-Sump on This Host… sends the stream and the
+// for sub-Sumps): Add Sub-Sump… sends the stream and the
 // user's public key only, and the sub-Sump joins the catalog under its
 // parent with no connection of the app's own.
 
@@ -60,7 +60,7 @@ function deps(overrides: Partial<PromoteDeps> = {}): PromoteDeps & {
   };
 }
 
-describe("TEST-000324-sJpO9KMY: Create Sub-Sump on This Host… from the app", () => {
+describe("TEST-000324-sJpO9KMY: Add Sub-Sump… from the app", () => {
   it("TEST-000324-sJpO9KMY: sends only the stream and this user's public key to POST /children", async () => {
     const d = deps();
     const result = await promoteStream(d, "ssh:ops@web1:22");

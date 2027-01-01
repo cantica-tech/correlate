@@ -2,7 +2,7 @@
  * Asking before abandoning a recording (br-REC-000001-sJpO9KMY, cttc's
  * `confirmAbandonRecordingIfAny` `app.js:3573`; REQ-000039-sJpO9KMY
  * Requirement 2): while the recording is not idle, every action that
- * changes, edits or removes the active Sump or the recording's data stream
+ * changes, edits or removes the active Sump or the recording's data source
  * asks first, in one dialog; Abandon recording discards it, then the action
  * goes on. The Shell provides the question; components ask it with
  * `useConfirmAbandon()`.

@@ -64,7 +64,7 @@ export interface DockerChoice {
   ask: boolean;
   /**
    * No Sump is known yet: after the first start's answer "Never Use Docker
-   * Here", the app then opens New Log Sump… (FR-000384-sJpO9KMY).
+   * Here", the app then opens Add Log Sump… (FR-000384-sJpO9KMY).
    */
   noSump: boolean;
 }

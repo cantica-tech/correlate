@@ -10,7 +10,7 @@
  * otherwise on the first `/health` answer that carries one. A Sump whose
  * image reports none is not checked. A Sump answering with another identity
  * is a confirmed mismatch: its node is disabled with the reason, until an
- * answer with the kept identity (Revalidate) or Use This Sump…, which keeps
+ * answer with the kept identity (Check Again) or Review the Change…, which keeps
  * the new one. Nothing else is changed or deleted.
  *
  * A damaged file, or one of a newer version, is left exactly as it was: no
@@ -100,7 +100,7 @@ export interface Mismatch {
   got: string;
 }
 
-/** What Use This Sump… answers. */
+/** What Review the Change… answers. */
 export type AcceptResult = { ok: true } | { ok: false; message: string };
 
 /** The check of each `/health` answer against the kept identities. */
@@ -168,10 +168,10 @@ export class IdentityCheck {
   reason(id: string): string | null {
     const m = this.mismatches.get(id);
     if (!m) return null;
-    return `Answers as another Sump (${shortIdentity(m.got)}…, not ${shortIdentity(m.expected)}…): it was reinstalled, or another Sump took its address. Revalidate, or Use This Sump… to keep it.`;
+    return `Answers as another Sump (${shortIdentity(m.got)}…, not ${shortIdentity(m.expected)}…): it was reinstalled, or another Sump took its address. Check Again, or Review the Change… to keep it.`;
   }
 
-  /** Use This Sump…: the identity it answered with is kept, and its node enabled. */
+  /** Review the Change…: the identity it answered with is kept, and its node enabled. */
   accept(id: string): AcceptResult {
     const m = this.mismatches.get(id);
     if (!m)

@@ -354,7 +354,9 @@ describe("Phase 3: a Sump's streams and events (REQ-000069, br-PROJ-000008-sJpO9
       ["api", false],
       ["db", true],
     ]);
-    expect(s?.streams[1]?.disabled).toMatch(/deploy@s1 no longer has this data stream: Revalidate/);
+    expect(s?.streams[1]?.disabled).toMatch(
+      /deploy@s1 no longer has this data source: Check Again/,
+    );
     expect(s?.events[0]?.disabled).toBeTruthy();
     ws.applyLists("s1", lists(["api", "db"], ["slow"]));
     expect(sumpOf(ws)?.streams.every((n) => !n.disabled)).toBe(true);
@@ -395,7 +397,7 @@ describe("Phase 3: a Sump's streams and events (REQ-000069, br-PROJ-000008-sJpO9
   it("deletes a disabled stream from the project only, and refuses one the Sump still has", () => {
     const { ws } = setup();
     ws.applyLists("s1", lists(["api", "db"]));
-    expect(() => ws.removeNamed("s1", "stream", "str-api")).toThrow(/Remove Data Stream/);
+    expect(() => ws.removeNamed("s1", "stream", "str-api")).toThrow(/Remove Data Source/);
     ws.applyLists("s1", lists(["api"]));
     ws.removeNamed("s1", "stream", "str-db");
     expect(sumpOf(ws)?.streams.map((n) => n.name)).toEqual(["api"]);
@@ -519,7 +521,7 @@ describe("Phase 5: tabs (REQ-000077, REQ-000080-sJpO9KMY)", () => {
     expect(ws.allowedSump("s1")).toBe("project");
   });
 
-  it("closes to the right, else the left, else none; Close Panel closes its project's tabs", () => {
+  it("closes to the right, else the left, else none; Close Project closes its project's tabs", () => {
     const ws = new Workspace(openStore());
     const a = ws.create("Payments");
     const b = ws.create("Billing");

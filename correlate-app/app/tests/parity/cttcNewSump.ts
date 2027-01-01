@@ -1,5 +1,5 @@
 /**
- * cttc's side of the New Sump dialog's parity check (REQ-000058-sJpO9KMY):
+ * cttc's side of the Add Log Sump dialog's parity check (REQ-000058-sJpO9KMY):
  * cttc's `#dlg-gateway-setup` markup (`index.html:667-729` at d8a444b) as
  * cttc's code leaves it on opening (the registry and tarball rows hidden,
  * the paste box disabled, no error, no wait), with correlate-app's labels:

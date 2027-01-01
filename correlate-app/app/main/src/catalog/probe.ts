@@ -106,7 +106,7 @@ export class HealthProbe {
     this.timer = undefined;
   }
 
-  /** Probe the Sump `id` now (Revalidate); resolves once it answered or timed out. */
+  /** Probe the Sump `id` now (Check Again); resolves once it answered or timed out. */
   async recheck(id: string): Promise<void> {
     await this.probe(id);
   }

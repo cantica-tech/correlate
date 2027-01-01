@@ -1,5 +1,5 @@
 /**
- * Remove Data Stream… (REQ-000027-sJpO9KMY Requirement 4): cttc's
+ * Remove Data Source… (REQ-000027-sJpO9KMY Requirement 4): cttc's
  * `#dlg-remove-daemon` (`index.html:380-391` at d8a444b). Pick a stream, over
  * SSH or from log-sump (BUG-000114-sJpO9KMY); Delete has the Sump stop its
  * collection and forget it (br-STREAM-000004-sJpO9KMY); its records stay.
@@ -59,7 +59,7 @@ function RemoveDialogShown({ bridge, open, onClose, onRemoved, stream }: RemoveD
     if (!picked) return;
     // Removing the recording's stream abandons it (REQ-000039-sJpO9KMY).
     const go = await confirmAbandon(
-      `Removing data stream ${picked.label}`,
+      `Removing data source ${picked.label}`,
       (recording) => recording.target?.stream === picked.id,
     );
     if (!go) return;
@@ -67,7 +67,7 @@ function RemoveDialogShown({ bridge, open, onClose, onRemoved, stream }: RemoveD
     const r = await removeStream(bridge.sump.request, picked.id);
     setBusy(false);
     if (!r.ok) return setStatus(r.message);
-    void bridge.status.add(`Removed data stream ${picked.label}; its collection stopped`);
+    void bridge.status.add(`Removed data source ${picked.label}; its collection stopped`);
     onRemoved?.();
     onClose();
   };
@@ -77,7 +77,7 @@ function RemoveDialogShown({ bridge, open, onClose, onRemoved, stream }: RemoveD
       id="dlg-remove-daemon"
       open={open}
       onClose={onClose}
-      title="Remove Data Stream"
+      title="Remove Data Source"
       actions={
         <>
           <Button
@@ -91,7 +91,7 @@ function RemoveDialogShown({ bridge, open, onClose, onRemoved, stream }: RemoveD
             id="dlg-remove-daemon-delete"
             kind="danger"
             disabled={!chosen || busy}
-            title="Stop collecting this data stream and forget it"
+            title="Stop collecting this data source and forget it"
             onClick={() => void remove()}
           >
             Delete
@@ -100,17 +100,17 @@ function RemoveDialogShown({ bridge, open, onClose, onRemoved, stream }: RemoveD
       }
     >
       <p className="dlg-intro muted">
-        Stops collecting a data stream and forgets it: its connection, its selection and its host
-        key. Its records stay. Close Data Streams keeps it; this doesn't.
+        Stops collecting a data source and forgets it: its connection, its selection and its host
+        key. Its records stay. Pause Collecting keeps it; this doesn't.
       </p>
       <label className="ctl block">
-        Saved data streams
+        Saved data sources
         <select
           id="remove-daemon-select"
           value={chosen}
           onChange={(e) => setChosen(e.currentTarget.value)}
         >
-          <option value="">— pick a data stream to remove —</option>
+          <option value="">— pick a data source to remove —</option>
           {streams.map((s) => (
             <option key={s.id} value={s.id}>
               {removeLabel(s)}

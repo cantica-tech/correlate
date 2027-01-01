@@ -1,5 +1,5 @@
 /**
- * Create Sub-Sump on This Host… (FR-000324-sJpO9KMY; br-FED-000001 and
+ * Add Sub-Sump… (FR-000324-sJpO9KMY; br-FED-000001 and
  * br-FED-000004-sJpO9KMY as narrowed for sub-Sumps; design
  * `docs/design/hierarchical-sumps.md` section 4.1): a consent dialog. It
  * names the parent (the window's Sump), the host and SSH user, the image's
@@ -62,7 +62,7 @@ export function consentSteps(parent: string, stream: Stream, version: string | n
   ];
 }
 
-/** The consent dialog of Create Sub-Sump on This Host…. */
+/** The consent dialog of Add Sub-Sump…. */
 function PromoteDialogShown({ bridge, open, onClose, onPromoted }: PromoteDialogProps) {
   const [streams, setStreams] = useState<Stream[]>([]);
   const [chosen, setChosen] = useState("");
@@ -83,7 +83,7 @@ function PromoteDialogShown({ bridge, open, onClose, onPromoted }: PromoteDialog
       const active = (await bridge.stream?.active()) ?? null;
       setChosen(offered.find((s) => s.id === active)?.id ?? offered[0]?.id ?? "");
       if (offered.length === 0)
-        setStatus("No data stream over SSH without a sub-Sump: there is no host to create one on");
+        setStatus("No data source over SSH without a sub-Sump: there is no host to create one on");
       const sump = await bridge.sump.active?.();
       if (sump?.name) setParent(sump.name);
       // The sub-Sump runs the parent's own image (br-BUILD-000007, Decision 8).
@@ -118,7 +118,7 @@ function PromoteDialogShown({ bridge, open, onClose, onPromoted }: PromoteDialog
       id="dlg-promote"
       open={open}
       onClose={busy ? () => {} : onClose}
-      title="Create Sub-Sump on This Host"
+      title="Add Sub-Sump"
       actions={
         <>
           <Button id="dlg-promote-cancel" autoFocus disabled={busy} onClick={onClose}>
@@ -137,7 +137,7 @@ function PromoteDialogShown({ bridge, open, onClose, onPromoted }: PromoteDialog
       }
     >
       <label className="ctl block">
-        Data stream
+        Data source
         <select
           id="promote-stream"
           value={chosen}

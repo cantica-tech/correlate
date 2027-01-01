@@ -330,7 +330,7 @@ describe("TEST-000322-sJpO9KMY: a sub-Sump is uninstalled through its parent, ne
   });
 });
 
-describe("TEST-000338-sJpO9KMY and TEST-000339-sJpO9KMY: Upgrade… and Keep Running on Its Own… go through the parent", () => {
+describe("TEST-000338-sJpO9KMY and TEST-000339-sJpO9KMY: Upgrade… and Remove Sub-Sump… go through the parent", () => {
   /** A parent with one sub-Sump; `reply` is the parent's answer. */
   function withChild(reply: SumpReply) {
     const h = host();
@@ -403,7 +403,7 @@ describe("TEST-000338-sJpO9KMY and TEST-000339-sJpO9KMY: Upgrade… and Keep Run
     });
   });
 
-  it("TEST-000339-sJpO9KMY: Keep Running on Its Own… calls DELETE /children/{id}?mode=detach and retires it from the catalog", async () => {
+  it("TEST-000339-sJpO9KMY: Remove Sub-Sump… calls DELETE /children/{id}?mode=detach and retires it from the catalog", async () => {
     const { ctx, calls, parent, child, logins } = withChild({ ok: true, value: null });
     const r = await detachChild(ctx, child.id);
     expect(r).toEqual({ ok: true, id: child.id, parentId: parent.id });

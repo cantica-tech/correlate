@@ -8,7 +8,7 @@
  * restart of its container (it is kept in its data volume). The app is
  * started with another identity kept for it in `sump-ids.yaml`, as if the
  * Sump had been reinstalled: its node shows it answers as another Sump,
- * Revalidate asks again and still finds it so, and Use This Sump…, confirmed,
+ * Check Again asks again and still finds it so, and Review the Change…, confirmed,
  * keeps the real identity and enables the node; nothing of the project is
  * deleted.
  *
@@ -74,7 +74,7 @@ const kept = () =>
     .sumps;
 
 describe.runIf(process.env.SUMP_SMOKE === "1")("Sump identity against a real Sump", () => {
-  it("TEST-000368-sJpO9KMY: a real Sump's identity lasts across a restart, and the app shows it answering as another one until Use This Sump…", {
+  it("TEST-000368-sJpO9KMY: a real Sump's identity lasts across a restart, and the app shows it answering as another one until Review the Change…", {
     timeout: 900_000,
   }, async () => {
     buildBundles();
@@ -160,12 +160,12 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("Sump identity against a real Sum
         await node.locator("> .pn-row").first().click({ button: "right" });
         await main.locator('#ctxmenu [role="menuitem"]', { hasText: entry }).click();
       };
-      // 4. Revalidate asks again: still another Sump.
-      await menu("Revalidate");
+      // 4. Check Again asks again: still another Sump.
+      await menu("Check Again");
       await pause(2_000);
       expect(await label()).toMatch(/Answers as another Sump/);
-      // 5. Use This Sump…, confirmed: the real identity kept, the node enabled.
-      await menu("Use This Sump…");
+      // 5. Review the Change…, confirmed: the real identity kept, the node enabled.
+      await menu("Review the Change…");
       await main.locator("#dlg-use-sump button", { hasText: "Use This Sump" }).click();
       await expect.poll(label, { timeout: 30_000 }).not.toMatch(/Answers as another Sump/);
       expect(kept()).toEqual({ local: id });

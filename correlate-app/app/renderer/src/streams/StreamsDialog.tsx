@@ -1,7 +1,7 @@
 /**
  * The data-stream picker (REQ-000025-sJpO9KMY Requirement 4): cttc's Set
  * Sources dialog (`index.html:312-375`, `set-dialog.ts` at d8a444b), for
- * correlate-app's data streams. Pick a stream, or add one over SSH (the
+ * correlate-app's data sources. Pick a stream, or add one over SSH (the
  * Sump's public key shown, to add to the host's `authorized_keys`); Fetch
  * Sources lists what runs there; OK makes the Sump's followed set exactly
  * the checklist (br-STREAM-000002-sJpO9KMY), and the Sump collects it; a
@@ -46,7 +46,7 @@ export const LOG_SUMP_USE =
 /** The dialog's props. */
 export interface StreamsDialogProps {
   bridge: ShellBridge;
-  /** Open, as New Data Stream… (a new stream first) or Edit Data Streams…. */
+  /** Open, as Add Data Source… (a new stream first) or Choose Containers…. */
   mode: "new" | "edit" | null;
   /** Edit opens on this stream, as a stream node's menu asks (FR-000374-sJpO9KMY). */
   stream?: string | null;
@@ -183,7 +183,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
     // (br-REC-000001-sJpO9KMY as narrowed 2026-12-15; FR-000350-sJpO9KMY).
     const label = streams.find((s) => s.id === chosen)?.label ?? chosen;
     const go = await confirmAbandon(
-      `Editing data stream ${label}`,
+      `Editing data source ${label}`,
       (recording) =>
         recording.target?.stream === chosen &&
         (sumpId === null || recording.target.sump === sumpId),
@@ -199,7 +199,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
     // The picker's stream becomes this window's active one (REQ-000027-sJpO9KMY).
     await bridge.stream?.setActive(chosen);
     const n = r.value.containers.length + r.value.services.length;
-    void bridge.status.add(`Following ${n} on ${label}`);
+    void bridge.status.add(`Collecting ${n} on ${label}`);
     onClose();
   };
 
@@ -210,20 +210,24 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
       id="dlg-set"
       open={mode !== null}
       onClose={onClose}
-      title={mode === "new" ? "New Data Stream" : "Edit Data Streams"}
+      title={mode === "new" ? "Add Data Source" : "Choose Containers"}
       actions={
         <>
-          <Button id="dlg-cancel" title="Close without changing what is followed" onClick={onClose}>
+          <Button
+            id="dlg-cancel"
+            title="Close without changing what is collected"
+            onClick={onClose}
+          >
             Cancel
           </Button>
           <Button
             id="dlg-ok"
             kind="primary"
-            title="Follow exactly the ticked containers and services"
+            title="Collect exactly the ticked containers and services"
             disabled={busy || !targets || isNew || isNewLogSump}
             onClick={() => void submit()}
           >
-            Follow Selected
+            Collect Selected
           </Button>
         </>
       }
@@ -234,7 +238,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
           Set source
         </legend>
         <label className="ctl block">
-          Data stream
+          Data source
           <select
             id="stream-select"
             value={chosen}
@@ -302,7 +306,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
                 container. Add an API key from whoever runs it.
               </li>
               <li>Press Fetch Hosts, then choose one of the Docker hosts the key may read.</li>
-              <li>Press Fetch Sources, tick the containers, then press Follow Selected.</li>
+              <li>Press Fetch Sources, tick the containers, then press Collect Selected.</li>
             </ol>
             <label className="ctl block">
               log-sump URL

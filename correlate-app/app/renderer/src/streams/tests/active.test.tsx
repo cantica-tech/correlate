@@ -40,9 +40,9 @@ describe("REQ-000027-sJpO9KMY: the data-stream pill", () => {
     expect(streamWhere(self)).toBe("the Sump's own host");
     expect(streamWhere(lab)).toBe("ops@lab:22");
     expect(streamRows({ ...self, paused: true })).toEqual([
-      ["Data stream", "This Sump's host"],
+      ["Data source", "This Sump's host"],
       ["Kind", "the Sump's host"],
-      ["Following", "2"],
+      ["Chosen", "2"],
       ["Collecting", "paused"],
     ]);
   });
@@ -50,7 +50,7 @@ describe("REQ-000027-sJpO9KMY: the data-stream pill", () => {
   it("is cttc's Docker host pill markup", () => {
     const out = renderToStaticMarkup(<StreamPill bridge={{} as ShellBridge} onAction={() => {}} />);
     expect(out).toMatch(
-      /^<div id="docker-host-status" class="server-status" data-state="checking"><button id="docker-host-status-btn" type="button" class="server-status-btn" aria-label="No data stream"/,
+      /^<div id="docker-host-status" class="server-status" data-state="checking"><button id="docker-host-status-btn" type="button" class="server-status-btn" aria-label="No data source"/,
     );
     expect(out).toContain(
       '<span class="server-status-dot"></span><span class="icon" aria-hidden="true"><svg class="server-status-icon" ',
@@ -64,10 +64,10 @@ describe("br-STREAM-000004-sJpO9KMY: the Remove dialog", () => {
       <RemoveDialog bridge={{} as ShellBridge} open={false} onClose={() => {}} />,
     );
     expect(out).toMatch(
-      /^<dialog id="dlg-remove-daemon" aria-labelledby="dlg-title-\d+"><div class="dlg-title"><h2 id="dlg-title-\d+">Remove Data Stream<\/h2>/,
+      /^<dialog id="dlg-remove-daemon" aria-labelledby="dlg-title-\d+"><div class="dlg-title"><h2 id="dlg-title-\d+">Remove Data Source<\/h2>/,
     );
     expect(out).toContain(
-      '<select id="remove-daemon-select"><option value="" selected="">— pick a data stream to remove —</option></select>',
+      '<select id="remove-daemon-select"><option value="" selected="">— pick a data source to remove —</option></select>',
     );
     expect(out).toContain(
       '<button type="button" class="btn-danger" id="dlg-remove-daemon-delete" disabled=""',

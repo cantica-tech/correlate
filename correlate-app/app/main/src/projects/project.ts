@@ -3,7 +3,7 @@
  * FEAT-000036-sJpO9KMY), as correlator's design and VS Code's
  * `.code-workspace`: a JSON workspace referencing captures by path, never
  * copying them, grouped in virtual folders that do not depend on where the
- * files are; the Sump and data stream it is bound to; and each track's
+ * files are; the Sump and data source it is bound to; and each track's
  * delay and visibility (a track: one container's data in a file).
  *
  * Pure: parsing, writing and changing a project. A file's path is kept
@@ -48,7 +48,7 @@ export interface Project {
   name: string;
   folders: Folder[];
   items: Item[];
-  /** The Sump (catalog id) and data stream it is bound to, or null. */
+  /** The Sump (catalog id) and data source it is bound to, or null. */
   sump: { id: string; stream: string } | null;
   /** Per item id, per container. */
   tracks: Record<string, Record<string, TrackSettings>>;
@@ -128,7 +128,7 @@ export function parseProject(textIn: string, projectFile: string): Project {
   }
   if (sump && typeof sump === "object") {
     const s = sump as Record<string, unknown>;
-    project.sump = { id: text(s.id, "the Sump"), stream: text(s.stream, "the data stream") };
+    project.sump = { id: text(s.id, "the Sump"), stream: text(s.stream, "the data source") };
   }
   if (tracks && typeof tracks === "object" && !Array.isArray(tracks)) {
     for (const [item, byContainer] of Object.entries(tracks as Record<string, unknown>)) {
