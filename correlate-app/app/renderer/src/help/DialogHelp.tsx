@@ -52,7 +52,7 @@ export function DialogHelp({ topic, onAsk, button }: DialogHelpProps) {
       </button>
       {tip ? (
         <span id={tipId} role="tooltip" className="dlg-help-tip" style={tip}>
-          {found.summary} <span className="muted">Click for the guide.</span>
+          {found.summary} <span className="dlg-help-more muted">Click for more information</span>
         </span>
       ) : null}
     </>

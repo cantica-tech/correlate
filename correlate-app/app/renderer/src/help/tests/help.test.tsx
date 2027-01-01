@@ -93,6 +93,7 @@ describe("TEST-000446-sJpO9KMY: a dialog's question mark", () => {
       await act(async () => mark?.dispatchEvent(new MouseEvent(on, { bubbles: true })));
       const tip = $('[role="tooltip"]');
       expect(tip?.textContent).toContain(TOPICS["dlg-remove-daemon"]?.summary);
+      expect(tip?.textContent?.endsWith(" Click for more information")).toBe(true);
       expect(mark?.getAttribute("aria-describedby")).toBe(tip?.id);
       await act(async () => mark?.dispatchEvent(new MouseEvent(off, { bubbles: true })));
     }

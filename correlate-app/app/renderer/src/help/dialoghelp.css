@@ -53,6 +53,11 @@ button.dlg-help:focus-visible {
   line-height: 1.45;
   pointer-events: none;
 }
+/* What pressing the mark does, on a line of its own below the summary. */
+.dlg-help-more {
+  display: block;
+  margin-top: 4px;
+}
 /* ours: what the dialog is about, left of its title, as the tree draws it. Its
    height is less than the line's, so the title is as tall as without. */
 .dlg-icon {
