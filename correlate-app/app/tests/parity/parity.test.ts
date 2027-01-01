@@ -16,10 +16,11 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import type { ElectronApplication, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { clock } from "../../renderer/src/logs/api.js";
 import { departuresCss, TOKEN_DEPARTURES } from "../../renderer/src/theme/departures.js";
+import { launch } from "../e2e/launch.js";
 import { COMPONENT_LIMIT, compare, type Mask, readPng, writePng } from "./compare.js";
 import {
   cttcAbandonDialog,
@@ -666,7 +667,7 @@ describe.skipIf(process.platform !== "darwin")(
       await buildOurs();
       const env = { ...process.env } as Record<string, string>;
       delete env.ELECTRON_RUN_AS_NODE;
-      app = await _electron.launch({
+      app = await launch({
         executablePath: createRequire(import.meta.url)("electron") as string,
         args: [path.join(here, "harness/main.cjs")],
         env,
@@ -763,7 +764,7 @@ describe.skipIf(process.platform !== "darwin")(
     it("closes on Escape and tells its owner; a click on the backdrop does nothing", async () => {
       const env = { ...process.env } as Record<string, string>;
       delete env.ELECTRON_RUN_AS_NODE;
-      const electron = await _electron.launch({
+      const electron = await launch({
         executablePath: createRequire(import.meta.url)("electron") as string,
         args: [path.join(here, "harness/main.cjs")],
         env,
@@ -829,7 +830,7 @@ describe.skipIf(process.platform !== "darwin")(
       await buildOurs();
       const env = { ...process.env } as Record<string, string>;
       delete env.ELECTRON_RUN_AS_NODE;
-      own = await _electron.launch({
+      own = await launch({
         executablePath: createRequire(import.meta.url)("electron") as string,
         // At 1x, so a Retina Mac and CI's runners draw the same pixels.
         args: ["--force-device-scale-factor=1", path.join(here, "harness/main.cjs")],

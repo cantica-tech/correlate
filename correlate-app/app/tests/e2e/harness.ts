@@ -9,8 +9,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { _electron, type ElectronApplication, type Frame, type Page } from "playwright-core";
+import type { ElectronApplication, Frame, Page } from "playwright-core";
 import { zip } from "../../main/src/analysis/tests/zipWriter.js";
+import { launch } from "./launch.js";
 
 /** The app's folder. */
 export const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -73,14 +74,20 @@ export function appArgs(extra: string[] = []): string[] {
 
 /** Start the app on `home`; each start keeps the previous one's store. */
 export async function start(home: string): Promise<{ app: ElectronApplication; main: Page }> {
-  const app = await _electron.launch({
+  const app = await launch({
     executablePath: ELECTRON,
     args: appArgs(),
     env: appEnv(home),
   });
-  const main = await app.firstWindow();
-  await main.waitForSelector("#action-bar .pn-toolbar");
-  return { app, main };
+  try {
+    const main = await app.firstWindow();
+    await main.waitForSelector("#action-bar .pn-toolbar");
+    return { app, main };
+  } catch (error) {
+    // The caller never gets the app, so it is closed here.
+    await app.close();
+    throw error;
+  }
 }
 
 /** A project's row, by its name as the tree says it (`Payments, unsaved` while dirty). */

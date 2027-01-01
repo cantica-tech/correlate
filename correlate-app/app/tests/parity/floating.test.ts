@@ -9,10 +9,11 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import type { ElectronApplication, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TITLE_BAR } from "../../renderer/src/floating/fit.js";
 import { headless } from "../e2e/harness.js";
+import { launch } from "../e2e/launch.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shots = process.env.CORRELATE_FLOATING_SHOTS;
@@ -100,7 +101,7 @@ describe.skipIf(headless)("REQ-000138-sJpO9KMY: a dialog's window is as tall as 
     });
     const env = { ...process.env } as Record<string, string>;
     delete env.ELECTRON_RUN_AS_NODE;
-    app = await _electron.launch({
+    app = await launch({
       executablePath: createRequire(import.meta.url)("electron") as string,
       args: [path.join(here, "harness/main.cjs")],
       env,
