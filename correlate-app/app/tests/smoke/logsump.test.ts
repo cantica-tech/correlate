@@ -335,18 +335,18 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
       const panel = main.locator('section[aria-label="Project Ops"]');
       const sumpRow = panel.locator('[role="treeitem"][aria-label^="local"]').first();
       await sumpRow.waitFor({ timeout: 60_000 });
-      // The Sump's Data Streams node, its menu's New Data Stream….
+      // The Sump's Data Sources node, its menu's Add Data Source….
       if ((await sumpRow.getAttribute("aria-expanded")) === "false") {
         await sumpRow.focus();
         await main.keyboard.press("ArrowRight");
       }
       // The row itself, not the streams nested in its item.
       const streamsRow = panel
-        .locator('[role="treeitem"][aria-label^="Data Streams"] > .pn-row')
+        .locator('[role="treeitem"][aria-label^="Data Sources"] > .pn-row')
         .first();
       await streamsRow.click({ button: "right" });
       await main
-        .locator('#ctxmenu [role="menuitem"]', { hasText: "New Data Stream…" })
+        .locator('#ctxmenu [role="menuitem"]', { hasText: "Add Data Source…" })
         .click()
         .catch(async (error: Error) => {
           // What the tree and the menu showed, to tell why.

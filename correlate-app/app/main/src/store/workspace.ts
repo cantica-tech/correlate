@@ -74,6 +74,43 @@ export interface PanelNamed {
   viaSilent?: { dataUntil: number | null };
   /** An event its Sump has turned off (FR-000395-sJpO9KMY). */
   off?: true;
+  /** What a data source collects, as its Sump last answered (FR-000437-sJpO9KMY); absent when not known. */
+  collected?: Collected;
+}
+
+/** What a data source collects on its host: names, and whether it is paused (FR-000437-sJpO9KMY). */
+export interface Collected {
+  /** How its Sump reaches it: `self` is its own host, `logsump` a log-sump server's. */
+  kind: string;
+  containers: string[];
+  services: string[];
+  paused: boolean;
+}
+
+/** The names in a list a Sump answered, anything else left out. */
+const namesIn = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : [];
+
+/** What each data source collects, by its ID, from a Sump's `GET /streams` (FR-000437-sJpO9KMY). */
+export function followsOf(
+  streams: readonly {
+    id: string;
+    kind?: unknown;
+    paused?: unknown;
+    followed?: { containers?: unknown; services?: unknown } | null;
+  }[],
+): Record<string, Collected> {
+  return Object.fromEntries(
+    streams.map((s) => [
+      s.id,
+      {
+        kind: typeof s.kind === "string" ? s.kind : "",
+        containers: namesIn(s.followed?.containers),
+        services: namesIn(s.followed?.services),
+        paused: s.paused === true,
+      },
+    ]),
+  );
 }
 
 /** A Sump in a panel. */
@@ -106,10 +143,12 @@ export interface PanelSump {
    */
   mismatch?: true;
   /**
-   * A sub-Sump's parent (FR-000324-sJpO9KMY): drawn under it, in its
-   * Sub-Sumps group; never selected, with no children of its own.
+   * A sub-Sump's parent (FR-000324-sJpO9KMY): drawn under it, on the row
+   * of the data source it collects (FR-000438-sJpO9KMY); never selected.
    */
   parent?: string;
+  /** The parent's data source a sub-Sump collects, once its parent has said so (FR-000438-sJpO9KMY). */
+  stream?: string;
   /** A sub-Sump's state as shown, from its parent's report, and why. */
   reason?: string;
   /** A sub-Sump's version, as its parent reports it; a top Sump's, as it answers (FR-000391-sJpO9KMY). */
@@ -240,6 +279,8 @@ export interface SumpLists {
   via?: Record<string, string>;
   /** Its events that are turned off, by ID (FR-000395-sJpO9KMY). */
   off?: string[];
+  /** What each data source collects, by its ID (FR-000437-sJpO9KMY); never kept in the store. */
+  follows?: Record<string, Collected>;
 }
 
 /** A target's host, without its user and brackets. */
@@ -806,7 +847,9 @@ export class Workspace {
       problem,
       recording: this.deps.recordingSump?.() === s.id,
       stale: answered === undefined || problem !== null,
-      streams: ownNamed(s.label, rows(s.streams, answered?.streams, "data stream")).map((n) => {
+      streams: ownNamed(s.label, rows(s.streams, answered?.streams, "data stream")).map((row) => {
+        const collected = row.disabled ? undefined : answered?.follows?.[row.id];
+        const n: PanelNamed = collected ? { ...row, collected } : row;
         const host = answered?.via?.[n.id];
         if (!host) return n;
         const collector = collectors.get(n.id);
@@ -852,6 +895,7 @@ export class Workspace {
       streams: [],
       events: [],
       parent: s.parent,
+      ...(live?.stream ? { stream: live.stream } : {}),
       ...(live?.reason ? { reason: live.reason } : {}),
       ...(live?.version !== undefined ? { version: live.version } : {}),
       ...(live?.needsUpgrade ? { needsUpgrade: true } : {}),

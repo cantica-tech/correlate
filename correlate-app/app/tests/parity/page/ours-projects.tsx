@@ -25,7 +25,17 @@ const sump = (id: string, label: string, recording = false) => ({
   recording,
   stale: false,
   streams: [
-    { id: "self", name: "self" },
+    {
+      id: "self",
+      name: `${label} Sources`,
+      collected: { kind: "self", containers: ["nginx"], services: [], paused: false },
+    },
+    {
+      id: "ssh:ops@web1:22",
+      name: "ops@web1",
+      via: "via web1 (sub-Sump)",
+      collected: { kind: "ssh", containers: ["api"], services: ["jobs"], paused: false },
+    },
     { id: "api", name: "api", disabled: "deploy@ops no longer has this data stream" },
   ],
   events: [{ id: "slow", name: "slow requests" }],

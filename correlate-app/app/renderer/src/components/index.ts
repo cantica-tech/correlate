@@ -8,6 +8,7 @@
 export { Button, type ButtonKind, type ButtonProps } from "./Button.js";
 export { ContextMenu, type ContextMenuProps, type MenuEntry } from "./ContextMenu.js";
 export { CopyButton, type CopyButtonProps } from "./CopyButton.js";
+export { copyText } from "./clipboard.js";
 export { Dialog, type DialogProps } from "./Dialog.js";
 export { Panel, type PanelProps } from "./Panel.js";
 export { SegControl, type SegControlProps, type SegOption } from "./SegControl.js";

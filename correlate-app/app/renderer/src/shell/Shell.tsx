@@ -23,12 +23,12 @@ import { Lanes } from "../logs/Lanes.js";
 import { Panels, useLogPrefs } from "../logs/Panels.js";
 import { IS_MAC, MenuBar } from "../menubar/MenuBar.js";
 import { shortcutFor } from "../menubar/menus.js";
-import { AbandonProvider } from "../recording/Abandon.js";
+import { AbandonProvider, useConfirmAbandon } from "../recording/Abandon.js";
 import { bandsAt, type Recorded, recordedOf } from "../recording/bands.js";
 import { RecoveryDialog } from "../recording/RecoveryDialog.js";
 import { Transport } from "../recording/Transport.js";
 import { StatusBar } from "../statusbar/StatusBar.js";
-import { pauseStream } from "../streams/api.js";
+import { listStreams, pauseStream, setFollowed } from "../streams/api.js";
 import { PromoteDialog } from "../streams/PromoteDialog.js";
 import { RemoveDialog } from "../streams/RemoveDialog.js";
 import { StreamsDialog } from "../streams/StreamsDialog.js";
@@ -44,6 +44,7 @@ import type {
   ShowAnswer,
   SidebarLayout,
   SidebarTarget,
+  SumpRequester,
   ThemeMode,
   UpdateState,
   UpgradeNotice,
@@ -151,7 +152,11 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   >(false);
   // Events (REQ-000046-sJpO9KMY): the form (creating, or the event edited),
   // the list, and a version bumped by each firing or save.
-  const [eventForm, setEventForm] = useState<{ editing: SumpEvent | null } | null>(null);
+  const [eventForm, setEventForm] = useState<{
+    editing: SumpEvent | null;
+    /** The containers a new event starts with (FR-000439-sJpO9KMY). */
+    containers?: string[];
+  } | null>(null);
   const [eventList, setEventList] = useState(false);
   const [eventsVersion, setEventsVersion] = useState(0);
   const [activeStream, setActiveStream] = useState<string | null>(null);
@@ -170,6 +175,9 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
     kind: "capture" | "snapshot";
     seq: number;
   } | null>(null);
+  /** Show Logs' container, until its panel is in view (FR-000439-sJpO9KMY). */
+  const [reveal, setReveal] = useState<{ stream: string; container: string } | null>(null);
+  const confirmAbandon = useConfirmAbandon();
   const logs = useLogPrefs(bridge);
   // A live view's pause countdown, held in the status bar (REQ-000031-sJpO9KMY).
   const [liveStatus, setLiveStatus] = useState("");
@@ -630,12 +638,49 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   }, [bridge, streamsChanged]);
 
   /**
+   * Stop Collecting on a container's or service's row (FR-000439-sJpO9KMY):
+   * the set its Sump has now, without it; a recording of that data source is
+   * asked about first, as any change of its set is (br-REC-000001-sJpO9KMY).
+   */
+  const stopCollecting = useCallback(
+    async ({ sump, stream, container, service }: SidebarTarget) => {
+      const name = container ?? service;
+      if (!sump || !stream || !name) return;
+      const say = (text: string) => void bridge.status.add(text);
+      const request: SumpRequester = (m) => bridge.sump.request({ ...m, sump });
+      const listed = await listStreams(request);
+      if (!listed.ok) return say(`Could not stop collecting ${name}: ${listed.message}`);
+      const source = listed.value.find((s) => s.id === stream);
+      if (!source?.followed) return say(`${name} is not collected any more.`);
+      const go = await confirmAbandon(
+        `Stopping the collection of ${name}`,
+        (recording) => recording.target?.stream === stream && recording.target.sump === sump,
+      );
+      if (!go) return;
+      const r = await setFollowed(request, source, {
+        containers: source.followed.containers.filter((n) => n !== container),
+        services: source.followed.services.filter((n) => n !== service),
+      });
+      say(
+        r.ok
+          ? `Stopped collecting ${name}; its records stay`
+          : `Could not stop collecting ${name}: ${r.message}`,
+      );
+      setStreamsVersion((v) => v + 1);
+      await bridge.store?.revalidate?.(sump);
+    },
+    [bridge, confirmAbandon],
+  );
+
+  /**
    * A tree node's action (correlate-sidebar Phase 3, REQ-000070-sJpO9KMY): the
    * window goes to the node's Sump (asking first if a recording runs) and
    * stream, back to live for the chart's commands, then opens the dialog.
    */
   const runNode = useCallback(
     async (name: string, target: SidebarTarget) => {
+      // Nothing to show: the window stays on what it shows.
+      if (name === "stop-collecting") return void (await stopCollecting(target));
       if (target.sump) {
         // The node's project's tab, on that Sump (REQ-000077-sJpO9KMY).
         const owner = workspace?.panels.find((p) => p.sumps.some((s) => s.id === target.sump));
@@ -648,8 +693,15 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         if (r && !r.ok && r.message) return void bridge.status.add(r.message);
         streamsChanged();
       }
-      if (name === "capture-metrics" || name === "take-snapshot" || name === "use-stream")
+      if (
+        name === "capture-metrics" ||
+        name === "take-snapshot" ||
+        name === "use-stream" ||
+        name === "show-logs"
+      )
         backToLive();
+      if (name === "show-logs" && target.stream && target.container)
+        setReveal({ stream: target.stream, container: target.container });
       // Edit… on a Sump or a sub-Sump (FR-000392-sJpO9KMY), named as its tree shows it.
       if (name === "edit-sump") {
         const listed = (await bridge.sump.list()).find((s) => s.id === target.sump);
@@ -677,7 +729,11 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       if (name === "promote-data-stream") setPromoting(true);
       if (name === "create-event" || name === "edit-events" || name === "edit-event")
         void bridge.stream?.active().then(setActiveStream);
-      if (name === "create-event") setEventForm({ editing: null });
+      if (name === "create-event")
+        setEventForm({
+          editing: null,
+          ...(target.container ? { containers: [target.container] } : {}),
+        });
       if (name === "edit-events") setEventList(true);
       if (name === "edit-event" && target.event) {
         const r = await bridge.sump.request({
@@ -688,7 +744,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         else void bridge.status.add(`Could not read the event: ${r.error.message}`);
       }
     },
-    [bridge, goToSump, streamsChanged, backToLive, workspace],
+    [bridge, goToSump, streamsChanged, backToLive, workspace, stopCollecting],
   );
 
   /**
@@ -916,6 +972,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       onCapture={capture}
       onCaptureMode={setCaptureArmed}
       command={chartCommand}
+      reveal={analysis ? null : reveal}
+      onRevealed={() => setReveal(null)}
       onLegendMenu={analysis ? (name, x, y) => setTrackMenu({ name, x, y }) : undefined}
       analysis={analysis}
       onBackToLive={backToLive}
@@ -1123,6 +1181,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       <EventFormDialog
         open={eventForm !== null}
         editing={eventForm?.editing ?? null}
+        containers={eventForm?.containers ?? null}
         request={bridge.sump.request}
         activeStream={activeStream}
         say={say}

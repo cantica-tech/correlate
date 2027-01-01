@@ -333,13 +333,13 @@ export async function newLogSump(ctx, { host, user, port = 22, label = host, ima
   return row;
 }
 
-/** The Data Streams row of the project's (only) Sump. */
+/** The first data source's row of the project's (only) Sump: its own host's. */
 function streamsRow(ctx) {
-  return ctx.panel.locator('[role="treeitem"][aria-label^="Data Streams"] > .pn-row').first();
+  return ctx.panel.locator('[data-id^="st:"] > .pn-row').first();
 }
 
 /**
- * Open Edit Data Streams…, retrying until the Sump answers with its streams
+ * Open Choose Containers… on the Sump's own host, retrying until the Sump answers with its streams
  * (the `self` one at least); the dialog is left open.
  */
 export async function openStreams(ctx) {
@@ -349,7 +349,7 @@ export async function openStreams(ctx) {
   const dialog = main.locator("#dlg-set");
   const opened = Date.now();
   for (let attempt = 1; ; attempt++) {
-    await menu(ctx, row, "Edit Data Streams…");
+    await menu(ctx, row, "Choose Containers…");
     await dialog.waitFor({ state: "visible" });
     await pause(1_500);
     const values = await main.locator("#stream-select option").evaluateAll((os) => os.map((o) => o.value));
@@ -498,9 +498,9 @@ export async function lookAround(ctx) {
   return { pill, heading };
 }
 
-/** The tree item of the data stream labeled `label` (expanding Data Streams). */
+/** The tree item of the data source labeled `label` (expanding Data Sources). */
 async function streamItem(ctx, label) {
-  const group = ctx.panel.locator('[role="treeitem"][aria-label^="Data Streams"]').first();
+  const group = ctx.panel.locator('[role="treeitem"][aria-label^="Data Sources"]').first();
   await expand(ctx, group);
   const item = group.locator(`[role="treeitem"][aria-label*="${label}"] > .pn-row`).first();
   await item.waitFor({ timeout: 30_000 });
@@ -508,22 +508,22 @@ async function streamItem(ctx, label) {
 }
 
 /**
- * Pause Data Stream on the stream labeled `label` (the tree's name for it
+ * Pause Collecting on the data source labeled `label` (the tree's name for it
  * since REQ-000127-sJpO9KMY; Close Data Streams in the status bar): collection stops.
  */
 export async function closeStream(ctx, label) {
-  await menu(ctx, await streamItem(ctx, label), "Pause Data Stream");
+  await menu(ctx, await streamItem(ctx, label), "Pause Collecting");
   await pause(3_000);
   ctx.say(`stream ${label} paused`);
 }
 
 /**
- * Remove Data Stream… on the stream labeled `label`, check the dialog has
+ * Remove Data Source… on the data source labeled `label`, check the dialog has
  * that stream (`id`) chosen already (BUG-000114-sJpO9KMY), and confirm.
  */
 export async function removeStream(ctx, label, id) {
   const { main } = ctx;
-  await menu(ctx, await streamItem(ctx, label), "Remove Data Stream…");
+  await menu(ctx, await streamItem(ctx, label), "Remove Data Source…");
   const dialog = main.locator("#dlg-remove-daemon");
   await dialog.waitFor({ state: "visible" });
   await main.waitForFunction(
@@ -533,16 +533,16 @@ export async function removeStream(ctx, label, id) {
   );
   // Opened from the stream's own menu, the dialog has it chosen (BUG-000114).
   const chosen = await main.locator("#remove-daemon-select").inputValue();
-  if (chosen !== id) throw new Error(`Remove Data Stream… on ${label} chose "${chosen}", not ${id}`);
+  if (chosen !== id) throw new Error(`Remove Data Source… on ${label} chose "${chosen}", not ${id}`);
   await main.locator("#dlg-remove-daemon-delete").click();
   await dialog.waitFor({ state: "hidden", timeout: 120_000 });
   ctx.say(`stream ${label} removed`);
 }
 
-/** Create Sub-Sump on This Host… on the stream labeled `label`, and confirm. */
+/** Add Sub-Sump… on the data source labeled `label`, and confirm. */
 export async function promote(ctx, label) {
   const { main, say } = ctx;
-  await menu(ctx, await streamItem(ctx, label), "Create Sub-Sump on This Host…");
+  await menu(ctx, await streamItem(ctx, label), "Add Sub-Sump…");
   const dialog = main.locator("#dlg-promote");
   await dialog.waitFor({ state: "visible" });
   await main.locator("#dlg-promote-ok").click();

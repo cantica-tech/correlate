@@ -34,6 +34,8 @@ describe("REQ-000021-sJpO9KMY: the sidebar's actions", () => {
       "promote-data-stream",
       "edit-event",
       "use-stream",
+      "show-logs",
+      "stop-collecting",
     ]);
     expect(SIDEBAR_ACTIONS).not.toContain("uninstall-sump");
   });

@@ -151,6 +151,13 @@ export interface ChartBlockProps {
    * Capture Metrics, or open Take Snapshot… at now; each new `seq` runs once.
    */
   command?: { kind: "capture" | "snapshot"; seq: number } | null;
+  /**
+   * A container whose log panel is brought into view (FR-000439-sJpO9KMY),
+   * once this view shows its data source; shown again when hidden.
+   */
+  reveal?: { stream: string; container: string } | null;
+  /** The panel was brought into view: `reveal` is done. */
+  onRevealed?: () => void;
   /** What the recording has captured, banded on the live view (REQ-000040-sJpO9KMY). */
   recorded?: Recorded | null;
   /** A legend entry's right-click: the track's menu (REQ-000035-sJpO9KMY). */
@@ -208,6 +215,8 @@ export function ChartBlock({
   onCapture,
   onCaptureMode,
   command = null,
+  reveal = null,
+  onRevealed,
   initialView = null,
   onViewState,
 }: ChartBlockProps) {
@@ -474,6 +483,23 @@ export function ChartBlock({
     if (commandKind === "capture") setArmed(true);
     else setSnapAt(Date.now());
   }, [commandSeq, commandKind]);
+  // Show Logs on a container's row (FR-000439-sJpO9KMY).
+  const onRevealedRef = useRef(onRevealed);
+  onRevealedRef.current = onRevealed;
+  useEffect(() => {
+    if (!reveal || stream?.id !== reveal.stream || !containers.includes(reveal.container)) return;
+    if (hidden.has(reveal.container)) {
+      const { order, hidden: off } = arrangedRef.current;
+      return keep({ order, hidden: off.filter((n) => n !== reveal.container) });
+    }
+    const panel = [...document.querySelectorAll<HTMLElement>("#panels > .panel")].find(
+      (p) => p.getAttribute("aria-label") === `Logs of ${reveal.container}`,
+    );
+    if (!panel) return;
+    panel.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    panel.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    onRevealedRef.current?.();
+  }, [reveal, stream, containers, hidden, keep]);
   const hostShown = withHost && hostOpen;
   const onCaptureRef = useRef(onCapture);
   onCaptureRef.current = onCapture;

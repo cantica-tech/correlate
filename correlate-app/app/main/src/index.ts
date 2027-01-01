@@ -110,7 +110,7 @@ export { migrate } from "./store/migrate.js";
 export { Monitor } from "./store/monitor.js";
 export { startStore } from "./store/start.js";
 export { recoverUninstalls } from "./store/uninstall.js";
-export { Workspace } from "./store/workspace.js";
+export { followsOf, Workspace } from "./store/workspace.js";
 export { ActiveStreams, registerStreamIpc } from "./streams.js";
 export { download, logout, request, stream } from "./sump/client.js";
 export {

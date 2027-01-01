@@ -66,6 +66,9 @@ export const SIDEBAR_ACTIONS = [
   "promote-data-stream",
   "edit-event",
   "use-stream",
+  // From a container's row (REQ-000144): its logs shown; its collection stopped.
+  "show-logs",
+  "stop-collecting",
 ] as const;
 export type SidebarAction = (typeof SIDEBAR_ACTIONS)[number];
 
@@ -100,20 +103,26 @@ export const SIDEBAR_ACTION_CHANNEL = "sidebar:action";
 export const SIDEBAR_LAYOUT_EVENT = "sidebar:layout";
 /** Sent to the main window: run this action. */
 export const SIDEBAR_RUN_EVENT = "sidebar:run";
-/** What a node's action is about: its Sump, and its stream or event (each an ID). */
+/** What a node's action is about: its Sump, its stream or event (each an ID), and a container's or service's name. */
 export interface SidebarTarget {
   sump?: string;
   stream?: string;
   event?: string;
+  container?: string;
+  service?: string;
 }
+
+/** The keys a target may have. */
+const TARGET_KEYS = ["sump", "stream", "event", "container", "service"] as const;
+const isTargetKey = (key: string): key is (typeof TARGET_KEYS)[number] =>
+  (TARGET_KEYS as readonly string[]).includes(key);
 
 /** A target from a window, checked: only these keys, each a short string. */
 export function checkTarget(value: unknown): SidebarTarget {
   if (!isObject(value)) throw new Error("a target is an object");
   const out: SidebarTarget = {};
   for (const [key, v] of Object.entries(value)) {
-    if (key !== "sump" && key !== "stream" && key !== "event")
-      throw new Error(`no target key ${JSON.stringify(key)}`);
+    if (!isTargetKey(key)) throw new Error(`no target key ${JSON.stringify(key)}`);
     if (typeof v !== "string" || v.length === 0 || v.length > 200)
       throw new Error(`the target's ${key} is a name`);
     out[key] = v;

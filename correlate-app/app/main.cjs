@@ -74,6 +74,7 @@ const {
   STORE_CHANGED_EVENT,
   STORE_SHOWN_EVENT,
   Workspace,
+  followsOf,
   FileOps,
   Monitor,
   recoverUninstalls,
@@ -778,6 +779,8 @@ app.whenReady().then(() => {
               .filter((s) => typeof s.secondary?.host === "string")
               .map((s) => [s.id, s.secondary.host]),
           ),
+          // What each collects, listed under its host (FR-000437).
+          follows: followsOf(streams.value?.streams ?? []),
         },
       };
     },

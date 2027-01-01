@@ -10,7 +10,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PanelSumpView, ShellBridge, StoreAnswer, WorkspaceView } from "../bridge.js";
+import type {
+  CollectedView,
+  PanelSumpView,
+  ShellBridge,
+  StoreAnswer,
+  WorkspaceView,
+} from "../bridge.js";
 import { fileManager } from "../projects/Explorer.js";
 import { fileIcon } from "../projects/nodeIcons.js";
 import {
@@ -61,6 +67,9 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
     children: [] as PanelSumpView[],
     /** s1's stream is collected by a sub-Sump: "via …". */
     via: undefined as string | undefined,
+    /** What s1's stream collects, and the ID it has (FR-000437-sJpO9KMY). */
+    collected: undefined as CollectedView | undefined,
+    source: "str-api",
     /** The sub-Sump collecting s1's stream is unreachable: its last record's time (design 6). */
     viaSilent: undefined as { dataUntil: number | null } | undefined,
     /** s1's lifecycle state: "unreachable" when it does not answer (FR-000341-sJpO9KMY). */
@@ -129,8 +138,9 @@ function fakeStore(mode: WorkspaceView["mode"] = "writable") {
           stale: false,
           streams: [
             {
-              id: "str-api",
+              id: opts.source,
               name: "api",
+              ...(opts.collected ? { collected: opts.collected } : {}),
               ...(opts.disabled ? { disabled: "deploy@host no longer has this data stream" } : {}),
               ...(opts.via ? { via: opts.via } : {}),
               ...(opts.viaSilent ? { viaSilent: opts.viaSilent } : {}),
@@ -498,7 +508,7 @@ describe("REQ-000064-sJpO9KMY: the toolbar and panels", () => {
       "Payments",
       "Log Sumps",
       "deploy@host, selected",
-      "Data Streams",
+      "Data Sources",
       "api",
       "Events",
       "slow",
@@ -814,7 +824,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       "Capture Metrics",
       "Take Snapshot…",
       "Import Metrics File…",
-      "New Data Stream…",
+      "Add Data Source…",
       "New Event…",
     ]);
     expect(entries[2]?.dataset.danger).toBe("true");
@@ -1150,7 +1160,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       "api, disabled: deploy@host no longer has this data stream",
     );
     const entries = await menuOf(`st:${id}:s1:str-api`);
-    expect(entries.map((e) => e.textContent)).toEqual(["Revalidate", "Remove Data Stream…"]);
+    expect(entries.map((e) => e.textContent)).toEqual(["Revalidate", "Remove Data Source…"]);
     await act(async () => entries[1]?.click());
     const confirm = [...document.querySelectorAll("#dlg-confirm-delete button")].slice(-1)[0];
     await act(async () => (confirm as HTMLButtonElement | undefined)?.click());
@@ -1184,7 +1194,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(entries.map((e) => e.textContent)).not.toContain("Use This Sump…");
   });
 
-  it("TEST-000264-sJpO9KMY: the Data Streams, stream, Events and event menus run on their Sump and item", async () => {
+  it("TEST-000264-sJpO9KMY: the Data Sources, data source, Events and event menus run on their Sump and item", async () => {
     const id = store.seed("Payments", true);
     await mount();
     const pick = async (row: string, label: string) => {
@@ -1199,16 +1209,14 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       await key(document.querySelector("#ctxmenu"), "Escape");
       return got;
     };
-    expect(await labels(`ds:${id}:s1`)).toEqual([
-      ["New Data Stream…", false],
-      ["Edit Data Streams…", false],
-    ]);
+    expect(await labels(`ds:${id}:s1`)).toEqual([["Add Data Source…", false]]);
     expect(await labels(`st:${id}:s1:str-api`)).toEqual([
-      ["Use Data Stream", false],
-      ["Edit Followed Containers…", false],
-      ["Pause Data Stream", false],
-      ["Remove Data Stream…", true],
-      ["Create Sub-Sump on This Host…", false],
+      ["Show in Tab", false],
+      ["Choose Containers…", false],
+      ["New Event…", false],
+      ["Pause Collecting", false],
+      ["Add Sub-Sump…", false],
+      ["Remove Data Source…", true],
     ]);
     expect(await labels(`es:${id}:s1`)).toEqual([
       ["New Event…", false],
@@ -1220,16 +1228,14 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       ["Delete Event…", true],
     ]);
 
-    await pick(`ds:${id}:s1`, "New Data Stream…");
-    await pick(`ds:${id}:s1`, "Edit Data Streams…");
-    await pick(`st:${id}:s1:str-api`, "Remove Data Stream…");
-    await pick(`st:${id}:s1:str-api`, "Create Sub-Sump on This Host…");
+    await pick(`ds:${id}:s1`, "Add Data Source…");
+    await pick(`st:${id}:s1:str-api`, "Remove Data Source…");
+    await pick(`st:${id}:s1:str-api`, "Add Sub-Sump…");
     await pick(`es:${id}:s1`, "New Event…");
     await pick(`es:${id}:s1`, "Edit Events…");
     await pick(`ev:${id}:s1:evt-1`, "Edit Event…");
     expect(props.onNode.mock.calls).toEqual([
       ["new-data-stream", { sump: "s1" }],
-      ["edit-data-streams", { sump: "s1" }],
       ["remove-data-stream", { sump: "s1", stream: "str-api" }],
       ["promote-data-stream", { sump: "s1", stream: "str-api" }],
       ["create-event", { sump: "s1" }],
@@ -1237,8 +1243,8 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
       ["edit-event", { sump: "s1", event: "evt-1" }],
     ]);
 
-    // Pause Data Stream pauses the stream on its own Sump, with no dialog.
-    await pick(`st:${id}:s1:str-api`, "Pause Data Stream");
+    // Pause Collecting pauses the stream on its own Sump, with no dialog.
+    await pick(`st:${id}:s1:str-api`, "Pause Collecting");
     expect(sumpRequest).toHaveBeenLastCalledWith(
       expect.objectContaining({
         sump: "s1",
@@ -1247,7 +1253,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
         body: { paused: true },
       }),
     );
-    expect(said.slice(-1)[0]).toBe("Paused data stream api; its selection is kept");
+    expect(said.slice(-1)[0]).toBe("Paused collecting api; its containers are kept chosen");
 
     // Delete Event… confirms, Cancel first, then deletes that event's version on its Sump.
     await pick(`ev:${id}:s1:evt-1`, "Delete Event…");
@@ -1305,10 +1311,10 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     expect(said.slice(-1)[0]).toBe("Turned on the event slow.");
   });
 
-  it("TEST-000375-sJpO9KMY: New Data Stream… on the Sump's node makes a stream on that Sump", async () => {
+  it("TEST-000375-sJpO9KMY: Add Data Source… on the Sump's node makes a stream on that Sump", async () => {
     const id = store.seed("Payments", true);
     await mount();
-    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "New Data Stream…");
+    const entry = (await menuOf(`s:${id}:s1`)).find((e) => e.textContent === "Add Data Source…");
     expect(entry?.disabled).toBe(false);
     await act(async () => entry?.click());
     expect(props.onNode).toHaveBeenLastCalledWith("new-data-stream", { sump: "s1" });
@@ -1328,13 +1334,13 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     const entries = await menuOf(`st:${id}:s1:str-api`);
     const checking = entries.find((e) => e.textContent === "Checking…");
     expect(checking?.disabled).toBe(true);
-    expect(entries.map((e) => e.textContent)).not.toContain("Pause Data Stream");
+    expect(entries.map((e) => e.textContent)).not.toContain("Pause Collecting");
     await act(async () =>
       answer({ ok: true, value: { streams: [{ id: "str-api", paused: true }] } }),
     );
     await flush();
     const now = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
-    expect(now.map((e) => e.textContent)).toContain("Resume Data Stream");
+    expect(now.map((e) => e.textContent)).toContain("Resume Collecting");
   });
 
   it("TEST-000375-sJpO9KMY: a stream's menu uses it, edits what it follows, and resumes it when paused", async () => {
@@ -1348,9 +1354,9 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     };
     await menu();
     const entries = [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
-    expect(entries.map((e) => e.textContent)).toContain("Resume Data Stream");
-    expect(entries.map((e) => e.textContent)).not.toContain("Pause Data Stream");
-    const open = entries.find((e) => e.textContent === "Resume Data Stream");
+    expect(entries.map((e) => e.textContent)).toContain("Resume Collecting");
+    expect(entries.map((e) => e.textContent)).not.toContain("Pause Collecting");
+    const open = entries.find((e) => e.textContent === "Resume Collecting");
     await act(async () => open?.click());
     await flush();
     expect(sumpRequest).toHaveBeenLastCalledWith(
@@ -1360,10 +1366,10 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
         body: { paused: false },
       }),
     );
-    expect(said.slice(-1)[0]).toBe("Resumed data stream api; its selection is kept");
+    expect(said.slice(-1)[0]).toBe("Collecting api again");
     for (const [label, action] of [
-      ["Use Data Stream", "use-stream"],
-      ["Edit Followed Containers…", "edit-data-streams"],
+      ["Show in Tab", "use-stream"],
+      ["Choose Containers…", "edit-data-streams"],
     ] as const) {
       listedStreams = [{ id: "str-api", paused: false }];
       const entry = (await menu()).find((e) => e.textContent === label);
@@ -1378,7 +1384,7 @@ describe("Phase 3: Sump, stream and event nodes (REQ-000069 to REQ-000072-sJpO9K
     await mount();
     for (const [row, name, how] of [
       [`s:${id}:s1`, "Sump deploy@host", { key: "ContextMenu" }],
-      [`st:${id}:s1:str-api`, "Data stream api", { key: "F10", shiftKey: true }],
+      [`st:${id}:s1:str-api`, "Data source api", { key: "F10", shiftKey: true }],
     ] as const) {
       const item = host.querySelector<HTMLElement>(`[data-id="${row}"]`);
       await act(async () => item?.focus());
@@ -1911,13 +1917,7 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the tree, and Delete Sub-Sump… (F
     ...(reason ? { reason } : {}),
   });
 
-  it("TEST-000324-sJpO9KMY: draws no Sub-Sumps group for a Sump without sub-Sumps", async () => {
-    const id = store.seed("Payments", true);
-    await mount();
-    expect(itemOf(`ss:${id}:s1`)).toBeNull();
-  });
-
-  it("TEST-000324-sJpO9KMY: lists each sub-Sump under its parent with the sidebar's marks, none selectable", async () => {
+  it("TEST-000443-sJpO9KMY: a sub-Sump whose host is not listed has a row under Data Sources, with the sidebar's marks, none selectable", async () => {
     store.opts.children = [
       sub("web1", "active"),
       sub("web2", "unreachable", "web2 does not answer deploy@host since 14:02"),
@@ -1928,8 +1928,8 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the tree, and Delete Sub-Sump… (F
     store.opts.via = "via web1 (sub-Sump)";
     const id = store.seed("Payments", true);
     await mount();
-    const group = itemOf(`ss:${id}:s1`);
-    expect(group?.getAttribute("aria-label")).toBe("Sub-Sumps");
+    const group = itemOf(`ds:${id}:s1`);
+    expect(group?.getAttribute("aria-label")).toBe("Data Sources");
     // Under the parent, not among the Log Sumps.
     expect(itemOf(`s:${id}:web1`)).toBeNull();
     expect(group?.closest(`[data-id="s:${id}:s1"]`)).not.toBeNull();
@@ -1951,9 +1951,7 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the tree, and Delete Sub-Sump… (F
     // A sub-Sump node has no children of its own.
     expect(itemOf(`cs:${id}:web1`)?.getAttribute("aria-expanded")).toBeNull();
     // The parent's stream says who collects it.
-    expect(itemOf(`st:${id}:s1:str-api`)?.getAttribute("aria-label")).toBe(
-      "api via web1 (sub-Sump)",
-    );
+    expect(itemOf(`st:${id}:s1:str-api`)?.getAttribute("aria-label")).toBe("api via sub-Sump");
     // Clicking or opening a sub-Sump never makes it the tab's Sump.
     await act(async () => rowOf(`cs:${id}:web1`)?.click());
     await act(async () =>
@@ -1971,9 +1969,9 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the tree, and Delete Sub-Sump… (F
     // Keep Running on Its Own… came with phase 3 (FR-000339-sJpO9KMY), Upgrade… always shown
     // (FR-000386-sJpO9KMY); Delete is still last.
     expect(entries.map((e) => [e.textContent, e.dataset.danger === "true"])).toEqual([
-      ["Edit…", false],
-      ["Upgrade…", false],
-      ["Keep Running on Its Own…", false],
+      ["Rename Sub-Sump…", false],
+      ["Upgrade Sub-Sump…", false],
+      ["Keep Sub-Sump Running on Its Own…", false],
       ["Delete Sub-Sump…", true],
     ]);
     await act(async () => entries[entries.length - 1]?.click());
@@ -2001,9 +1999,201 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the tree, and Delete Sub-Sump… (F
     const id = store.seed("Payments", true);
     await mount();
     const entry = (await menuOf(`st:${id}:s1:str-api`)).find(
-      (e) => e.textContent === "Create Sub-Sump on This Host…",
+      (e) => e.textContent === "Add Sub-Sump…",
     );
     expect(entry?.disabled || entry?.getAttribute("aria-disabled") === "true").toBe(true);
+  });
+});
+
+describe("REQ-000144-sJpO9KMY: data sources as hosts, with what they collect (FR-000437 to FR-000439)", () => {
+  const SOURCE = "ssh:ops@web1:22";
+  const at = `s1:c:${encodeURIComponent(SOURCE)}`;
+  const rowOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"] > .pn-row`);
+  const itemOf = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"]`);
+  const menuOf = async (id: string) => {
+    await act(async () =>
+      rowOf(id)?.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
+      ),
+    );
+    await flush();
+    return [...document.querySelectorAll<HTMLButtonElement>('#ctxmenu [role="menuitem"]')];
+  };
+  const labels = async (id: string) => {
+    const got = (await menuOf(id)).map((e) => e.textContent);
+    await key(document.querySelector("#ctxmenu"), "Escape");
+    return got;
+  };
+  const choose = async (id: string, label: string) => {
+    const entry = (await menuOf(id)).find((e) => e.textContent === label);
+    expect(entry, label).toBeDefined();
+    await act(async () => entry?.click());
+    await flush();
+  };
+  const collects = (more: Partial<CollectedView> = {}): CollectedView => ({
+    kind: "ssh",
+    containers: ["nginx", "api:blue"],
+    services: ["jobs"],
+    paused: false,
+    ...more,
+  });
+  const sub = (extra: Partial<PanelSumpView> = {}): PanelSumpView => ({
+    id: "web1",
+    label: "web1 (sub-Sump)",
+    state: "active",
+    selected: false,
+    live: "active",
+    problem: null,
+    recording: false,
+    stale: false,
+    streams: [],
+    events: [],
+    parent: "s1",
+    host: "web1",
+    version: "0.9.0",
+    ...extra,
+  });
+  const seed = () => {
+    store.opts.source = SOURCE;
+    store.opts.collected = collects();
+    return store.seed("Payments", true);
+  };
+
+  it("TEST-000442-sJpO9KMY: a host lists what it collects, services first, unfolded once", async () => {
+    store.opts.source = SOURCE;
+    const id = store.seed("Payments", true);
+    await mount();
+    const row = `st:${id}:s1:${SOURCE}`;
+    // Not answered yet: a host and nothing under it.
+    expect(itemOf(row)?.getAttribute("aria-expanded")).toBeNull();
+    store.opts.collected = collects();
+    await act(async () => void (await store.refresh()));
+    expect(itemOf(row)?.getAttribute("aria-expanded")).toBe("true");
+    const names = [...(itemOf(row)?.querySelectorAll('[role="treeitem"]') ?? [])].map((r) =>
+      r.getAttribute("aria-label"),
+    );
+    expect(names).toEqual(["jobs", "nginx", "api:blue"]);
+    // Folded by the user, it stays so at the next answer.
+    await act(async () => itemOf(row)?.focus());
+    await key(itemOf(row), "ArrowLeft");
+    await act(async () => void (await store.refresh()));
+    expect(itemOf(row)?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("TEST-000442-sJpO9KMY: a host says it is paused, or has no containers", async () => {
+    store.opts.source = SOURCE;
+    store.opts.collected = collects({ containers: [], services: [], paused: true });
+    const id = store.seed("Payments", true);
+    await mount();
+    expect(itemOf(`st:${id}:s1:${SOURCE}`)?.getAttribute("aria-label")).toBe(
+      "api paused, no containers",
+    );
+  });
+
+  // By the host it runs on until its parent names the data source, then by that.
+  it.each([
+    ["its host", sub()],
+    ["the data source its parent names", sub({ host: "elsewhere", stream: SOURCE })],
+  ])(
+    "TEST-000443-sJpO9KMY: a sub-Sump, found by %s, is said on its host's row and menu, with no row of its own",
+    async (_by, child) => {
+      store.opts.children = [
+        { ...child, live: "unreachable", reason: "web1 does not answer deploy@host" },
+      ];
+      store.opts.via = "via web1 (sub-Sump)";
+      const id = seed();
+      await mount();
+      const row = `st:${id}:s1:${SOURCE}`;
+      expect(itemOf(`cs:${id}:web1`)).toBeNull();
+      expect(rowOf(row)?.querySelector(".pn-detail")?.textContent).toBe("via sub-Sump");
+      expect(rowOf(row)?.querySelector(".pn-mark")?.textContent).toBe("⚠");
+      expect(rowOf(row)?.title).toBe(
+        "api via sub-Sump: web1 (sub-Sump): unreachable: web1 does not answer deploy@host; version 0.9.0",
+      );
+      expect(await labels(row)).toEqual([
+        "Show in Tab",
+        "Choose Containers…",
+        "New Event…",
+        "Pause Collecting",
+        "Remove Data Source…",
+        "Rename Sub-Sump…",
+        "Upgrade Sub-Sump…",
+        "Keep Sub-Sump Running on Its Own…",
+        "Delete Sub-Sump…",
+      ]);
+    },
+  );
+
+  it("TEST-000444-sJpO9KMY: the Sump's own host has neither a sub-Sump nor a removal; a log-sump's host, no sub-Sump", async () => {
+    store.opts.source = "self";
+    store.opts.collected = collects({ kind: "self" });
+    let id = store.seed("Payments", true);
+    await mount();
+    const own = ["Show in Tab", "Choose Containers…", "New Event…", "Pause Collecting"];
+    expect(await labels(`st:${id}:s1:self`)).toEqual(own);
+    // The Delete key asks nothing either, and says why.
+    await act(async () => itemOf(`st:${id}:s1:self`)?.focus());
+    await key(itemOf(`st:${id}:s1:self`), "Delete");
+    expect(props.onNode).not.toHaveBeenCalled();
+    expect(said.slice(-1)[0]).toMatch(/own host: pause it instead of removing it/);
+    store.opts.source = "logsump:x";
+    store.opts.collected = collects({ kind: "logsump" });
+    id = store.seed("Other", true);
+    await act(async () => void (await store.refresh()));
+    expect(await labels(`st:${id}:s1:logsump:x`)).toEqual([...own, "Remove Data Source…"]);
+  });
+
+  it("TEST-000444-sJpO9KMY: a container's menu shows its logs, makes an event on it, copies its name and stops collecting it", async () => {
+    const id = seed();
+    await mount();
+    const row = `ct:${id}:${at}:api:blue`;
+    const target = { sump: "s1", stream: SOURCE, container: "api:blue" };
+    expect(await labels(row)).toEqual([
+      "Show Logs",
+      "New Event on This…",
+      "Copy Name",
+      "Stop Collecting",
+    ]);
+    for (const [label, action] of [
+      ["Show Logs", "show-logs"],
+      ["New Event on This…", "create-event"],
+      ["Stop Collecting", "stop-collecting"],
+    ] as const) {
+      await choose(row, label);
+      expect(props.onNode).toHaveBeenLastCalledWith(action, target);
+    }
+    // Opened (a double click, Enter), it shows its logs.
+    props.onNode.mockClear();
+    await act(async () => rowOf(row)?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    expect(props.onNode).toHaveBeenCalledWith("show-logs", target);
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    await choose(row, "Copy Name");
+    vi.unstubAllGlobals();
+    expect(writeText).toHaveBeenCalledWith("api:blue");
+    expect(said.slice(-1)[0]).toBe("Copied to clipboard");
+  });
+
+  it("TEST-000444-sJpO9KMY: a service's menu has neither logs nor an event; nothing is asked of a Sump being uninstalled", async () => {
+    const id = seed();
+    await mount();
+    const row = `ct:${id}:s1:s:${encodeURIComponent(SOURCE)}:jobs`;
+    expect(await labels(row)).toEqual(["Copy Name", "Stop Collecting"]);
+    await choose(row, "Stop Collecting");
+    expect(props.onNode).toHaveBeenLastCalledWith("stop-collecting", {
+      sump: "s1",
+      stream: SOURCE,
+      service: "jobs",
+    });
+    store.opts.sumpState = "uninstalling";
+    await act(async () => void (await store.refresh()));
+    const entries = await menuOf(`ct:${id}:${at}:nginx`);
+    expect(entries.map((e) => [e.textContent, e.disabled])).toEqual([
+      ["Show Logs", true],
+      ["New Event on This…", true],
+      ["Copy Name", false],
+      ["Stop Collecting", true],
+    ]);
   });
 });
 
@@ -2147,7 +2337,7 @@ describe("Phase 2 of hierarchical Sumps: a sub-Sump's replication in the tree (d
       "web3 (sub-Sump): unreachable: web3 does not answer; version 0.9.0",
     );
     // No time known: the stream says only that it is not answering.
-    expect(detailOf(`st:${id}:s1:str-api`)).toBe("via web3 (sub-Sump): not answering");
+    expect(detailOf(`st:${id}:s1:str-api`)).toBe("via sub-Sump: not answering");
   });
 
   it("the stream a sub-Sump collects says since when it has no data while the sub-Sump is unreachable", async () => {
@@ -2158,9 +2348,9 @@ describe("Phase 2 of hierarchical Sumps: a sub-Sump's replication in the tree (d
     store.opts.viaSilent = { dataUntil: at(14, 1) };
     const id = store.seed("Payments", true);
     await mount();
-    expect(detailOf(`st:${id}:s1:str-api`)).toBe("via web1 (sub-Sump): no data since 14:01");
+    expect(detailOf(`st:${id}:s1:str-api`)).toBe("via sub-Sump: no data since 14:01");
     expect(itemOf(`st:${id}:s1:str-api`)?.getAttribute("aria-label")).toBe(
-      "api via web1 (sub-Sump): no data since 14:01",
+      "api via sub-Sump: no data since 14:01",
     );
   });
 
@@ -2213,15 +2403,15 @@ describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, 
       act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
     const web1 = await menuOf(`cs:${id}:web1`);
     expect(labels(web1)).toEqual([
-      "Edit…",
-      "Upgrade…",
-      "Keep Running on Its Own…",
+      "Rename Sub-Sump…",
+      "Upgrade Sub-Sump…",
+      "Keep Sub-Sump Running on Its Own…",
       "Delete Sub-Sump…",
     ]);
     expect(web1[1]?.disabled).toBe(false);
     await closeMenu();
     const web2 = await menuOf(`cs:${id}:web2`);
-    expect(web2[1]?.textContent).toBe("Upgrade…");
+    expect(web2[1]?.textContent).toBe("Upgrade Sub-Sump…");
     expect(web2[1]?.disabled).toBe(true);
     expect(web2[1]?.title).toBe("web2 (sub-Sump) already runs deploy@host's version");
     await closeMenu();
@@ -2232,7 +2422,7 @@ describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, 
     expect(silent[1]?.disabled).toBe(true);
     expect(silent[1]?.title).toBe("deploy@host does not answer");
     // TEST-000393-sJpO9KMY: Edit… renames it in this app, on the window showing the live view.
-    expect(silent[0]?.textContent).toBe("Edit…");
+    expect(silent[0]?.textContent).toBe("Rename Sub-Sump…");
     await act(async () => silent[0]?.click());
     expect(props.onNode).toHaveBeenLastCalledWith("edit-sump", { sump: "web1" });
   });
@@ -2272,7 +2462,7 @@ describe("Phase 3 of hierarchical Sumps: Update…, Keep Running on Its Own…, 
     const id = store.seed("Payments", true);
     await mount();
     const entry = (await menuOf(`cs:${id}:web1`)).find(
-      (e) => e.textContent === "Keep Running on Its Own…",
+      (e) => e.textContent === "Keep Sub-Sump Running on Its Own…",
     );
     await act(async () => entry?.click());
     const text = dialog()?.textContent ?? "";
@@ -2581,7 +2771,7 @@ describe("Phase 3 of hierarchical Sumps, the user's decisions: Reconnect… afte
     const id = store.seed("Payments", true);
     await mount();
     const entry = (await menuOf(`cs:${id}:web1`)).find(
-      (e) => e.textContent === "Keep Running on Its Own…",
+      (e) => e.textContent === "Keep Sub-Sump Running on Its Own…",
     );
     await act(async () => entry?.click());
     await press(confirmDialog(), "Keep web1 (sub-Sump) running");
@@ -2607,7 +2797,7 @@ describe("Phase 3 of hierarchical Sumps, the user's decisions: Reconnect… afte
     const id = store.seed("Payments", true);
     await mount();
     const entry = (await menuOf(`cs:${id}:web1`)).find(
-      (e) => e.textContent === "Keep Running on Its Own…",
+      (e) => e.textContent === "Keep Sub-Sump Running on Its Own…",
     );
     await act(async () => entry?.click());
     await press(confirmDialog(), "Keep web1 (sub-Sump) running");

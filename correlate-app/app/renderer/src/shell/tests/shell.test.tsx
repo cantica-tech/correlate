@@ -383,6 +383,108 @@ describe("BUG-000114-sJpO9KMY: Remove Data Stream… on a stream's node", () => 
   });
 });
 
+describe("TEST-000444-sJpO9KMY: a container's row acts in the window showing the live view (FR-000439)", () => {
+  const lab = {
+    id: "ssh:ops@lab:22",
+    kind: "ssh",
+    label: "ops@lab",
+    followed: { containers: ["web", "db"], services: ["jobs"] },
+  };
+  /** The shell, and each request that changes something, with its Sump. */
+  const shell = async (source: object = lab, recording?: object) => {
+    const fake = fakeBridge({ streams: [source] });
+    if (recording)
+      fake.bridge.recording = {
+        onChanged: () => () => {},
+        ...recording,
+      } as unknown as ShellBridge["recording"];
+    const changes: { sump?: string; method?: string; path: string; body?: unknown }[] = [];
+    const request = fake.bridge.sump.request;
+    fake.bridge.sump.request = (async (m: (typeof changes)[number]) => {
+      if (m.method === "PUT") {
+        changes.push({ sump: m.sump, method: m.method, path: m.path, body: m.body });
+        return { ok: true, value: m.body };
+      }
+      return request(m as Parameters<typeof request>[0]);
+    }) as typeof request;
+    await act(async () => {
+      root.render(<Shell bridge={fake.bridge} />);
+    });
+    await settle();
+    return { fake, changes };
+  };
+
+  it("Stop Collecting sends the set without it to the row's Sump, and leaves the view where it is", async () => {
+    const { fake, changes } = await shell();
+    const switched = vi.spyOn(fake.bridge.sump, "switchTo");
+    await act(async () =>
+      fake.run("stop-collecting", { sump: "sump-B", stream: lab.id, container: "db" }),
+    );
+    await settle();
+    expect(changes).toEqual([
+      {
+        sump: "sump-B",
+        method: "PUT",
+        path: `/streams/${encodeURIComponent(lab.id)}/followed`,
+        body: { containers: ["web"], services: ["jobs"] },
+      },
+    ]);
+    expect(switched).not.toHaveBeenCalled();
+    expect(fake.said).toContain("Stopped collecting db; its records stay");
+  });
+
+  it("Stop Collecting goes through the parent for a host with a sub-Sump, a service by its own name", async () => {
+    const { fake, changes } = await shell({ ...lab, secondary: { id: "ch-1", host: "lab" } });
+    await act(async () =>
+      fake.run("stop-collecting", { sump: "sump-A", stream: lab.id, service: "jobs" }),
+    );
+    await settle();
+    expect(changes.map((c) => [c.path, c.body])).toEqual([
+      ["/children/ch-1/followed", { containers: ["web", "db"], services: [] }],
+    ]);
+  });
+
+  it("Stop Collecting asks before abandoning a recording of that host, and Cancel changes nothing", async () => {
+    const discard = vi.fn(async () => ({ ok: true }));
+    const { fake, changes } = await shell(lab, {
+      get: async () => ({
+        status: "recording",
+        target: { sump: "sump-A", stream: lab.id, containers: ["web", "db"] },
+        segments: [],
+      }),
+      discard,
+    });
+    await act(async () =>
+      fake.run("stop-collecting", { sump: "sump-A", stream: lab.id, container: "db" }),
+    );
+    await settle();
+    const dialog = document.querySelector("#dlg-abandon-recording");
+    expect(dialog?.textContent).toContain("Stopping the collection of db");
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("#dlg-abandon-recording-cancel")?.click(),
+    );
+    await settle();
+    expect(changes).toEqual([]);
+    expect(discard).not.toHaveBeenCalled();
+  });
+
+  it("New Event on This… opens the form with that container ticked", async () => {
+    const { fake } = await shell({ ...lab, id: "self" });
+    await act(async () =>
+      fake.run("create-event", { sump: "sump-A", stream: "self", container: "web" }),
+    );
+    await settle();
+    const form = document.querySelector("#dlg-event-form");
+    expect(form?.hasAttribute("open")).toBe(true);
+    const ticked = [...(form?.querySelectorAll<HTMLInputElement>("input:checked") ?? [])].filter(
+      (i) => i.type === "checkbox",
+    );
+    expect(ticked.map((i) => i.closest("label")?.textContent?.trim())).toEqual([
+      expect.stringContaining("web"),
+    ]);
+  });
+});
+
 describe("FEAT-000102-sJpO9KMY: updates and a Sump being upgraded", () => {
   it("pauses the window's views while its Sump is upgraded, with who and to what, and goes on after", async () => {
     const fake = fakeBridge();

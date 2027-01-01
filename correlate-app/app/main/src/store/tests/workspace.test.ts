@@ -11,7 +11,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ORPHANED } from "../metrics.js";
 import { ProjectStore, StoreError } from "../store.js";
-import { type TreeFile, type TreeFolder, Workspace } from "../workspace.js";
+import { followsOf, type TreeFile, type TreeFolder, Workspace } from "../workspace.js";
 
 let dir: string;
 const NOW = new Date(2026, 11, 9, 15, 4, 0);
@@ -370,6 +370,26 @@ describe("Phase 3: a Sump's streams and events (REQ-000069, br-PROJ-000008-sJpO9
     expect(store.isDirty(p.id)).toBe(false);
     ws.applyLists("s1", lists(["api"], ["slow", "fast"]));
     expect(sumpOf(ws)?.events.some((n) => n.off)).toBe(false);
+  });
+
+  it("TEST-000442-sJpO9KMY: carries what each data source collects, never into the store, none for one it no longer has", () => {
+    const { ws, store, p } = setup();
+    const follows = followsOf([
+      { id: "str-api", kind: "ssh", followed: { containers: ["web", 3, ""], services: null } },
+      { id: "str-db", paused: true },
+    ]);
+    const api = { kind: "ssh", containers: ["web"], services: [], paused: false };
+    expect(follows).toEqual({
+      "str-api": api,
+      "str-db": { kind: "", containers: [], services: [], paused: true },
+    });
+    ws.applyLists("s1", { ...lists(["api", "db"]), follows });
+    expect(sumpOf(ws)?.streams.map((n) => n.collected)).toEqual([api, follows["str-db"]]);
+    expect(JSON.stringify(store.list())).not.toContain("collected");
+    expect(JSON.stringify(store.list())).not.toContain("web");
+    expect(store.isDirty(p.id)).toBe(false);
+    ws.applyLists("s1", { ...lists(["db"]), follows });
+    expect(sumpOf(ws)?.streams.find((n) => n.id === "str-api")?.collected).toBeUndefined();
   });
 
   it("deletes a disabled stream from the project only, and refuses one the Sump still has", () => {

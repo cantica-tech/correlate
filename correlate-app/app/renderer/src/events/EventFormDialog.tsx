@@ -85,6 +85,8 @@ export interface EventFormDialogProps {
   request: SumpRequester;
   /** The window's active data stream, picked first when creating. */
   activeStream: string | null;
+  /** The containers ticked first when creating, as a container's row asks (FR-000439-sJpO9KMY). */
+  containers?: readonly string[] | null;
   /** Said in the status bar. */
   say: (text: string) => void;
   /** Saved: the event as the Sump answers it. */
@@ -97,6 +99,7 @@ export interface EventFormDialogProps {
 /** The dialog. */
 function EventFormDialogShown(props: EventFormDialogProps) {
   const { open, editing, request, activeStream, say, onSaved, onStale, onClose } = props;
+  const asked = props.containers ?? null;
   const [streams, setStreams] = useState<Stream[]>([]);
   const [name, setName] = useState("");
   const [stream, setStream] = useState("");
@@ -124,7 +127,7 @@ function EventFormDialogShown(props: EventFormDialogProps) {
     const e = editing;
     setName(e?.name ?? "");
     setStream(e?.stream ?? activeStream ?? "");
-    setContainers(new Set(e?.containers ?? []));
+    setContainers(new Set(e?.containers ?? asked ?? []));
     setHost(e?.host ?? false);
     setRows(e ? e.conditions.map(rowOf) : [newRow()]);
     setMatch(e?.match ?? "any");
@@ -140,7 +143,7 @@ function EventFormDialogShown(props: EventFormDialogProps) {
     setAround(k === "around" && e ? String(e.action.minutes) : "5");
     setSafe((e?.action.keep_days ?? 0) > 0);
     setKeepDays(e && e.action.keep_days > 0 ? String(e.action.keep_days) : "7");
-  }, [open, editing, activeStream, request]);
+  }, [open, editing, activeStream, asked, request]);
 
   const followed = streams.find((s) => s.id === stream)?.followed?.containers ?? [];
   const setRow = (key: number, change: Partial<Row>) =>

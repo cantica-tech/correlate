@@ -1,13 +1,14 @@
-# Data streams
+# Data sources
 
 This guide is for people who use correlate, the desktop app or the VS Code
-extension. It explains data streams: where a Log Sump gets its logs and
+extension. It explains data sources: where a Log Sump gets its logs and
 telemetry from.
 
-## What a data stream is
+## What a data source is
 
-A data stream is one Docker host that a Sump collects from, and the containers
-and Swarm services you follow there. A Sump can have several:
+A data source is one Docker host that a Sump collects from, and the containers
+and Swarm services collected there. Some windows still call it a data stream;
+it is the same thing. A Sump can have several:
 
 - its own host, listed as the Sump's name followed by "Sources": "web-1
   Sources" for a Sump named web-1. Renaming the Sump renames it;
@@ -15,12 +16,31 @@ and Swarm services you follow there. A Sump can have several:
 - a Docker host read by a log-sump server.
 
 The Sump collects all of them, even while correlate is closed. A tab shows one
-at a time, the active stream. The streams you add are yours: the Sump's other
-users do not see them.
+at a time, the active one. The data sources you add are yours: the Sump's
+other users do not see them.
+
+## In the sidebar
+
+Each Sump has **Data Sources** under it, with a row per host. Under a host are
+the containers and services collected there, and only those: **Choose
+Containers…** on the host's menu lists the others. A host's row also says when
+it is paused, has no containers, or is collected **via sub-Sump**.
+
+Right-click a container for its own menu:
+
+- **Show Logs** opens its logs, and shows its panel again if you hid it. A
+  double click does the same.
+- **New Event on This…** starts an event that watches this container alone.
+- **Copy Name** copies its name.
+- **Stop Collecting** takes it off the host's list. Its records stay, and
+  **Choose Containers…** brings it back.
+
+A Swarm service has **Copy Name** and **Stop Collecting** only.
 
 ## Add a host over SSH
 
-1. Choose **New Data Stream…** on the Sump's menu in the sidebar.
+1. Choose **Add Data Source…** on the menu of the Sump, or of its **Data
+   Sources**, in the sidebar.
 1. Type the **SSH target**, as `user@host`, and the port if it is not 22. The
    user must be able to use Docker there.
 1. **Copy** the Sump's key and add it as a line to that user's
@@ -38,7 +58,7 @@ this form does not connect to those. To see another Log Sump's streams, add
 that Sump to your project with **New Log Sump…** or **Join Log Sump…**. If
 you do not run a log-sump server, you do not need this form.
 
-1. In **New Data Stream…**, choose **New, from a log-sump…** as the data
+1. In **Add Data Source…**, choose **New, from a log-sump…** as the data
    stream.
 1. Type the log-sump's URL: the machine its server runs on and its port, 8080
    unless its configuration changes it, such as `http://logs-1:8080`. The
@@ -49,43 +69,48 @@ you do not run a log-sump server, you do not need this form.
 1. Choose the Docker host, press **Fetch Sources**, tick what to follow, then
    press **Follow Selected**.
 
-## Change what is followed
+## Change what is collected
 
-**Edit Followed Containers…**, on the stream's menu in the sidebar, opens the
-same list. **Follow Selected** makes the stream follow exactly what is ticked;
+**Choose Containers…**, on the host's menu in the sidebar, opens the same
+list. **Follow Selected** makes the stream follow exactly what is ticked;
 what you untick stops being collected. Click a group's title to tick all of it
 or none.
 
 A followed container that is gone shows 🚫 and "no longer available". Pressing
 **Follow Selected** drops it from the list.
 
-## Switch streams
+## Switch to another host
 
-Double-click a stream in the sidebar, or choose **Use Data Stream** on its
-menu. The project's tab then shows that stream's charts and logs, live, in
-place of the stream it showed before. The data stream button in the status bar
+Double-click a host in the sidebar, or choose **Show in Tab** on its menu. The
+project's tab then shows that host's charts and logs, live, in place of the
+one it showed before. The data stream button in the status bar
 lists them all: click it, then click a stream. Switching changes what you see,
 not what is collected.
 
 ## Pause, resume or remove
 
-- **Pause Data Stream**, on the stream's menu, stops collecting and keeps what
-  the stream follows. **Resume Data Stream** starts it again.
+- **Pause Collecting**, on the host's menu, stops collecting and keeps its
+  chosen containers. **Resume Collecting** starts it again.
 - **Close Data Streams**, on the status bar button's right-click menu, pauses
   the active stream in the same way.
-- **Remove Data Stream…** stops collecting and forgets the connection, what
-  was followed and the host's key. The records already collected stay.
+- **Remove Data Source…** stops collecting and forgets the connection, what
+  was collected and the host's key. The records already collected stay. The
+  Sump's own host cannot be removed: pause it instead.
 
 Changing or removing the stream you are recording asks first, since it
 abandons the recording.
 
-## Create a sub-Sump on the host
+## Add a sub-Sump to a host
 
-**Create Sub-Sump on This Host…**, on the menu of a stream over SSH, installs
-a second Sump on that host to do the collecting. Your Sump then reads from it
-and shows the same stream, with its history. The dialog lists what it installs
+**Add Sub-Sump…**, on the menu of a host over SSH, installs a second Sump on
+that host to do the collecting. It goes on collecting while the two are
+disconnected. Your Sump then reads from it and shows the same host, with its
+history. The dialog lists what it installs
 and what access that gives, and does nothing until you press **Create
 Sub-Sump**.
+
+The host's row then says **via sub-Sump**, with the sub-Sump's problems if it
+has any, and its menu renames, upgrades, releases or deletes the sub-Sump.
 
 ## If something goes wrong
 

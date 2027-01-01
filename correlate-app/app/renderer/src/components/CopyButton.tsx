@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { Button, type ButtonProps } from "./Button.js";
+import { copyText } from "./clipboard.js";
 
 /** How long the button says what it did, ms. */
 export const COPY_SAID_MS = 3000;
@@ -33,15 +34,7 @@ export function CopyButton({ text, ...rest }: CopyButtonProps) {
     return () => clearTimeout(timer);
   }, [said]);
   const copy = async () => {
-    let what: "copied" | "failed" = "failed";
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(text);
-        what = "copied";
-      }
-    } catch {
-      // The system refused the clipboard: said on the button.
-    }
+    const what = (await copyText(text)) ? "copied" : "failed";
     setSaid({ what, at: Date.now() });
   };
   return (

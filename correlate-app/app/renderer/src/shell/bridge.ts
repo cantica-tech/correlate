@@ -581,11 +581,13 @@ export interface PanelSumpView {
    */
   mismatch?: true;
   /**
-   * A sub-Sump's parent (FR-000324-sJpO9KMY): drawn in the parent's
-   * Sub-Sumps group; `live` is then the parent's report (`provisioning`,
+   * A sub-Sump's parent (FR-000324-sJpO9KMY): drawn on the row of the data
+   * source it collects (FR-000438-sJpO9KMY); `live` is then the parent's report (`provisioning`,
    * `active`, `unreachable`, `uninstalling`) or `unknown`.
    */
   parent?: string;
+  /** The parent's data source it collects, once its parent has said so (FR-000438-sJpO9KMY). */
+  stream?: string;
   /** Why a sub-Sump is in its state, as its parent says. */
   reason?: string;
   /** A sub-Sump's version, as its parent reports it. */
@@ -622,6 +624,17 @@ export interface PanelNamedView {
   viaSilent?: { dataUntil: number | null };
   /** An event its Sump has turned off (FR-000395-sJpO9KMY). */
   off?: true;
+  /** What a data source collects, as its Sump last answered (FR-000437-sJpO9KMY); absent when not known. */
+  collected?: CollectedView;
+}
+
+/** What a data source collects on its host: names, and whether it is paused (FR-000437-sJpO9KMY). */
+export interface CollectedView {
+  /** How its Sump reaches it: `self` is its own host, `logsump` a log-sump server's. */
+  kind: string;
+  containers: string[];
+  services: string[];
+  paused: boolean;
 }
 
 /** What the project panels ask of the window that shows the live view (Phase 3). */
@@ -629,6 +642,10 @@ export interface SidebarTarget {
   sump?: string;
   stream?: string;
   event?: string;
+  /** A container's name, of the stream (FR-000439-sJpO9KMY). */
+  container?: string;
+  /** A Swarm service's name, of the stream (FR-000439-sJpO9KMY). */
+  service?: string;
 }
 
 /** A loaded project's panel. */

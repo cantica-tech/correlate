@@ -14,7 +14,7 @@ read every 5 seconds.
 - CPU % goes above 100 when a container uses more than one core.
 - The [log panels](logs.md) under the charts show the same time range.
 - No lines? "No data stream" means you have none yet. "Nothing followed"
-  means the stream has no container picked. See [Data streams](streams.md).
+  means the stream has no container picked. See [Data sources](streams.md).
 
 **Host telemetry** shows the host's own CPU, memory and network under the
 containers', when the stream collects them. ▾ folds it.

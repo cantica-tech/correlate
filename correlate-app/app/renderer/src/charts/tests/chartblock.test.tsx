@@ -508,3 +508,42 @@ describe("TEST-000353-sJpO9KMY: the time menu, capture mode and the snapshot dia
     expect(captured[1]).toMatchObject({ containers: ["web"], host: true });
   });
 });
+
+describe("TEST-000444-sJpO9KMY: Show Logs brings a container's panel into view (FR-000439)", () => {
+  it("shows it again when hidden, then scrolls to it once; waits while another data source is shown", async () => {
+    const two: Stream = {
+      ...SELF,
+      followed: { containers: ["web", "db"], services: [] } as Stream["followed"],
+    };
+    const scrolled: (string | null)[] = [];
+    stub(HTMLElement.prototype, "scrollIntoView", {
+      value(this: HTMLElement) {
+        scrolled.push(this.getAttribute("aria-label"));
+      },
+    });
+    const onRevealed = vi.fn();
+    const panels = (s: ChartsShown) => (
+      <section id="panels">
+        {s.containers.map((n) => (
+          <section key={n} className="panel" aria-label={`Logs of ${n}`} />
+        ))}
+      </section>
+    );
+    const set = vi.fn(async () => undefined);
+    const bridge = {
+      ...bridgeOf(two),
+      series: { get: async () => ({ order: ["web", "db"], hidden: ["db"] }), set },
+    } as unknown as ShellBridge;
+    const render = async (reveal: ChartBlockProps["reveal"]) => {
+      const { shown } = await renderBlock({ extra: { bridge, panels, reveal, onRevealed } });
+      return shown;
+    };
+    await render({ stream: "elsewhere", container: "db" });
+    expect(scrolled).toEqual([]);
+    expect(onRevealed).not.toHaveBeenCalled();
+    await render({ stream: "self", container: "db" });
+    expect(set).toHaveBeenCalledWith({ stream: "self", order: ["web", "db"], hidden: [] });
+    expect(scrolled).toEqual(["Logs of db"]);
+    expect(onRevealed).toHaveBeenCalledTimes(1);
+  });
+});

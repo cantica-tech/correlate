@@ -11,13 +11,18 @@
  * `window.correlate.store`, and a refusal is said in the status bar with
  * what is unchanged.
  *
- * Phase 3 (REQ-000069 to REQ-000072-sJpO9KMY): each Sump's Data Streams and
+ * Phase 3 (REQ-000069 to REQ-000072-sJpO9KMY): each Sump's Data Sources and
  * Events under its row, with their states (⏺ recording, ⏳ uninstalling, ⚠
  * not answering, ⊘ disabled); the Sump, stream and event menus; Delete Log
  * Sump… and Delete Project… uninstalling after a confirmation that lists
  * each step. Actions that open a dialog run in the window showing the live
- * view, on the node's Sump (`onNode`); Pause Data Stream and Delete Event…
+ * view, on the node's Sump (`onNode`); Pause Collecting and Delete Event…
  * are asked of the Sump from here.
+ *
+ * Data sources (REQ-000144-sJpO9KMY): a row per host, the containers and
+ * services its Sump collects under it, each with a menu of its own; the
+ * sub-Sump collecting a host is said on that host's row, its items on that
+ * host's menu, and only one with no host listed has a row of its own.
  *
  * Hierarchical Sumps, phase 3 (FR-000338 to FR-000341-sJpO9KMY): a
  * sub-Sump's Upgrade… (enabled only while it needs upgrading and its parent answers)
@@ -38,7 +43,7 @@
  * latter once no one else uses it.
  */
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ContextMenu, type MenuEntry } from "../../components/index.js";
+import { ContextMenu, copyText, type MenuEntry } from "../../components/index.js";
 import { deleteEvent, type SumpEvent, updateEvent } from "../../events/api.js";
 import { Icon, type IconName } from "../../icons/Icon.js";
 import { clock } from "../../logs/api.js";
@@ -148,7 +153,9 @@ export type NodeAction =
   | "edit-data-streams"
   | "remove-data-stream"
   | "promote-data-stream"
-  | "use-stream";
+  | "use-stream"
+  | "show-logs"
+  | "stop-collecting";
 
 /** The toolbar's buttons, in the design's order. */
 const TOOLS = [
@@ -198,30 +205,30 @@ interface Confirming {
 
 /**
  * The project a row is in: `p:<id>`, `p:<id>/…`, and `<kind>:<id>:…` for a
- * Sump (`s`), its Data Streams (`ds`), Events (`es`) and Sub-Sumps (`ss`)
- * nodes, a sub-Sump (`cs`), an orphaned sub-Sump (`os`, FR-000341-sJpO9KMY),
- * a stream (`st`), an event (`ev`), a folder (`f`) or a file (`m`, `x`).
+ * Sump (`s`), its Data Sources (`ds`) and Events (`es`) nodes, a sub-Sump
+ * with no data source listed (`cs`), an orphaned sub-Sump (`os`,
+ * FR-000341-sJpO9KMY), a data source (`st`), what it collects (`ct`), an event (`ev`), a folder (`f`) or a file (`m`, `x`).
  */
 export function projectOfRow(row: string): string | null {
-  const m = /^(?:p:([^/]+)|(?:s|ds|es|ss|cs|os|st|ev|f|m|x):([^:]+):)/.exec(row);
+  const m = /^(?:p:([^/]+)|(?:s|ds|es|cs|os|st|ct|ev|f|m|x):([^:]+):)/.exec(row);
   return m ? (m[1] ?? m[2] ?? null) : null;
 }
 
 /**
- * A Sump node's kind: the Sump, its groups, a stream or event, a sub-Sump
- * (FR-000324-sJpO9KMY), an orphaned sub-Sump (FR-000341-sJpO9KMY).
+ * A Sump node's kind: the Sump, its groups, a data source, what it collects
+ * (FR-000437-sJpO9KMY), an event, a sub-Sump (FR-000438-sJpO9KMY), an orphaned sub-Sump (FR-000341-sJpO9KMY).
  */
-export type SumpRowKind = "s" | "ds" | "es" | "ss" | "cs" | "os" | "st" | "ev";
+export type SumpRowKind = "s" | "ds" | "es" | "cs" | "os" | "st" | "ct" | "ev";
 
 /**
- * A Sump node's parts: its kind, project, Sump, and stream or event ID. For
- * the Sub-Sumps group (`ss`) the Sump is the parent; for a sub-Sump (`cs`)
- * it is the sub-Sump itself.
+ * A Sump node's parts: its kind, project, Sump, and stream or event ID
+ * (`collectedOf` reads a collected row's). For a sub-Sump's own row (`cs`)
+ * the Sump is the sub-Sump itself.
  */
 export function sumpRow(
   row: string,
 ): { kind: SumpRowKind; project: string; sump: string; item?: string } | null {
-  const m = /^(s|ds|es|ss|cs|os|st|ev):([^:]+):([^:]+)(?::(.+))?$/.exec(row);
+  const m = /^(s|ds|es|cs|os|st|ct|ev):([^:]+):([^:]+)(?::(.+))?$/.exec(row);
   if (!m) return null;
   const [, kind, project, sump, item] = m;
   return {
@@ -368,15 +375,7 @@ function childItem(s: PanelSumpView): Partial<TreeItem> {
   };
 }
 
-/** A stream's "via <host> (sub-Sump)", and since when it has no data while its sub-Sump is unreachable (design 6). */
-function viaText(n: PanelNamedView): string | undefined {
-  if (!n.via) return undefined;
-  if (!n.viaSilent) return n.via;
-  const until = n.viaSilent.dataUntil;
-  return `${n.via}: ${until === null ? "not answering" : `no data since ${hhmm(until)}`}`;
-}
-
-/** A Sump's data streams or events as rows. */
+/** A Sump's events as rows. */
 function namedItems(
   list: readonly PanelNamedView[],
   row: (id: string) => string,
@@ -387,7 +386,7 @@ function namedItems(
     id: row(n.id),
     icon,
     label: n.name,
-    ...(n.via ? { detail: viaText(n) } : n.off ? { detail: "off" } : {}),
+    ...(n.off ? { detail: "off" } : {}),
     mark: n.disabled ? "⊘" : undefined,
     state: n.disabled ? `disabled: ${n.disabled}` : stale ? "last known" : undefined,
     dim: Boolean(n.disabled) || stale,
@@ -427,24 +426,135 @@ function nodeItems(
   );
 }
 
-/** A parent Sump's Sub-Sumps group (FR-000324-sJpO9KMY); none when it has no sub-Sump. */
-function subSumpsGroup(panel: PanelView, parent: PanelSumpView): TreeItem[] {
-  const children = panel.sumps.filter((c) => c.parent === parent.id);
-  if (children.length === 0) return [];
-  return [
-    {
-      id: `ss:${panel.id}:${parent.id}`,
-      icon: "sidebar-sources",
-      label: "Sub-Sumps",
-      // A sub-Sump node has no children of its own.
-      children: children.map((c) => ({
+/** The host in a data source's ID over SSH (`ssh:<user>@<host>:<port>`), if it is one. */
+function sshHost(stream: string): string | undefined {
+  return /^ssh:(?:.*@)?(.+):\d+$/.exec(stream)?.[1]?.replace(/^\[|\]$/g, "");
+}
+
+/**
+ * A Sump's sub-Sumps by the data source each collects (FR-000438-sJpO9KMY):
+ * as its parent reports it, else by the host it runs on; those whose data
+ * source is not listed (being created, imported) are left in `rest`.
+ */
+export function collectorsOf(
+  panel: PanelView,
+  parent: PanelSumpView,
+): { by: Map<string, PanelSumpView>; rest: PanelSumpView[] } {
+  const by = new Map<string, PanelSumpView>();
+  const rest: PanelSumpView[] = [];
+  for (const child of panel.sumps.filter((c) => c.parent === parent.id)) {
+    const source =
+      parent.streams.find((n) => n.id === child.stream) ??
+      (child.stream === undefined && child.host
+        ? parent.streams.find((n) => sshHost(n.id) === child.host)
+        : undefined);
+    if (source && !by.has(source.id)) by.set(source.id, child);
+    else rest.push(child);
+  }
+  return { by, rest };
+}
+
+/** The row of what a data source collects: a container (`c`) or a Swarm service (`s`), by name. */
+const collectedRow = (at: string, kind: "c" | "s", stream: string, name: string): string =>
+  `ct:${at}:${kind}:${encodeURIComponent(stream)}:${name}`;
+
+/** A collected row's parts, from its `sumpRow` item: what it is, its data source and its name. */
+export function collectedOf(
+  item: string | undefined,
+): { service: boolean; stream: string; name: string } | null {
+  const m = /^([cs]):([^:]*):(.+)$/.exec(item ?? "");
+  if (!m) return null;
+  return {
+    service: m[1] === "s",
+    stream: decodeURIComponent(m[2] as string),
+    name: m[3] as string,
+  };
+}
+
+/**
+ * A data source's row (FR-000437, FR-000438-sJpO9KMY): its host, what it
+ * collects under it, and the sub-Sump collecting it said on it: "via
+ * sub-Sump", since when it has no data, and the sub-Sump's own state.
+ */
+function sourceItem(
+  panel: PanelView,
+  sump: PanelSumpView,
+  n: PanelNamedView,
+  child: PanelSumpView | undefined,
+): TreeItem {
+  const at = `${panel.id}:${sump.id}`;
+  const own = child ? childItem(child) : {};
+  const c = n.collected;
+  const until = n.viaSilent?.dataUntil ?? null;
+  const detail = [
+    child || n.via
+      ? `via sub-Sump${n.viaSilent ? `: ${until === null ? "not answering" : `no data since ${hhmm(until)}`}` : ""}`
+      : undefined,
+    own.detail,
+    c?.paused ? "paused" : undefined,
+    c && c.containers.length + c.services.length === 0 ? "no containers" : undefined,
+  ].filter((x): x is string => Boolean(x));
+  const state = [
+    n.disabled ? `disabled: ${n.disabled}` : sump.stale ? "last known" : undefined,
+    child && own.state ? `${child.label}: ${own.state}` : undefined,
+  ].filter((x): x is string => Boolean(x));
+  const mark = n.disabled ? "⊘" : own.mark;
+  const collected: TreeItem[] = [
+    ...(c?.services ?? []).map((name) => ({
+      id: collectedRow(at, "s", n.id, name),
+      icon: "service" as const,
+      label: name,
+      dim: sump.stale,
+    })),
+    ...(c?.containers ?? []).map((name) => ({
+      id: collectedRow(at, "c", n.id, name),
+      icon: "container" as const,
+      label: name,
+      dim: sump.stale,
+    })),
+  ];
+  return {
+    id: `st:${at}:${n.id}`,
+    icon: "host",
+    label: n.name,
+    ...(detail.length > 0 ? { detail: detail.join(", ") } : {}),
+    ...(mark ? { mark } : {}),
+    ...(state.length > 0 ? { state: state.join("; ") } : {}),
+    dim: Boolean(n.disabled) || sump.stale,
+    ...(own.muted || c?.paused ? { muted: true } : {}),
+    ...(collected.length > 0 ? { children: collected } : {}),
+  };
+}
+
+/**
+ * A Sump's Data Sources group (FR-000437-sJpO9KMY): a row per host, then the
+ * sub-Sumps whose host is not listed, such as one being created.
+ */
+function sourcesGroup(panel: PanelView, sump: PanelSumpView): TreeItem {
+  const { by, rest } = collectorsOf(panel, sump);
+  return {
+    id: `ds:${panel.id}:${sump.id}`,
+    icon: "data-stream",
+    label: "Data Sources",
+    children: [
+      ...sump.streams.map((n) => sourceItem(panel, sump, n, by.get(n.id))),
+      ...rest.map((c) => ({
         id: `cs:${panel.id}:${c.id}`,
         icon: "sump" as const,
         label: c.label,
         ...childItem(c),
       })),
-    },
-  ];
+    ],
+  };
+}
+
+/** The row a sub-Sump is shown on: its data source's, or its own when that is not listed. */
+function childRow(panel: PanelView, child: PanelSumpView): string {
+  const parent = panel.sumps.find((s) => s.id === child.parent);
+  if (parent)
+    for (const [stream, c] of collectorsOf(panel, parent).by)
+      if (c.id === child.id) return `st:${panel.id}:${parent.id}:${stream}`;
+  return `cs:${panel.id}:${child.id}`;
 }
 
 /** What an orphaned sub-Sump's node says (FR-000341-sJpO9KMY). */
@@ -475,6 +585,9 @@ function orphansGroup(panel: PanelView): TreeItem[] {
   ];
 }
 
+/** The data source that is a Sump's own host: its ID, and its kind. */
+const SELF = "self";
+
 /** A project's tree. */
 function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[] {
   return [
@@ -499,17 +612,7 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
               ...sumpMark(s),
               dim: s.state === "uninstalling" || s.problem !== null,
               children: [
-                {
-                  id: `ds:${panel.id}:${s.id}`,
-                  icon: "data-stream" as const,
-                  label: "Data Streams",
-                  children: namedItems(
-                    s.streams,
-                    (id) => `st:${panel.id}:${s.id}:${id}`,
-                    s.stale,
-                    "stream",
-                  ),
-                },
+                sourcesGroup(panel, s),
                 {
                   id: `es:${panel.id}:${s.id}`,
                   icon: "events" as const,
@@ -521,7 +624,6 @@ function panelItems(panel: PanelView, editor: React.ReactNode | null): TreeItem[
                     "create-event",
                   ),
                 },
-                ...subSumpsGroup(panel, s),
               ],
             })),
         },
@@ -653,9 +755,15 @@ export function ProjectsArea({
     if (!view) return;
     const fresh: string[] = [];
     for (const panel of view.panels) {
-      if (seen.current.has(panel.id)) continue;
+      const first = !seen.current.has(panel.id);
       seen.current.add(panel.id);
-      fresh.push(...expandableRows(panelItems(panel, null)).filter((r) => !r.startsWith("f:")));
+      for (const row of expandableRows(panelItems(panel, null))) {
+        if (row.startsWith("f:")) continue;
+        // A host's containers come with its Sump's answer: unfolded once, then.
+        const late = row.startsWith("st:") && !seen.current.has(row);
+        if (row.startsWith("st:")) seen.current.add(row);
+        if (first || late) fresh.push(row);
+      }
     }
     if (fresh.length > 0) setExpanded((e) => new Set([...e, ...fresh]));
   }, [view]);
@@ -813,8 +921,13 @@ export function ProjectsArea({
       const projectTab = project ? tabs.some((t) => t.key === `p:${project}`) : false;
       if (row.startsWith("p:") && !row.includes("/") && projectTab)
         return void take(await store.activateTab?.(row));
-      if (parts && (parts.kind === "s" || parts.kind === "st")) {
-        const stream = parts.kind === "st" ? parts.item : undefined;
+      if (parts && (parts.kind === "s" || parts.kind === "st" || parts.kind === "ct")) {
+        const stream =
+          parts.kind === "st"
+            ? parts.item
+            : parts.kind === "ct"
+              ? collectedOf(parts.item)?.stream
+              : undefined;
         if (projectTab)
           return void take(await store.openTab?.(`p:${parts.project}`, parts.sump, stream));
         return void take(await store.select(parts.project, parts.sump));
@@ -831,12 +944,20 @@ export function ProjectsArea({
       // A project, Sump or stream row opens the project's tab (REQ-000077-sJpO9KMY).
       if (row.startsWith("p:") && !row.includes("/")) return void take(await store.openTab?.(row));
       const parts = sumpRow(row);
-      if (parts && (parts.kind === "s" || parts.kind === "st"))
+      const collected = parts?.kind === "ct" ? collectedOf(parts.item) : null;
+      // A container's row shows its logs (FR-000439-sJpO9KMY).
+      if (parts && collected && !collected.service && onNode)
+        return onNode("show-logs", {
+          sump: parts.sump,
+          stream: collected.stream,
+          container: collected.name,
+        });
+      if (parts && (parts.kind === "s" || parts.kind === "st" || collected))
         return void take(
           await store.openTab?.(
             `p:${parts.project}`,
             parts.sump,
-            parts.kind === "st" ? parts.item : undefined,
+            parts.kind === "st" ? parts.item : collected?.stream,
           ),
         );
       if (parts?.kind === "ev" && parts.item)
@@ -1364,9 +1485,9 @@ export function ProjectsArea({
         const answer = await store.upgradeChild(child.id);
         setView(answer.view);
         if (answer.message) say(answer.message);
-        focusRow(`cs:${panel.id}:${child.id}`);
+        focusRow(childRow(panel, child));
       },
-      back: `cs:${panel.id}:${child.id}`,
+      back: childRow(panel, child),
     });
   };
   /**
@@ -1396,7 +1517,7 @@ export function ProjectsArea({
         const answer = await store.detachChild(child.id);
         setView(answer.view);
         if (answer.message) say(answer.message);
-        focusRow(answer.ok ? `s:${panel.id}:${child.parent ?? ""}` : `cs:${panel.id}:${child.id}`);
+        focusRow(answer.ok ? `s:${panel.id}:${child.parent ?? ""}` : childRow(panel, child));
         // Reconnect… next, on where it runs, as an ordinary Sump (FR-000339-sJpO9KMY).
         const back = answer.ok ? answer.reconnect : undefined;
         if (back)
@@ -1415,7 +1536,7 @@ export function ProjectsArea({
             detached: true,
           });
       },
-      back: `cs:${panel.id}:${child.id}`,
+      back: childRow(panel, child),
     });
   };
   /**
@@ -1490,9 +1611,9 @@ export function ProjectsArea({
         const answer = await store.deleteSump(child.id);
         setView(answer.view);
         if (answer.message) say(answer.message);
-        focusRow(answer.ok ? `s:${panel.id}:${child.parent ?? ""}` : `cs:${panel.id}:${child.id}`);
+        focusRow(answer.ok ? `s:${panel.id}:${child.parent ?? ""}` : childRow(panel, child));
       },
-      back: `cs:${panel.id}:${child.id}`,
+      back: childRow(panel, child),
     });
   };
   /** Delete Event…: asked of its Sump from here, then the Sump asked again. */
@@ -1560,7 +1681,7 @@ export function ProjectsArea({
     if (store?.revalidate) take(await store.revalidate(sump.id));
   };
   /**
-   * Pause Data Stream or Resume Data Stream (FR-000387-sJpO9KMY): paused on
+   * Pause Collecting or Resume Collecting (FR-000439, FR-000387-sJpO9KMY): paused on
    * its Sump, or collected again, its selection kept either way.
    */
   const closeStream = async (sump: PanelSumpView, stream: PanelNamedView, close = true) => {
@@ -1568,9 +1689,12 @@ export function ProjectsArea({
     if (r.ok) setClosed((all) => ({ ...all, [`${sump.id} ${stream.id}`]: close }));
     say(
       r.ok
-        ? `${close ? "Paused" : "Resumed"} data stream ${stream.name}; its selection is kept`
+        ? close
+          ? `Paused collecting ${stream.name}; its containers are kept chosen`
+          : `Collecting ${stream.name} again`
         : `Could not ${close ? "pause" : "resume"} ${stream.name}: ${r.message}`,
     );
+    if (r.ok && store?.revalidate) take(await store.revalidate(sump.id));
   };
   /**
    * Check Again on a Sump that does not answer (FR-000390-sJpO9KMY): probed
@@ -1820,8 +1944,10 @@ export function ProjectsArea({
     const panel = parts ? view?.panels.find((p) => p.id === parts.project) : undefined;
     const sump = parts ? panel?.sumps.find((x) => x.id === parts.sump) : undefined;
     if (!parts || !panel || !sump) return null;
-    const list = parts.kind === "st" ? sump.streams : parts.kind === "ev" ? sump.events : [];
-    return { parts, panel, sump, item: list.find((n) => n.id === parts.item) };
+    const list = parts.kind === "ev" ? sump.events : sump.streams;
+    const collected = parts.kind === "ct" ? collectedOf(parts.item) : null;
+    const id = collected ? collected.stream : parts.item;
+    return { parts, panel, sump, collected, item: list.find((n) => n.id === id) };
   };
   /** Run a node's dialog on its Sump, in the window showing the live view. */
   const node = (action: NodeAction, target: SidebarTarget) => {
@@ -2049,13 +2175,13 @@ export function ProjectsArea({
       },
       "separator",
       {
-        label: "New Data Stream…",
+        label: "Add Data Source…",
         disabled: Boolean(busy) || imported,
         title:
           busy ??
           (imported
             ? `Reconnect ${sump.label} first`
-            : `A data stream ${sump.label} collects; it is yours alone (FR-000374-sJpO9KMY)`),
+            : `A host whose containers ${sump.label} collects; it is yours alone`),
         onSelect: () => node("new-data-stream", target),
       },
       {
@@ -2068,9 +2194,9 @@ export function ProjectsArea({
   };
 
   /**
-   * A sub-Sump node's menu (FR-000322, FR-000338, FR-000339-sJpO9KMY):
-   * Upgrade…, enabled only while it needs upgrading and its parent answers, Keep
-   * Running on Its Own…, then Delete Sub-Sump…, red and last. Nothing that
+   * A sub-Sump's items (FR-000322, FR-000338, FR-000339-sJpO9KMY), on its
+   * host's menu (FR-000438-sJpO9KMY): Rename, Upgrade, enabled only while it
+   * needs upgrading and its parent answers, Keep Running on Its Own, Delete Sub-Sump…, red and last. Nothing that
    * needs the parent is offered while it is busy.
    */
   const childEntries = (panel: PanelView, child: PanelSumpView): MenuEntry[] => {
@@ -2085,16 +2211,16 @@ export function ProjectsArea({
     const answers = parentView?.live === "active" && !parentView.problem;
     const imported = child.state === "needs-reconnect";
     return [
-      // Edit…: its name in this app, as a Sump's (FR-000392-sJpO9KMY).
+      // Its name in this app, as a Sump's (FR-000392-sJpO9KMY).
       {
-        label: "Edit…",
+        label: "Rename Sub-Sump…",
         disabled: Boolean(busy) || !writable,
         title: busy ?? (writable ? `Rename ${child.label} in this app` : why),
         onSelect: () => node("edit-sump", { sump: child.id }),
       },
       // Upgrade… stays visible, disabled with its reason when not needed (FR-000386-sJpO9KMY).
       {
-        label: "Upgrade…",
+        label: "Upgrade Sub-Sump…",
         disabled: Boolean(busy) || !child.needsUpgrade || !answers || imported,
         title:
           busy ??
@@ -2108,7 +2234,7 @@ export function ProjectsArea({
         onSelect: () => askUpgradeChild(panel, child),
       },
       {
-        label: "Keep Running on Its Own…",
+        label: "Keep Sub-Sump Running on Its Own…",
         disabled: Boolean(busy) || !writable || imported || !answers,
         title:
           busy ??
@@ -2134,6 +2260,133 @@ export function ProjectsArea({
               ? `${child.label} leaves ${panel.name}; nothing is uninstalled`
               : `${parent} uninstalls ${child.label} from its host; it leaves ${panel.name}`),
         onSelect: () => askDeleteChild(panel, child),
+      },
+    ];
+  };
+
+  /**
+   * A data source's menu (FR-000439-sJpO9KMY): what its host shows and
+   * collects. The Sump's own host has no sub-Sump and is never removed; a
+   * log-sump server's host has no SSH for a sub-Sump.
+   */
+  const sourceEntries = (
+    sump: PanelSumpView,
+    item: PanelNamedView,
+    child: PanelSumpView | undefined,
+  ): MenuEntry[] => {
+    const target = { sump: sump.id, stream: item.id };
+    const kind = item.collected?.kind || (item.id === SELF ? SELF : "");
+    const paused = closed[`${sump.id} ${item.id}`];
+    return [
+      {
+        label: "Show in Tab",
+        title: `${item.name}'s charts and logs in the project's tab, in place of the host shown now; what is collected does not change`,
+        onSelect: () => node("use-stream", target),
+      },
+      {
+        label: "Choose Containers…",
+        title: `The containers and services ${sump.label} collects on ${item.name}`,
+        onSelect: () => node("edit-data-streams", target),
+      },
+      {
+        label: "New Event…",
+        title: `An event ${sump.label} evaluates on ${item.name}`,
+        onSelect: () => node("create-event", target),
+      },
+      "separator",
+      // Paused or collected, as its Sump answers when the menu opens (FR-000387-sJpO9KMY).
+      paused === undefined
+        ? {
+            label: "Checking…",
+            disabled: true,
+            title: `Asking ${sump.label} whether ${item.name} is paused`,
+            onSelect: () => {},
+          }
+        : paused
+          ? {
+              label: "Resume Collecting",
+              title: `Collect ${item.name} again, its containers as they were chosen`,
+              onSelect: () => void closeStream(sump, item, false),
+            }
+          : {
+              label: "Pause Collecting",
+              title: `Collect nothing from ${item.name} until resumed; its chosen containers are kept`,
+              onSelect: () => void closeStream(sump, item),
+            },
+      ...(kind === SELF || kind === "logsump" || child
+        ? []
+        : [
+            {
+              label: "Add Sub-Sump…",
+              disabled: Boolean(item.via),
+              title: item.via
+                ? `${item.name} already has a sub-Sump: it is collected ${item.via}`
+                : `Install a Sump on ${item.name}, under ${sump.label}: it goes on collecting while the two are disconnected; you are asked first`,
+              onSelect: () => node("promote-data-stream", target),
+            },
+          ]),
+      ...(kind === SELF
+        ? []
+        : ([
+            "separator",
+            {
+              label: "Remove Data Source…",
+              danger: true,
+              title: `Stop collecting ${item.name} and forget it; its records stay`,
+              onSelect: () => node("remove-data-stream", target),
+            },
+          ] satisfies MenuEntry[])),
+    ];
+  };
+
+  /**
+   * A container's or service's menu (FR-000439-sJpO9KMY). A service's logs
+   * have no panel in the live view, and events watch containers, so neither
+   * is offered on one.
+   */
+  const collectedEntries = (
+    sump: PanelSumpView,
+    source: PanelNamedView,
+    what: { service: boolean; name: string },
+    reason: string | undefined,
+  ): MenuEntry[] => {
+    const target = {
+      sump: sump.id,
+      stream: source.id,
+      ...(what.service ? { service: what.name } : { container: what.name }),
+    };
+    const off = reason ? { disabled: true, title: reason } : {};
+    return [
+      ...(what.service
+        ? []
+        : [
+            {
+              label: "Show Logs",
+              title: `${what.name}'s logs in the project's tab, shown again if hidden there`,
+              onSelect: () => node("show-logs", target),
+              ...off,
+            },
+            {
+              label: "New Event on This…",
+              title: `An event ${sump.label} evaluates on ${what.name} alone`,
+              onSelect: () => node("create-event", target),
+              ...off,
+            },
+          ]),
+      {
+        label: "Copy Name",
+        title: `Copy ${what.name} to the clipboard`,
+        onSelect: () =>
+          void copyText(what.name).then((done) =>
+            say(done ? "Copied to clipboard" : "Could not copy"),
+          ),
+      },
+      "separator",
+      {
+        label: "Stop Collecting",
+        title: `${sump.label} no longer collects ${what.name}; its records stay, and Choose Containers… on ${source.name} brings it back`,
+        onSelect: () => node("stop-collecting", target),
+        ...off,
       },
     ];
   };
@@ -2239,7 +2492,7 @@ export function ProjectsArea({
     }
     const n = nodeOf(row);
     if (n) {
-      const { parts, panel, sump, item } = n;
+      const { parts, panel, sump, collected, item } = n;
       const target = { sump: sump.id };
       // What the Sump's own menu would disable these for (FR-000389-sJpO9KMY):
       // being uninstalled, everything; imported and not reconnected, streams.
@@ -2256,14 +2509,16 @@ export function ProjectsArea({
         return { label: `Sub-Sump ${sump.label}`, entries: childEntries(panel, sump) };
       if (parts.kind === "os")
         return { label: `Orphaned sub-Sump ${sump.label}`, entries: orphanEntries(panel, sump) };
-      if (parts.kind === "ss") return null;
       if (parts.kind === "ds")
         return {
-          label: `Data Streams of ${sump.label}`,
+          label: `Data Sources of ${sump.label}`,
           entries: held(
             [
-              { label: "New Data Stream…", onSelect: () => node("new-data-stream", target) },
-              { label: "Edit Data Streams…", onSelect: () => node("edit-data-streams", target) },
+              {
+                label: "Add Data Source…",
+                title: `A host whose containers ${sump.label} collects; it is yours alone`,
+                onSelect: () => node("new-data-stream", target),
+              },
             ],
             gone ?? unconnected,
           ),
@@ -2291,7 +2546,7 @@ export function ProjectsArea({
             },
             {
               // One wording per action (FR-000387-sJpO9KMY).
-              label: parts.kind === "st" ? "Remove Data Stream…" : "Delete Event…",
+              label: parts.kind === "ev" ? "Delete Event…" : "Remove Data Source…",
               danger: true,
               disabled: !writable,
               title: writable
@@ -2301,60 +2556,23 @@ export function ProjectsArea({
             },
           ],
         };
-      if (parts.kind === "st")
+      if (parts.kind === "ct")
+        return collected
+          ? {
+              label: collected.name,
+              entries: collectedEntries(sump, item, collected, gone ?? unconnected),
+            }
+          : null;
+      if (parts.kind === "st") {
+        const child = collectorsOf(panel, sump).by.get(item.id);
         return {
-          label: `Data stream ${item.name}`,
-          entries: held(
-            [
-              {
-                label: "Use Data Stream",
-                title:
-                  "Show this data stream's charts and logs in the project's tab, in place of the one shown now; what is collected does not change",
-                onSelect: () => node("use-stream", { sump: sump.id, stream: item.id }),
-              },
-              {
-                label: "Edit Followed Containers…",
-                title: "Choose the containers and services this data stream follows",
-                onSelect: () => node("edit-data-streams", { sump: sump.id, stream: item.id }),
-              },
-              // Paused or collected, as its Sump answers when the menu opens (FR-000387-sJpO9KMY).
-              closed[`${sump.id} ${item.id}`] === undefined
-                ? {
-                    label: "Checking…",
-                    disabled: true,
-                    title: `Asking ${sump.label} whether ${item.name} is paused`,
-                    onSelect: () => {},
-                  }
-                : closed[`${sump.id} ${item.id}`]
-                  ? {
-                      label: "Resume Data Stream",
-                      title: "Collect it again, what it follows as it was",
-                      onSelect: () => void closeStream(sump, item, false),
-                    }
-                  : {
-                      label: "Pause Data Stream",
-                      title: "Stop collecting; what it follows is kept",
-                      onSelect: () => void closeStream(sump, item),
-                    },
-              {
-                label: "Remove Data Stream…",
-                danger: true,
-                title: "Stop collecting and forget the stream; its records stay",
-                onSelect: () => node("remove-data-stream", { sump: sump.id, stream: item.id }),
-              },
-              "separator",
-              {
-                label: "Create Sub-Sump on This Host…",
-                disabled: Boolean(item.via),
-                title: item.via
-                  ? `This stream already has a sub-Sump: it is collected ${item.via}`
-                  : "Install a Sump on this stream's host, under this Sump; you are asked first",
-                onSelect: () => node("promote-data-stream", { sump: sump.id, stream: item.id }),
-              },
-            ],
-            gone ?? unconnected,
-          ),
+          label: `Data source ${item.name}`,
+          entries: [
+            ...held(sourceEntries(sump, item, child), gone ?? unconnected),
+            ...(child ? (["separator", ...childEntries(panel, child)] satisfies MenuEntry[]) : []),
+          ],
         };
+      }
       return {
         label: `Event ${item.name}`,
         entries: held(
@@ -2415,6 +2633,8 @@ export function ProjectsArea({
     if (parts.kind === "os") return removeOrphan(panel, sump);
     if (!item) return;
     if (item.disabled) return askForget(sump, parts.kind === "st" ? "stream" : "event", item, row);
+    if (parts.kind === "st" && item.id === SELF)
+      return say(`${item.name} is ${sump.label}'s own host: pause it instead of removing it.`);
     if (parts.kind === "st") return node("remove-data-stream", { sump: sump.id, stream: item.id });
     if (parts.kind === "ev") return askDeleteEvent(panel, sump, item);
   };

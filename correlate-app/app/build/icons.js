@@ -47,6 +47,9 @@ export const COLORED = new Set(["correlator-app"]);
  */
 const MIRRORED = new Set(["sump"]);
 
+/** Icons drawn for this app, with no source to import from: kept as they are (REQ-000144-sJpO9KMY). */
+const OWN = ["host", "container", "service"];
+
 /** A clean SVG mirrored on its vertical axis, within its viewBox. @param {string} svg */
 export function mirrored(svg) {
   const [x = 0, , width = 0] = (/viewBox="([^"]+)"/.exec(svg)?.[1] ?? "")
@@ -254,6 +257,7 @@ function importAll(dryRun) {
     const constant = Object.keys(LOG_MENU_NAMES).find((k) => LOG_MENU_NAMES[k] === name);
     write(name, svg, `${LOG_MENU_WHERE} (LOG_MENU_${constant}_SVG)`);
   }
+  for (const name of OWN) sources[name] = "drawn for correlate-app (REQ-000144)";
   if (dryRun) {
     for (const [name, where] of Object.entries(sources)) console.log(`${name.padEnd(28)} ${where}`);
     return;
