@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error: a plain JavaScript build script, without type declarations.
-import { COLORED, generated } from "../../../../build/icons.js";
+import { COLORED, generated, mirrored } from "../../../../build/icons.js";
 import { Icon } from "../Icon.js";
 import { ICONS } from "../icons.generated.js";
 
@@ -69,6 +69,15 @@ describe("br-STYLE-000001-sJpO9KMY: the icon set", () => {
       expect(svg).not.toMatch(/(fill|stroke|stop-color)\s*[=:]\s*"?(?!currentColor|none)#|rgb\(/i);
       expect(svg).toContain('fill="currentColor"');
     }
+  });
+
+  it("draws the Sump with its sources on the left, flowing into its store", () => {
+    expect(svgOf("sump.svg")).toMatch(
+      /^<svg [^>]*viewBox="0 0 64 64"[^>]*><g transform="matrix\(-1,0,0,1,64,0\)">.*<\/g><\/svg>\n$/s,
+    );
+    expect(mirrored('<svg viewBox="2 0 10 10"><path d="M2 0"/></svg>\n')).toBe(
+      '<svg viewBox="2 0 10 10"><g transform="matrix(-1,0,0,1,14,0)"><path d="M2 0"/></g></svg>\n',
+    );
   });
 
   it("strips the hard-coded fill of recordind.svg", () => {

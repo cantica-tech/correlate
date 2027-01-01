@@ -42,6 +42,22 @@ const CORRELATOR_NAMES = {
 export const COLORED = new Set(["correlator-app"]);
 
 /**
+ * Icons drawn mirrored, left to right: the Sump's sources on the left,
+ * flowing into its store on the right, as it gathers data.
+ */
+const MIRRORED = new Set(["sump"]);
+
+/** A clean SVG mirrored on its vertical axis, within its viewBox. @param {string} svg */
+export function mirrored(svg) {
+  const [x = 0, , width = 0] = (/viewBox="([^"]+)"/.exec(svg)?.[1] ?? "")
+    .split(/[\s,]+/)
+    .map(Number);
+  return svg
+    .replace(/(<svg\b[^>]*>)/, `$1<g transform="matrix(-1,0,0,1,${2 * x + width},0)">`)
+    .replace(/<\/svg>\s*$/, "</g></svg>\n");
+}
+
+/**
  * cttc's inline SVGs, by shape (the first 6 hex digits of the SHA-1 of the
  * SVG without whitespace): the name it gets here, or `null` when the
  * correlator set takes its place (FEAT-000020-sJpO9KMY). A shape not listed
@@ -201,7 +217,7 @@ function importAll(dryRun) {
   const seen = new Map();
   /** @param {string} name @param {string} svg @param {string} where */
   const write = (name, svg, where) => {
-    const body = clean(svg, name);
+    const body = MIRRORED.has(name) ? mirrored(clean(svg, name)) : clean(svg, name);
     const hash = createHash("sha256").update(body).digest("hex");
     if (seen.has(hash) || sources[name]) return;
     seen.set(hash, name);
