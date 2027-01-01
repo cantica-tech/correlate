@@ -124,5 +124,5 @@ function UpdateDialogShown({ update, state, open, onClose }: UpdateDialogProps) 
 export const UpdateDialog = floating("UpdateDialog", UpdateDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
-  size: { width: 600, height: 480 },
+  size: { width: 600 },
 });

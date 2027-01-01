@@ -476,7 +476,7 @@ function UseSumpDialogShown({
 export const ConfirmDeleteDialog = floating("ConfirmDeleteDialog", ConfirmDeleteDialogShown, {
   open: (p) => p.asked !== null,
   dismiss: (p) => p.onCancel(),
-  size: { width: 620, height: 520 },
+  size: { width: 620 },
 });
 
 /** ExportMissingDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
@@ -507,7 +507,6 @@ export const KeepBothDialog = floating("KeepBothDialog", KeepBothDialogShown, {
 export const MoveToDialog = floating("MoveToDialog", MoveToDialogShown, {
   open: (p) => p.choosing !== null,
   dismiss: (p) => p.onCancel(),
-  size: { width: 560, height: 440 },
 });
 
 /** DeleteEntryDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */

@@ -156,5 +156,5 @@ function ExportMetricsDialogShown({ open, onExport, onClose }: ExportMetricsDial
 export const ExportMetricsDialog = floating("ExportMetricsDialog", ExportMetricsDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
-  size: { width: 620, height: 480 },
+  size: { width: 620, height: 250 },
 });

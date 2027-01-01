@@ -2245,9 +2245,12 @@ dialog h2 {
   background: transparent;
 }
 /* That window is the dialog (REQ-000138-sJpO9KMY): the dialog fills it,
-   with no frame of its own, and scrolls with its buttons in reach. A question
-   it asks in turn stays a modal over it. */
-.floating-page #root > dialog:first-of-type {
+   with no frame of its own, and scrolls with its buttons in reach. Room it
+   does not need is above its buttons, which end the window. A question it
+   asks in turn stays a modal over it. Measured before its window opens
+   (floating/fit.ts), it is laid out the same, as tall as its content. */
+.floating-page #root > dialog:first-of-type,
+.floating-measure > dialog:first-of-type {
   box-sizing: border-box;
   width: 100vw;
   min-width: 0;
@@ -2259,40 +2262,85 @@ dialog h2 {
   border-radius: 0;
   box-shadow: none;
 }
+.floating-page #root > dialog[open]:first-of-type,
+.floating-page #root > dialog:first-of-type > :has(> .dlg-actions:last-child):not([hidden]),
+.floating-measure > dialog:first-of-type,
+.floating-measure > dialog:first-of-type > :has(> .dlg-actions:last-child):not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.floating-page #root > dialog:first-of-type > *,
+.floating-page #root > dialog:first-of-type > :has(> .dlg-actions:last-child):not([hidden]) > *,
+.floating-measure > dialog:first-of-type > *,
+.floating-measure > dialog:first-of-type > :has(> .dlg-actions:last-child):not([hidden]) > * {
+  flex-shrink: 0;
+}
+.floating-page #root > dialog:first-of-type > :has(> .dlg-actions:last-child):not([hidden]) {
+  flex-grow: 1;
+}
 .floating-page #root > dialog:first-of-type > .dlg-actions:last-child,
-.floating-page #root > dialog:first-of-type > form > .dlg-actions:last-child {
+.floating-page
+  #root
+  > dialog:first-of-type
+  > :has(> .dlg-actions:last-child):not([hidden])
+  > .dlg-actions:last-child,
+.floating-measure > dialog:first-of-type > .dlg-actions:last-child,
+.floating-measure
+  > dialog:first-of-type
+  > :has(> .dlg-actions:last-child):not([hidden])
+  > .dlg-actions:last-child {
   position: sticky;
   bottom: 0;
+  margin-top: auto;
   padding: 10px 0;
   background: var(--surface-1);
+}
+.floating-measure {
+  position: fixed;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+}
+.floating-measure > dialog:first-of-type {
+  position: static;
+  width: 100%;
+  height: auto;
 }
 .floating-page .mac-settings {
   height: 100vh;
   max-height: none;
 }
-.floating-shade {
+/* Preferences' panes too end with their buttons. */
+.floating-page .mac-settings-content,
+.floating-page .mac-settings-pane:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.floating-page .mac-settings-pane:not([hidden]) {
+  flex: 1 0 auto;
+}
+.floating-page .mac-settings-pane > .dlg-actions:last-child {
+  margin-top: auto;
+  padding-top: 10px;
+}
+/* What is scrolled to (`keepInSight`) stops above the buttons. */
+.floating-page #root > dialog:first-of-type {
+  scroll-padding-bottom: 75px;
+}
+/* a button, so that a click on it brings the dialog's window forward; it looks like the shade alone */
+.floating-shade,
+.floating-shade:hover,
+.floating-shade:active {
   position: fixed;
   inset: 0;
   z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
   background: rgba(0, 0, 0, 0.35);
-}
-.floating-shade-note {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: center;
-  max-width: 90%;
-  padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--surface-1);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-md);
-  font-size: 12px;
+  cursor: default;
 }
 
 /* components/components.css: ours: a dialog is never wider than its window. cttc's window is always wide */

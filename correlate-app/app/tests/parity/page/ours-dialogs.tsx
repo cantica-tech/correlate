@@ -55,7 +55,7 @@ const TEMPLATE: SumpTemplate = {
   events: [{ name: "cpu high", stream: "self" }],
 };
 
-const bridge = {
+export const bridge = {
   sump: {
     request: async ({ path }: { path: string }) =>
       path === "/streams"
@@ -71,7 +71,7 @@ const bridge = {
     active: async () => ({ id: "s1", name: "lab", kind: "remote" }),
   },
   stream: { active: async () => "ssh:ops@db1:22" },
-  store: {},
+  store: { reconnectSump: async () => ({ ok: true }) },
   status: { add: async () => ({ ok: true }) },
   templates: {
     list: async () => ({ ok: true, value: [TEMPLATE] }),
@@ -86,7 +86,7 @@ const IMPORTED = {
 } as unknown as PanelSumpView;
 
 /** Each dialog, as the parity check draws it. */
-const DIALOGS: Record<DialogCase, () => ReactElement> = {
+export const DIALOGS: Record<DialogCase, () => ReactElement> = {
   "confirm-delete": () => (
     <ConfirmDeleteDialog
       asked={{

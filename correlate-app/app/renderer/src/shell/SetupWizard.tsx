@@ -870,5 +870,5 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
 export const SetupWizard = floating("SetupWizard", SetupWizardShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
-  size: { width: 680, height: 760 },
+  size: { width: 680, height: 560 },
 });

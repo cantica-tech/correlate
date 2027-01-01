@@ -20,6 +20,7 @@ import { AbandonContext, type ConfirmAbandon, needsAsking } from "../recording/a
 import type { ShellBridge } from "../shell/bridge.js";
 import type { FloatSize, HostMessage } from "../shell/host.js";
 import { type VaultGateApi, VaultGateContext } from "../shell/vaultGate.js";
+import { dialogHeight, keepInSight, TITLE_BAR } from "./fit.js";
 import { NotCarried, Relay, type RelayMessage } from "./relay.js";
 
 /** How a floating dialog is opened and dismissed. */
@@ -28,11 +29,15 @@ export interface FloatingWays<P> {
   open(props: P): boolean;
   /** What closing its window does: what its Escape does. */
   dismiss(props: P): void;
-  /** How big its window opens, in CSS pixels; `FLOAT_SIZE` when not given. */
-  size?: FloatSize;
+  /**
+   * How big its window opens, in CSS pixels: `FLOAT_SIZE`'s width when not
+   * given. A height only for a dialog that fills as it loads, or has steps or
+   * panes; without one the window is as tall as the dialog (`fit.ts`).
+   */
+  size?: { width: number; height?: number };
 }
 
-/** The window of a dialog that gives no size of its own: a question and its buttons. */
+/** The window of a dialog that gives no size of its own, its height only if it cannot be measured. */
 export const FLOAT_SIZE: FloatSize = { width: 560, height: 340 };
 /** What the screen keeps beside a floating window, in CSS pixels. */
 const SCREEN_MARGIN = 40;
@@ -144,7 +149,12 @@ function FloatOut<P extends object>({
       else if (message.t === "reset") relay.reset();
       else if (message.t === "dismissed") ways.dismiss(latest.current);
     });
-    const size = fitScreen(ways.size ?? FLOAT_SIZE, window.screen);
+    const width = ways.size?.width ?? FLOAT_SIZE.width;
+    const content = ways.size?.height
+      ? undefined
+      : dialogHeight(<Component {...latest.current} />, width);
+    const height = ways.size?.height ?? (content ? content + TITLE_BAR : FLOAT_SIZE.height);
+    const size = fitScreen({ width, height }, window.screen);
     h.post({ t: "float", session: id, name, props: JSON.parse(sent), size });
     return () => {
       sessions.delete(id);
@@ -152,7 +162,7 @@ function FloatOut<P extends object>({
       relay.reset();
       h.post({ t: "unfloat", session: id });
     };
-  }, [open, name, ways]);
+  }, [open, name, ways, Component]);
 
   // Each render: what changed goes to the window.
   useEffect(() => {
@@ -182,17 +192,19 @@ function FloatOut<P extends object>({
   );
 }
 
-/** Over the owner page while its dialog floats: the page waits for it, as under a modal. */
+/**
+ * Over the owner page while its dialog floats: the page waits for it, as under
+ * a modal. It says nothing on screen; a click anywhere on it brings the
+ * dialog's window forward.
+ */
 function FloatShade({ onShow }: { onShow: () => void }) {
   return (
-    <div className="floating-shade" role="presentation">
-      <div className="floating-shade-note" role="status">
-        <span>A dialog is open in its own window.</span>
-        <button type="button" onClick={onShow}>
-          Show It
-        </button>
-      </div>
-    </div>
+    <button
+      type="button"
+      className="floating-shade"
+      aria-label="Show the open dialog"
+      onClick={onShow}
+    />
   );
 }
 
@@ -226,6 +238,8 @@ export function FloatingHost({ bridge }: { bridge: ShellBridge | undefined }) {
       r.reset();
     };
   }, [bridge]);
+
+  useEffect(() => keepInSight(), []);
 
   // The window's title is its dialog's.
   useEffect(() => {

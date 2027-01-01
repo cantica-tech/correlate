@@ -193,5 +193,4 @@ export function VaultGate({ bridge, askAtStart = false, children }: VaultGatePro
 export const VaultDialog = floating("VaultDialog", VaultDialogShown, {
   open: (p) => p.mode !== null,
   dismiss: (p) => p.onCancel(),
-  size: { width: 560, height: 420 },
 });

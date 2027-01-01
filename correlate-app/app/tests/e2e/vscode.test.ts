@@ -124,6 +124,24 @@ async function floatWith(
   throw new Error(`no floating window has ${selector}`);
 }
 
+/**
+ * What a floating dialog's window has to spare (TEST-000431-sJpO9KMY): under
+ * its buttons, and in all, less than nothing when the dialog has to scroll.
+ */
+function spare(frame: Frame): Promise<{ below: number; room: number }> {
+  return frame.locator("dialog[open]").evaluate((dialog) => {
+    const actions = dialog.querySelector(".dlg-actions:last-child") as HTMLElement;
+    const before = actions.previousElementSibling as HTMLElement;
+    return {
+      below: innerHeight - actions.getBoundingClientRect().bottom,
+      room:
+        actions.getBoundingClientRect().top -
+        before.getBoundingClientRect().bottom -
+        (dialog.scrollHeight - dialog.clientHeight),
+    };
+  });
+}
+
 /** Open the side bar's view. */
 async function open(app: ElectronApplication): Promise<Page> {
   const page = await app.firstWindow();
@@ -170,6 +188,15 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     const docker = await floatWith(app, page, "#dlg-docker-question[open]");
     // The editor tab waits under its shade, as under a modal.
     await main.locator(".floating-shade").waitFor();
+    // Dimmed, with nothing written over it.
+    expect(await main.locator(".floating-shade").textContent()).toBe("");
+    // TEST-000431: as tall as the question, no more and no less.
+    const left = await spare(docker.frame);
+    expect(left.below).toBeLessThan(30);
+    expect(left.room).toBeGreaterThanOrEqual(0);
+    expect(left.room).toBeLessThan(30);
+    if (process.env.CORRELATE_VSCODE_DIALOG_SHOT)
+      await docker.window.screenshot({ path: process.env.CORRELATE_VSCODE_DIALOG_SHOT });
     await docker.frame.getByRole("button", { name: "Never Use Docker Here" }).click();
     await expect.poll(() => docker.window.isClosed(), { timeout: 15_000 }).toBe(true);
     expect(await main.locator(".floating-shade").count()).toBe(0);
@@ -313,8 +340,8 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
       await sidebar.getByRole("button", { name: "Preferences" }).click();
       const alone = await floatWith(app, page, "#dlg-preferences[open]");
       expect(await page.locator(".tab", { hasText: "Preferences" }).count()).toBe(0);
-      // Show It leaves it there.
-      await main.getByRole("button", { name: "Show It" }).click();
+      // A click on the page that waits brings it forward, and leaves it there.
+      await main.getByRole("button", { name: "Show the open dialog" }).click();
       await page.waitForTimeout(1_000);
       expect(alone.window.isClosed()).toBe(false);
       expect(await page.locator(".tab", { hasText: "Preferences" }).count()).toBe(0);
@@ -512,6 +539,10 @@ describe.skipIf(!CODE || headless)(
         expect(await asked.frame.getByLabel("SSH target").inputValue()).toBe("ops@box");
         expect(await asked.frame.getByLabel("Sump port").inputValue()).toBe("8765");
         expect(await cutOff(asked.frame)).toEqual([]);
+        const left = await spare(asked.frame);
+        expect(left.below).toBeLessThan(30);
+        expect(left.room).toBeGreaterThanOrEqual(0);
+        expect(left.room).toBeLessThan(30);
         await asked.frame.getByRole("button", { name: "Cancel" }).click();
         await expect.poll(() => asked.window.isClosed(), { timeout: 15_000 }).toBe(true);
 

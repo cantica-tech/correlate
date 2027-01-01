@@ -482,5 +482,5 @@ function EventFormDialogShown(props: EventFormDialogProps) {
 export const EventFormDialog = floating("EventFormDialog", EventFormDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
-  size: { width: 640, height: 760 },
+  size: { width: 640 },
 });
