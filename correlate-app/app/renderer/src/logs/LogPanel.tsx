@@ -13,8 +13,8 @@
  * stay put. The head drags onto another panel's, or a legend entry, to move it.
  *
  * A record of several lines (br-LOGV-000002-sJpO9KMY, REQ-000124-sJpO9KMY)
- * shows its first line and the mark "... ˇ"; the mark, a button of its own,
- * opens it in place ("^") and closes it again, without setting the cursor.
+ * shows its first line and the mark "»"; the mark, a button of its own,
+ * opens it in place ("«") and closes it again, without setting the cursor.
  * The Sump pages records for that (`layout.ts`); a Sump that pages lines
  * shows every line, as before. Escape codes are never shown raw
  * (br-LOGV-000003-sJpO9KMY): colours and styles are drawn, other codes
@@ -418,7 +418,7 @@ export function LogPanel({
               if (e.key === "Enter" || e.key === " ") e.stopPropagation();
             }}
           >
-            {open ? "^" : "... ˇ"}
+            {open ? "«" : "»"}
           </button>
         ) : null}
       </div>,

@@ -214,7 +214,7 @@
 }
 
 /* ours: a record of several lines shows its first line and its mark
-   (br-LOGV-000002-sJpO9KMY, REQ-000124-sJpO9KMY): "... ˇ" to open it, "^"
+   (br-LOGV-000002-sJpO9KMY, REQ-000124-sJpO9KMY): "»" to open it, "«"
    to close it, a button of its own, after the first line's text, which ends
    in its ellipsis first so the mark is never cut off; and a log line's ANSI colours and styles
    (br-LOGV-000003-sJpO9KMY) in the theme's colours, readable in light and
@@ -236,7 +236,7 @@
 }
 .log-row .log-more {
   margin-left: 6px;
-  padding: 0 4px;
+  padding: 0 1ch; /* a space on each side of the mark */
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-2);

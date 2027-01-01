@@ -2122,8 +2122,8 @@ async function openAll(t) {
 
 /**
  * The log panels of the project's live view (REQ-000124): the exceptions
- * container's tracebacks each one row with "... ˇ", opened in place by the
- * mark (its lines shown, "^"), still open after the view reads again, and
+ * container's tracebacks each one row with "»", opened in place by the
+ * mark (its lines shown, "«"), still open after the view reads again, and
  * closed again; the ANSI container's colours drawn, no escape code shown.
  */
 async function logPanels(t) {
@@ -2140,14 +2140,14 @@ async function logPanels(t) {
 	const markOf = exc.locator(".log-row:has(.log-more)").first();
 	const label = await markOf.locator(".log-more").getAttribute("aria-label");
 	const more = Number(/Show (\d+) more line/.exec(label ?? "")?.[1] ?? 0);
-	const first = ((await markOf.textContent()) ?? "").replace(/\.\.\. ˇ$/, "");
+	const first = ((await markOf.textContent()) ?? "").replace(/»$/, "");
 	t.check(more > 0, `the mark says "${label}"`);
-	t.check((await markOf.locator(".log-more").textContent()) === "... ˇ", "the mark is not \"... ˇ\"");
+	t.check((await markOf.locator(".log-more").textContent()) === "»", "the mark is not \"»\"");
 	t.check(!/Traceback \(most recent/.test(first), `a collapsed record shows its traceback: ${first}`);
 	await markOf.locator(".log-more").click();
 	const open = exc.locator('.log-more[aria-expanded="true"]');
 	await open.waitFor({ timeout: 5_000 });
-	t.check((await open.textContent()) === "^", `the open mark says "${await open.textContent()}"`);
+	t.check((await open.textContent()) === "«", `the open mark says "${await open.textContent()}"`);
 	const shown = await exc.locator(".log-row .ts-cont").count();
 	t.say(`opened: ${more} more line(s) said, ${shown} further line(s) in sight`);
 	t.check(shown >= Math.min(more, 3), `only ${shown} further line(s) shown of ${more}`);

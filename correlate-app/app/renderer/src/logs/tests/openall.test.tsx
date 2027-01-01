@@ -118,7 +118,7 @@ describe("TEST-000386-sJpO9KMY: Open All Records and Close All Records", () => {
     await show();
     expect(lastPage()?.query).toMatchObject({ by: "record" });
     expect(rows()).toHaveLength(3);
-    expect(marks().map((m) => m.textContent)).toEqual(["... ˇ"]);
+    expect(marks().map((m) => m.textContent)).toEqual(["»"]);
     await act(async () => host.querySelector<HTMLButtonElement>(".panel-menu-btn")?.click());
     const labels = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].map(
       (e) => e.textContent,
@@ -140,14 +140,14 @@ describe("TEST-000386-sJpO9KMY: Open All Records and Close All Records", () => {
     expect(rows().map((r) => r.textContent?.includes("Traceback"))).toContain(true);
     expect(rows()).toHaveLength(5);
     expect(marks().map((m) => [m.textContent, m.getAttribute("aria-expanded")])).toEqual([
-      ["^", "true"],
+      ["«", "true"],
     ]);
     expect((await entry("Open All Records"))?.dataset.active).toBe("true");
     // A record arriving later is open too.
     records.push({ ts: at(2000), text: traceback(2), id: "4-0" });
     await show(T + 61_000);
     expect(rows()).toHaveLength(8);
-    expect(marks().map((m) => m.textContent)).toEqual(["^", "^"]);
+    expect(marks().map((m) => m.textContent)).toEqual(["«", "«"]);
   });
 
   it("closes and opens one record by its mark under Open All, without fetching", async () => {
@@ -156,7 +156,7 @@ describe("TEST-000386-sJpO9KMY: Open All Records and Close All Records", () => {
     const fetched = asked.length;
     await act(async () => marks()[0]?.click());
     expect(rows()).toHaveLength(3);
-    expect(marks()[0]?.textContent).toBe("... ˇ");
+    expect(marks()[0]?.textContent).toBe("»");
     expect(rows()[2]?.textContent).toContain("after");
     await act(async () => marks()[0]?.click());
     expect(rows()).toHaveLength(5);
@@ -182,7 +182,7 @@ describe("TEST-000386-sJpO9KMY: Open All Records and Close All Records", () => {
     const find = asked.find((m) => m.path === "/records/logs/find");
     expect(find?.query).toMatchObject({ q: "traceback", by: "line" });
     expect(rows()).toHaveLength(5);
-    expect(marks()[0]?.textContent).toBe("^");
+    expect(marks()[0]?.textContent).toBe("«");
     expect(rows()[2]?.classList.contains("cursor-row")).toBe(true);
   });
 
@@ -192,12 +192,12 @@ describe("TEST-000386-sJpO9KMY: Open All Records and Close All Records", () => {
     await pick("Close All Records");
     expect(lastPage()?.query).toMatchObject({ by: "record" });
     expect(rows()).toHaveLength(3);
-    expect(marks().map((m) => m.textContent)).toEqual(["... ˇ"]);
+    expect(marks().map((m) => m.textContent)).toEqual(["»"]);
     expect((await entry("Open All Records"))?.dataset.active).toBeUndefined();
     // And a record arriving later stays closed.
     records.push({ ts: at(2000), text: traceback(2), id: "4-0" });
     await show(T + 61_000);
-    expect(marks().map((m) => m.textContent)).toEqual(["... ˇ", "... ˇ"]);
+    expect(marks().map((m) => m.textContent)).toEqual(["»", "»"]);
   });
 });
 

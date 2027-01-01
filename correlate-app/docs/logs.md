@@ -27,8 +27,8 @@ The number of seconds is the **Time window** in [Preferences](preferences.md).
 
 ## Entries of several lines
 
-Such an entry shows its first line, then `... ˇ`. Click that to open it, and
-**^** to close it. **Open All Records** and **Close All Records**, on the
+Such an entry shows its first line, then **»**. Click that to open it, and
+**«** to close it. **Open All Records** and **Close All Records**, on the
 panel's menu, act on the whole panel.
 
 ## The panel's menu

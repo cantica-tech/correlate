@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * TEST-000383-sJpO9KMY (br-LOGV-000002-sJpO9KMY, FR-000382-sJpO9KMY): a
- * record of several lines shows its first line and "... ˇ"; the mark opens it
- * ("^") and closes it, from the mouse or the keyboard, without setting the
+ * record of several lines shows its first line and "»"; the mark opens it
+ * ("«") and closes it, from the mouse or the keyboard, without setting the
  * cursor or fetching again; a search hit on a hidden line opens its record.
  * TEST-000384-sJpO9KMY (br-LOGV-000003-sJpO9KMY, FR-000383-sJpO9KMY): a
  * line's escape codes are drawn as styles or dropped, never shown.
@@ -104,7 +104,7 @@ describe("TEST-000383-sJpO9KMY: a record of several lines, collapsed", () => {
     const traceback = rows()[1] as HTMLElement;
     expect(traceback.textContent).toContain("ERROR    [app] Unhandled exception");
     expect(traceback.textContent).not.toContain("Traceback");
-    expect(mark()?.textContent).toBe("... ˇ");
+    expect(mark()?.textContent).toBe("»");
     expect(mark()?.getAttribute("aria-expanded")).toBe("false");
     expect(mark()?.getAttribute("aria-label")).toBe("Show 3 more lines");
     expect(host.querySelectorAll(".log-more")).toHaveLength(1);
@@ -125,14 +125,14 @@ describe("TEST-000383-sJpO9KMY: a record of several lines, collapsed", () => {
       false,
     ]);
     expect(rows()[4]?.textContent).toContain("ValueError: invalid literal");
-    expect(mark()?.textContent).toBe("^");
+    expect(mark()?.textContent).toBe("«");
     expect(mark()?.getAttribute("aria-expanded")).toBe("true");
     expect(mark()?.getAttribute("aria-label")).toBe("Hide lines");
     // Its further lines are of its level.
     expect(rows()[3]?.classList.contains("lvl-error")).toBe(true);
     await act(async () => mark()?.click());
     expect(rows()).toHaveLength(3);
-    expect(mark()?.textContent).toBe("... ˇ");
+    expect(mark()?.textContent).toBe("»");
     expect(calls.rowClick).toBe(0);
     expect(host.querySelector(".cursor-row")).toBeNull();
     expect(pages()).toBe(fetched);
@@ -171,7 +171,7 @@ describe("TEST-000383-sJpO9KMY: a record of several lines, collapsed", () => {
     const find = asked.find((m) => m.path === "/records/logs/find");
     expect(find?.query).toMatchObject({ q: "valueerror", by: "record" });
     expect(rows()).toHaveLength(6);
-    expect(mark()?.textContent).toBe("^");
+    expect(mark()?.textContent).toBe("«");
     expect(rows()[1]?.classList.contains("cursor-row")).toBe(true);
     expect(rows()[4]?.classList.contains("search-hit")).toBe(true);
     expect(calls.cursor).toBe(1);

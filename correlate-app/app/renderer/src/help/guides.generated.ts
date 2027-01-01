@@ -317,8 +317,8 @@ export const GUIDE_PAGES: readonly Guide[] = [
       {
         "id": "entries-of-several-lines",
         "title": "Entries of several lines",
-        "html": "<h2 id=\"entries-of-several-lines\">Entries of several lines</h2>\n<p>Such an entry shows its first line, then <code>... ˇ</code>. Click that to open it, and\n<strong>^</strong> to close it. <strong>Open All Records</strong> and <strong>Close All Records</strong>, on the\npanel&#39;s menu, act on the whole panel.</p>\n",
-        "text": "Such an entry shows its first line, then... ˇ. Click that to open it, and ^ to close it. Open All Records and Close All Records, on the panel's menu, act on the whole panel."
+        "html": "<h2 id=\"entries-of-several-lines\">Entries of several lines</h2>\n<p>Such an entry shows its first line, then <strong>»</strong>. Click that to open it, and\n<strong>«</strong> to close it. <strong>Open All Records</strong> and <strong>Close All Records</strong>, on the\npanel&#39;s menu, act on the whole panel.</p>\n",
+        "text": "Such an entry shows its first line, then ». Click that to open it, and « to close it. Open All Records and Close All Records, on the panel's menu, act on the whole panel."
       },
       {
         "id": "the-panels-menu",

@@ -2096,7 +2096,7 @@ body.controls-right #host-head .panel-head-right {
 }
 .log-row .log-more {
   margin-left: 6px;
-  padding: 0 4px;
+  padding: 0 1ch; /* a space on each side of the mark */
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
