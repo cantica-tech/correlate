@@ -9,7 +9,8 @@ telemetry from.
 A data stream is one Docker host that a Sump collects from, and the containers
 and Swarm services you follow there. A Sump can have several:
 
-- its own host;
+- its own host, listed as the Sump's name followed by "Sources": "web-1
+  Sources" for a Sump named web-1. Renaming the Sump renames it;
 - other hosts, over SSH;
 - a Docker host read by a log-sump server.
 
@@ -31,9 +32,19 @@ users do not see them.
 
 ## Add a host from a log-sump
 
+log-sump is a separate server program that collects logs and telemetry from
+Docker hosts. Despite the name, it is not one of correlate's Log Sumps, and
+this form does not connect to those. To see another Log Sump's streams, add
+that Sump to your project with **New Log Sump…** or **Join Log Sump…**. If
+you do not run a log-sump server, you do not need this form.
+
 1. In **New Data Stream…**, choose **New, from a log-sump…** as the data
    stream.
-1. Type the log-sump's URL and API key, then press **Fetch Hosts**. The Sump
+1. Type the log-sump's URL: the machine its server runs on and its port, 8080
+   unless its configuration changes it, such as `http://logs-1:8080`. The
+   Sump opens this address from its own container, so `localhost` does not
+   work, even for a log-sump on the Sump's host. Add an API key given by
+   whoever runs that server, then press **Fetch Hosts**. The Sump
    keeps the key and never shows it again.
 1. Choose the Docker host, press **Fetch Sources**, tick what to follow, then
    press **Follow Selected**.
@@ -51,8 +62,10 @@ A followed container that is gone shows 🚫 and "no longer available". Pressing
 ## Switch streams
 
 Double-click a stream in the sidebar, or choose **Use Data Stream** on its
-menu. The data stream button in the status bar lists them all: click it, then
-click a stream. Switching changes what you see, not what is collected.
+menu. The project's tab then shows that stream's charts and logs, live, in
+place of the stream it showed before. The data stream button in the status bar
+lists them all: click it, then click a stream. Switching changes what you see,
+not what is collected.
 
 ## Pause, resume or remove
 

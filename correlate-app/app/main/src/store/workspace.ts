@@ -21,6 +21,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ChildReplication } from "../catalog/children.js";
 import { kindOf } from "../opened.js";
+import { SELF_STREAM, selfStreamName } from "../sump/selfname.js";
 import { freeEntry } from "./metrics.js";
 import {
   type Named,
@@ -324,6 +325,13 @@ function place(nodes: TreeNode[], folder: string, file: TreeFile): void {
     level = found.children;
   }
   level.push(file);
+}
+
+/** A Sump's streams as shown: its own host's is called after the Sump (REQ-000142-sJpO9KMY). */
+function ownNamed<T extends Named>(sump: string, streams: readonly T[]): T[] {
+  return streams.map((n) =>
+    n.id === SELF_STREAM ? { ...n, name: selfStreamName(sump) } : { ...n },
+  );
 }
 
 /** The panels, the selection and the trees over a store. */
@@ -737,6 +745,11 @@ export class Workspace {
     };
   }
 
+  /** What its project calls a Sump; undefined for one in no project. */
+  sumpName(id: string): string | undefined {
+    return this.store.ownerOfSump(id)?.sumps.find((s) => s.id === id)?.label;
+  }
+
   /** A Sump's view; `siblings`, its project's Sumps, give its sub-Sumps' states to its streams. */
   private sumpView(
     s: StoreSump,
@@ -755,7 +768,7 @@ export class Workspace {
         problem: null,
         recording: false,
         stale: true,
-        streams: s.streams.map((n) => ({ ...n })),
+        streams: ownNamed(s.label, s.streams),
         events: s.events.map((n) => ({ ...n })),
         ...(s.remote ? { remote: { ...s.remote } } : {}),
         elsewhere: true,
@@ -793,7 +806,7 @@ export class Workspace {
       problem,
       recording: this.deps.recordingSump?.() === s.id,
       stale: answered === undefined || problem !== null,
-      streams: rows(s.streams, answered?.streams, "data stream").map((n) => {
+      streams: ownNamed(s.label, rows(s.streams, answered?.streams, "data stream")).map((n) => {
         const host = answered?.via?.[n.id];
         if (!host) return n;
         const collector = collectors.get(n.id);

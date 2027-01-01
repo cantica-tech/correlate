@@ -533,8 +533,16 @@ app.whenReady().then(() => {
     },
   });
   ipcMain.handle(SUMP_UPGRADES_CHANNEL, () => sumpUpgrades.all());
-  registerSumpIpc(ipcMain, sumps, tokens, relogin, activeSumps, lifecycle, (id) =>
-    sumpUpgrades.wait(id),
+  registerSumpIpc(
+    ipcMain,
+    sumps,
+    tokens,
+    relogin,
+    activeSumps,
+    lifecycle,
+    (id) => sumpUpgrades.wait(id),
+    // As its project calls it, which a rename changes; else as the Sump list does.
+    (id) => workspace?.sumpName(id) ?? catalog?.get(id)?.name,
   );
   // Sub-Sumps' states, from their parents' GET /children, read by the health
   // probe; a listed one the catalog does not know joins it, and its parent's

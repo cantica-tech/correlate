@@ -11,6 +11,7 @@ import type { Lifecycle } from "../catalog/lifecycle.js";
 import type { ActiveSumps } from "../catalog/windows.js";
 import { type Method, request } from "./client.js";
 import { type Sump, SumpCallError, SumpHttpError, SumpTimeoutError } from "./errors.js";
+import { nameSelfStream } from "./selfname.js";
 import type { SessionTokens } from "./tokens.js";
 
 /** The IPC channel the main process answers. */
@@ -197,7 +198,8 @@ export async function handleSumpRequest(
  * active Sumps are tracked (`active`: a request without `sump` goes to the
  * calling window's Sump), and `sump:states` when the lifecycle is
  * (`lifecycle`, which every call's outcome also updates). `hold` pauses
- * the calls to a Sump being upgraded (FEAT-000102-sJpO9KMY).
+ * the calls to a Sump being upgraded (FEAT-000102-sJpO9KMY). `nameOf` gives
+ * a Sump's name, which its own-host stream is called after (REQ-000142-sJpO9KMY).
  */
 export function registerSumpIpc(
   ipcMain: IpcMainLike,
@@ -207,19 +209,25 @@ export function registerSumpIpc(
   active?: ActiveSumps,
   lifecycle?: Lifecycle,
   hold?: (sump: string) => Promise<void>,
+  nameOf?: (sump: string) => string | undefined,
 ): void {
   const windowOf = (event: IpcEventLike) => event?.sender?.id ?? -1;
-  ipcMain.handle(SUMP_REQUEST_CHANNEL, (event, message) =>
-    handleSumpRequest(
+  ipcMain.handle(SUMP_REQUEST_CHANNEL, async (event, message) => {
+    const current = active?.get(windowOf(event));
+    const reply = await handleSumpRequest(
       message,
       resolve,
       tokens,
       relogin,
-      active?.get(windowOf(event)),
+      current,
       lifecycle,
       hold,
-    ),
-  );
+    );
+    const asked = message as Partial<SumpRequestMessage> | null;
+    if (asked?.method !== "GET" || asked.path !== "/streams") return reply;
+    const sump = asked.sump ?? current;
+    return nameSelfStream(reply, sump === undefined ? undefined : nameOf?.(sump));
+  });
   if (active) {
     ipcMain.handle(SUMP_ACTIVE_CHANNEL, (event) => active.describe(windowOf(event)));
   }

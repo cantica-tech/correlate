@@ -9,7 +9,7 @@
  * (FR-000336-sJpO9KMY).
  */
 import { useEffect, useState } from "react";
-import { Button, Dialog } from "../components/index.js";
+import { Button, CopyButton, Dialog } from "../components/index.js";
 import { floating } from "../floating/floating.js";
 import { Icon } from "../icons/Icon.js";
 import { useConfirmAbandon } from "../recording/Abandon.js";
@@ -38,6 +38,10 @@ export const NEW_LOGSUMP = "new:logsump";
 export function logSumpMessage(message: string): string {
   return message === "Not Found" ? "This Sump has no log-sump plugin" : message;
 }
+
+/** What the log-sump form is for and how to fill it in, above it (REQ-000143-sJpO9KMY). */
+export const LOG_SUMP_USE =
+  "For a log-sump server: a separate program that already collects Docker hosts, not one of correlate's Log Sumps. Without one, choose New, over SSH… instead.";
 
 /** The dialog's props. */
 export interface StreamsDialogProps {
@@ -277,7 +281,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
               The Sump's key
               <span className="ctl">
                 <input id="sump-public-key" type="text" readOnly value={publicKey} />
-                <Button onClick={() => void navigator.clipboard?.writeText(publicKey)}>Copy</Button>
+                <CopyButton text={publicKey} disabled={!publicKey} />
               </span>
               <span className="tdoc ssh-key-hint">
                 (add this line to the host's ~/.ssh/authorized_keys; the Sump's private key never
@@ -288,6 +292,18 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
         ) : null}
         {isNewLogSump ? (
           <>
+            <p id="logsump-use" className="dlg-intro">
+              {LOG_SUMP_USE}
+            </p>
+            <ol id="logsump-steps" className="dlg-section-help muted">
+              <li>
+                Type the server's URL: http:// and the name or address of the machine it runs on,
+                then its port, 8080 unless changed. Not localhost, which is the Sump's own
+                container. Add an API key from whoever runs it.
+              </li>
+              <li>Press Fetch Hosts, then choose one of the Docker hosts the key may read.</li>
+              <li>Press Fetch Sources, tick the containers, then press Follow Selected.</li>
+            </ol>
             <label className="ctl block">
               log-sump URL
               <input
@@ -311,7 +327,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
                 (kept by the Sump, which reads the log-sump with it; never shown again)
               </span>
             </label>
-            <div className="ctl fetch-row">
+            <div id="logsump-hosts-row" className="ctl fetch-row">
               <Button
                 id="btn-logsump-hosts"
                 kind="fetch"

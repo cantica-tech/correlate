@@ -10,7 +10,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ShellBridge } from "../bridge.js";
-import { EMPTY_FORM, KEY_SHOWN_ONCE, NewSumpDialog, provisionFor } from "../NewSumpDialog.js";
+import {
+  ACCESS_KEY_USE,
+  EMPTY_FORM,
+  KEY_SHOWN_ONCE,
+  NewSumpDialog,
+  OWN_KEY_USE,
+  provisionFor,
+} from "../NewSumpDialog.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
@@ -118,9 +125,21 @@ describe("TEST-000377-sJpO9KMY: the access key is shown once, with Copy, until D
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => $<HTMLButtonElement>("#gw-btn-copy-key")?.click());
     expect(writeText).toHaveBeenCalledWith("k3y-shown-once");
+    expect($("#gw-btn-copy-key")?.textContent).toBe("Copied to clipboard");
+    expect($("#gw-key-shown")?.textContent).toContain(ACCESS_KEY_USE);
     await act(async () => $<HTMLButtonElement>("#gw-btn-key-done")?.click());
     expect(onAdded).toHaveBeenCalledWith("s9");
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe("TEST-000439-sJpO9KMY: the app's own key says what it is, and is copied", () => {
+  it("explains the key under it, and says it is copied", async () => {
+    const { writeText } = await opened();
+    expect($("#gw-own-key-use")?.textContent).toBe(OWN_KEY_USE);
+    await act(async () => $<HTMLButtonElement>("#gw-btn-copy-own-key")?.click());
+    expect(writeText).toHaveBeenCalledWith("k");
+    expect($("#gw-btn-copy-own-key")?.textContent).toBe("Copied to clipboard");
   });
 });
 

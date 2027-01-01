@@ -23,7 +23,7 @@
  * notifications.
  */
 import { type FormEvent, useEffect, useState } from "react";
-import { Button, Dialog } from "../components/index.js";
+import { Button, CopyButton, Dialog } from "../components/index.js";
 import { floating } from "../floating/floating.js";
 import type {
   ImageChoice,
@@ -187,10 +187,20 @@ export function joinWaitText(form: NewSumpForm): string {
 export const KEY_SHOWN_ONCE =
   "This is the Sump's access key, shown this once: copy it now and give it only to those who may join. Neither the app nor the Sump can show it again; Replace Access Key… makes a new one.";
 
+/** What a private Sump's access key is for, under the key (REQ-000142-sJpO9KMY). */
+export const ACCESS_KEY_USE =
+  "What it is: the secret that lets someone else use this private Sump. How to use it: they choose Join Log Sump… on their project's menu, and give this key, the Sump's host and port, and an SSH login of their own on that host. You need no key: you are its owner.";
+
+/** What the app's own key is for, under the key (REQ-000142-sJpO9KMY). */
+export const OWN_KEY_USE =
+  "What it is: this app's public SSH key, which is not a secret; its private half stays on this computer. How to use it: before you connect, copy it and add it as a line of its own to ~/.ssh/authorized_keys on the remote host, in the home folder of the SSH username above. The host then lets the app in without a password.";
+
 /** The dialog. */
 function NewSumpDialogShown({ bridge, open, onClose, onAdded, joining }: NewSumpDialogProps) {
   const [form, setForm] = useState<NewSumpForm>(EMPTY_FORM);
   const [ownKey, setOwnKey] = useState("");
+  /** Whether `ownKey` is the key, not why there is none. */
+  const [hasOwnKey, setHasOwnKey] = useState(false);
   const [error, setError] = useState("");
   /** The host's running shared Sump, offered to join (FR-000368-sJpO9KMY). */
   const [offer, setOffer] = useState<ProvisionJoin | undefined>();
@@ -212,7 +222,11 @@ function NewSumpDialogShown({ bridge, open, onClose, onAdded, joining }: NewSump
     setShown(null);
     void ensure()
       .then(() => bridge.sump.identityKey?.())
-      .then((r) => r && setOwnKey(r.ok ? r.publicKey : r.message));
+      .then((r) => {
+        if (!r) return;
+        setOwnKey(r.ok ? r.publicKey : r.message);
+        setHasOwnKey(r.ok);
+      });
     void bridge.templates?.list().then((r) => setTemplates(r.ok ? r.value : []));
   }, [open, bridge, ensure, joining]);
 
@@ -351,13 +365,9 @@ function NewSumpDialogShown({ bridge, open, onClose, onAdded, joining }: NewSump
               value={shown.key}
               onFocus={(e) => e.currentTarget.select()}
             />
-            <Button
-              id="gw-btn-copy-key"
-              onClick={() => void navigator.clipboard?.writeText(shown.key)}
-            >
-              Copy
-            </Button>
+            <CopyButton id="gw-btn-copy-key" text={shown.key} />
           </div>
+          <p className="tdoc ssh-key-hint">{ACCESS_KEY_USE}</p>
           <div className="dlg-actions">
             <Button id="gw-btn-key-done" kind="primary" onClick={done}>
               Done
@@ -476,10 +486,22 @@ function NewSumpDialogShown({ bridge, open, onClose, onAdded, joining }: NewSump
             Use correlate-app's own key
           </label>
           {form.keyMode === "own" ? (
-            <div className="ctl" id="gw-own-key-row">
-              <input id="gw-own-key" type="text" readOnly value={ownKey} />
-              <Button onClick={() => void navigator.clipboard?.writeText(ownKey)}>Copy</Button>
-            </div>
+            <>
+              <div className="ctl" id="gw-own-key-row">
+                <input
+                  id="gw-own-key"
+                  type="text"
+                  readOnly
+                  aria-label="correlate-app's public key"
+                  aria-describedby="gw-own-key-use"
+                  value={ownKey}
+                />
+                <CopyButton id="gw-btn-copy-own-key" text={ownKey} disabled={!hasOwnKey} />
+              </div>
+              <p id="gw-own-key-use" className="tdoc ssh-key-hint">
+                {OWN_KEY_USE}
+              </p>
+            </>
           ) : null}
           <label className="radio-row">
             <input
@@ -680,5 +702,5 @@ function NewSumpDialogShown({ bridge, open, onClose, onAdded, joining }: NewSump
 export const NewSumpDialog = floating("NewSumpDialog", NewSumpDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
-  size: { width: 640, height: 880 },
+  size: { width: 640, height: 940 },
 });

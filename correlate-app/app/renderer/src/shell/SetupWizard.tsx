@@ -15,7 +15,7 @@
  * asked for here and given to the run only.
  */
 import { type FormEvent, useEffect, useState } from "react";
-import { Button, Dialog } from "../components/index.js";
+import { Button, CopyButton, Dialog } from "../components/index.js";
 import { floating } from "../floating/floating.js";
 import type {
   ImageChoice,
@@ -29,6 +29,7 @@ import type {
   TemplateFollowed,
   TemplateStream,
 } from "./bridge.js";
+import { ACCESS_KEY_USE } from "./NewSumpDialog.js";
 import { useVaultGate } from "./VaultDialog.js";
 
 /** The wizard's pages, in order. */
@@ -828,7 +829,8 @@ function SetupWizardShown({ bridge, open, onClose, from, say }: SetupWizardProps
           {shownKey ? (
             <div id="setup-access-shown" role="alert">
               The private Sump's access key, shown this once: <code>{shownKey}</code>{" "}
-              <Button onClick={() => void navigator.clipboard?.writeText(shownKey)}>Copy</Button>
+              <CopyButton id="setup-copy-access" text={shownKey} />
+              <p className="tdoc ssh-key-hint">{ACCESS_KEY_USE}</p>
             </div>
           ) : null}
         </div>

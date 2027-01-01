@@ -333,6 +333,18 @@ describe("Phase 3: a Sump's streams and events (REQ-000069, br-PROJ-000008-sJpO9
     expect(new Workspace(openStore()).view().panels[0]?.sumps[0]?.streams).toHaveLength(2);
   });
 
+  it("TEST-000440-sJpO9KMY: calls the Sump's own-host stream after the Sump, a rename included", () => {
+    const { ws } = setup();
+    const self = { id: "self", name: "This Sump's host" };
+    ws.applyLists("s1", { streams: [self, { id: "str-api", name: "api" }], events: [] });
+    const names = () => sumpOf(ws)?.streams.map((n) => n.name);
+    expect(names()).toEqual(["deploy@s1 Sources", "api"]);
+    ws.relabelSump("s1", "edge");
+    expect(names()).toEqual(["edge Sources", "api"]);
+    expect(ws.sumpName("s1")).toBe("edge");
+    expect(ws.sumpName("nope")).toBeUndefined();
+  });
+
   it("shows disabled, never deletes, what the Sump no longer has; back once it answers with it", () => {
     const { ws } = setup();
     ws.applyLists("s1", lists(["api", "db"], ["slow"]));

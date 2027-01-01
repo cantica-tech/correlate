@@ -2308,7 +2308,8 @@ export function ProjectsArea({
             [
               {
                 label: "Use Data Stream",
-                title: "Show this data stream in the live view",
+                title:
+                  "Show this data stream's charts and logs in the project's tab, in place of the one shown now; what is collected does not change",
                 onSelect: () => node("use-stream", { sump: sump.id, stream: item.id }),
               },
               {

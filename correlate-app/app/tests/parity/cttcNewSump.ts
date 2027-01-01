@@ -7,7 +7,9 @@
  * current key), and its image choices' wording; and the app's Log Sump
  * choice first, shared by default (REQ-000121-sJpO9KMY), drawn as cttc draws
  * its key and image choices, with its Keep on this host check
- * (br-SUMP-000016-sJpO9KMY).
+ * (br-SUMP-000016-sJpO9KMY). Under the own key, what it is and how to use it,
+ * in cttc's hint for a key (`.ssh-key-hint`): cttc explained it nowhere, and
+ * the user did not know what to do with it (REQ-000142-sJpO9KMY).
  */
 
 /** The app's own public key the parity pages show. */
@@ -46,6 +48,7 @@ export function cttcNewSumpDialog(): string {
           <input id="gw-own-key" type="text" readonly value="${OWN_KEY}" />
           <button type="button">Copy</button>
         </div>
+        <p class="tdoc ssh-key-hint">What it is: this app's public SSH key, which is not a secret; its private half stays on this computer. How to use it: before you connect, copy it and add it as a line of its own to ~/.ssh/authorized_keys on the remote host, in the home folder of the SSH username above. The host then lets the app in without a password.</p>
         <label class="radio-row"><input type="radio" name="gw-key-mode" value="path" /> Use a key file already on this machine</label>
         <div id="gw-key-path-row" class="ctl">
           <input id="gw-key-path" type="text" readonly placeholder="No file selected" />

@@ -175,7 +175,7 @@ describe("TEST-000324-sJpO9KMY: sub-Sumps in the panels, monitored through their
         via: "via web1 (sub-Sump)",
         viaSilent: { dataUntil: 1_234 },
       },
-      { id: "self", name: "self" },
+      { id: "self", name: "u@gw Sources" },
     ]);
     expect(sumps(ws).find((s) => s.id === "web1")).toMatchObject({
       live: "unreachable",

@@ -110,7 +110,7 @@ describe("REQ-000137-sJpO9KMY: a Sump the other app set up", () => {
       elsewhere: true,
       live: null,
       remote: REMOTE,
-      streams: [{ id: "self", name: "self" }],
+      streams: [{ id: "self", name: "ops@cat-d Sources" }],
     });
     expect(ws.panelSumps()).toEqual([]);
     expect(ws.importedSump("cat-d")?.sump.id).toBe("cat-d");
