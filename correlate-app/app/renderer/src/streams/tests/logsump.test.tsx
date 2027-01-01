@@ -3,11 +3,10 @@
  * REQ-000057-sJpO9KMY): its hosts asked through the Sump, the stream added with
  * its kind, the key sent to the Sump only; a Sump without the plugin said plainly.
  */
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { ShellBridge, SumpRequester } from "../../shell/bridge.js";
+import type { SumpRequester } from "../../shell/bridge.js";
+import { logSumpMessage } from "../AddSourceDialog.js";
 import { addLogSumpStream, logSumpHosts } from "../api.js";
-import { logSumpMessage, NEW_LOGSUMP, StreamsDialog } from "../StreamsDialog.js";
 
 function requester(reply: unknown) {
   const sent: unknown[] = [];
@@ -53,14 +52,10 @@ describe("br-STREAM-000012-sJpO9KMY: a log-sump stream from the app", () => {
     ]);
   });
 
-  it("offers it beside New, over SSH, and says a Sump without the plugin plainly", () => {
+  it("says a Sump without the plugin plainly", () => {
     expect(logSumpMessage("Not Found")).toBe("This Sump has no log-sump plugin");
     expect(logSumpMessage("log-sump at x refused the API key")).toBe(
       "log-sump at x refused the API key",
     );
-    const out = renderToStaticMarkup(
-      <StreamsDialog bridge={{ sump: {} } as ShellBridge} mode={null} onClose={() => {}} />,
-    );
-    expect(out).toContain(`<option value="${NEW_LOGSUMP}">New, from a log-sump…</option>`);
   });
 });

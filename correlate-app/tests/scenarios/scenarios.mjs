@@ -18,7 +18,7 @@
  *   runner installs from the .tar.gz and fails the scenario if the app ran
  *   `docker` at all (a spy on its PATH);
  * - `firstStartSump: true` (with `refuseDocker`): the first start's project
- *   name and New Log Sump… are kept: the runner names the project, the
+ *   name and Add Log Sump… are kept: the runner names the project, the
  *   scenario fills the dialog in (FR-000384-sJpO9KMY); the others cancel
  *   the name;
  * - `oldImage: true`: its Sump is installed from build/'s old image, which
@@ -1279,7 +1279,7 @@ export const scenarios = [
 	{
 		id: "N06",
 		title:
-			"Docker refused at the first start, no Sump: a project named, then New Log Sump… opens; filled in, it installs from the .tar.gz into that project; followed line by line",
+			"Docker refused at the first start, no Sump: a project named, then Add Log Sump… opens; filled in, it installs from the .tar.gz into that project; followed line by line",
 		sump: "vm",
 		refuseDocker: true,
 		firstStartSump: true,
@@ -1292,7 +1292,7 @@ export const scenarios = [
 			rmGzImage(env);
 		},
 		async run(t) {
-			t.check(t.ctx.firstStartSump, "the first start did not open New Log Sump…");
+			t.check(t.ctx.firstStartSump, "the first start did not open Add Log Sump…");
 			if (!t.ctx.firstStartSump) return;
 			await t.ctx.shot("1-first-start-sump");
 			const row = await A.newLogSump(t.ctx, {
@@ -1568,7 +1568,7 @@ export const scenarios = [
 	{
 		id: "K01",
 		title:
-			"A kept Sump: Delete only takes it out (it keeps running), Add to brings it back, Remove from Host… uninstalls it",
+			"A kept Sump: Remove takes it out first (it keeps running), Add to brings it back, then Remove uninstalls it",
 		sump: "vm",
 		// This tree's Sump, from the .tar.gz the suite builds from server/.
 		noDocker: true,
@@ -1592,15 +1592,15 @@ export const scenarios = [
 			const items = await A.menuItems(ctx, row.locator("> .pn-row").first());
 			const item = (label) => items.find((i) => i.label === label);
 			t.say(`its menu: ${items.map((i) => `${i.label}${i.disabled ? " (off)" : ""}`).join(", ")}`);
-			t.check(item("Don't Keep on Host") !== undefined, "no Don't Keep on Host");
-			t.check(item("Remove from Host…")?.disabled === false, "Remove from Host… is not offered");
-			t.check(
-				/kept on its host by you/.test(item("Delete Log Sump…")?.title ?? ""),
-				`Delete Log Sump… says ${item("Delete Log Sump…")?.title}`,
-			);
-			// Delete: it only leaves the project, and keeps running on its host.
+			t.check(item("Remove Log Sump…")?.disabled === false, "Remove Log Sump… is not offered");
+			await A.rowMenu(ctx, row.locator("> .pn-row").first(), "Sump Settings…");
+			const keep = ctx.main.locator("#us-keep");
+			await keep.waitFor({ state: "visible" });
+			t.check((await keep.textContent()) === "Don't Keep on Host", "no Don't Keep on Host");
+			await A.dismissDialogs(ctx);
+			// The way chosen on opening: it only leaves the project, and keeps running on its host.
 			const container = vmSumpContainer();
-			await A.rowMenu(ctx, row.locator("> .pn-row").first(), "Delete Log Sump…");
+			await A.rowMenu(ctx, row.locator("> .pn-row").first(), "Remove Log Sump…");
 			const confirm = ctx.main.locator("#dlg-confirm-delete");
 			await confirm.waitFor({ state: "visible" });
 			const said = (await confirm.textContent()) ?? "";
@@ -1609,23 +1609,24 @@ export const scenarios = [
 			await confirm.locator("button").last().click();
 			await row.waitFor({ state: "detached", timeout: 60_000 });
 			await A.pause(5_000);
-			t.say(`after Delete: the VM's Sump container ${vmSumpContainer() || "(none)"}`);
+			t.say(`after taking it out: the VM's Sump container ${vmSumpContainer() || "(none)"}`);
 			t.check(vmSumpContainer() === container && container !== "", "its container is gone or changed");
 			const after = await A.sumpSummary(ctx);
 			t.check(after.kept === true, "it no longer answers as kept");
-			// Add to the project again, from the status bar, then Remove from Host….
+			// Add to the project again, from the status bar, then uninstall it.
 			await A.pillMenu(ctx, `Add to ${project}`);
 			row = ctx.panel.locator('[role="treeitem"][aria-label*="127.0.0.1"]').first();
 			await row.waitFor({ timeout: 30_000 });
 			t.say("added back to the project from the status bar");
-			await A.rowMenu(ctx, row.locator("> .pn-row").first(), "Remove from Host…");
+			await A.rowMenu(ctx, row.locator("> .pn-row").first(), "Remove Log Sump…");
 			await confirm.waitFor({ state: "visible" });
+			await confirm.locator('input[name="remove-way"]').last().check();
 			const removing = (await confirm.textContent()) ?? "";
-			t.check(/Remove \S*127\.0\.0\.1 from Its Host\?/.test(removing), `the confirmation says: ${removing}`);
+			t.check(/Remove \S*127\.0\.0\.1 \?/.test(removing), `the confirmation says: ${removing}`);
 			t.check(/is uninstalled from its host/.test(removing), "the confirmation does not say it is uninstalled");
 			await confirm.locator("button").last().click();
 			await row.waitFor({ state: "detached", timeout: 10 * 60_000 });
-			t.say(`after Remove from Host…: the VM's Sump container ${vmSumpContainer() || "(none)"}`);
+			t.say(`after uninstalling it: the VM's Sump container ${vmSumpContainer() || "(none)"}`);
 			t.check(vmSumpContainer() === "", "its container still runs");
 			t.check(inVm("test -d ~/.correlate-sump && echo there || echo gone") === "gone", "its folder is still there");
 		},

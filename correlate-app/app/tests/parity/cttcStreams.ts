@@ -36,7 +36,7 @@ export function cttcStreamsDialog(): string {
     <h2 id="dlg-set-title">Choose Containers</h2>
     <fieldset class="dlg-section" id="set-source-box">
       <legend>${svg("set-source", "legend-icon")}Set source</legend>
-      <label class="ctl block">Data source <select id="stream-select">${options}<option value="">New, over SSH…</option><option value="new:logsump">New, from a log-sump…</option></select></label>
+      <label class="ctl block">Data source <select id="stream-select">${options}</select></label>
       <div class="ctl fetch-row">
         <button id="btn-ps-refresh" class="btn-fetch" title="Lists the containers and services running there now">${svg("fetch", "btn-fetch-icon")}<span id="btn-ps-refresh-label">Fetch Sources</span></button>
       </div>
@@ -46,7 +46,7 @@ export function cttcStreamsDialog(): string {
     <p class="dlg-intro muted">Logs and CPU/MEM/NET telemetry are collected for what you tick, by the Sump, even while this app is closed.</p>
     <fieldset class="dlg-section">
       <legend>${svg("history", "legend-icon")}Logs</legend>
-      <p class="dlg-section-help muted">Followed per container — tick the ones you want; what you untick stops.</p>
+      <p class="dlg-section-help muted">Collected per container — tick the ones you want; what you untick stops.</p>
       <div id="docker-targets"><div class="group" title="Click to select/deselect all of this group">Containers (docker logs)</div>${rows}${gone}</div>
     </fieldset>
     <div class="dlg-actions">

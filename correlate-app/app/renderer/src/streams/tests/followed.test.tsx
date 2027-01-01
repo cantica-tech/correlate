@@ -91,9 +91,7 @@ describe("TEST-000336-sJpO9KMY: a sub-Sump's followed set is changed through its
         picker: { lastStream: async () => VIA.id, setLastStream: vi.fn(async () => {}) },
         status: { add: status },
       } as unknown as ShellBridge;
-      await act(async () =>
-        root.render(<StreamsDialog bridge={bridge} mode="edit" onClose={() => {}} />),
-      );
+      await act(async () => root.render(<StreamsDialog bridge={bridge} open onClose={() => {}} />));
       await act(async () => {});
       const db = host.querySelector<HTMLInputElement>('input[value="db"]');
       expect(db?.checked).toBe(false);

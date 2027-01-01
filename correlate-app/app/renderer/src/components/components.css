@@ -487,8 +487,3 @@ dialog h2 {
   width: 14px;
   height: 14px;
 }
-/* ours: the log-sump form's Fetch Hosts is a step of its own, set apart from
-   Fetch Sources beside it (REQ-000143-sJpO9KMY). */
-#logsump-hosts-row {
-  margin-right: 24px;
-}

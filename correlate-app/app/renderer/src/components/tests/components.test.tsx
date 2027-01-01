@@ -166,13 +166,11 @@ describe("br-STYLE-000001-sJpO9KMY: components.css is cttc's", () => {
 
   it("lists every block of ours with its reason", () => {
     const own = blocks.filter((b) => !b.from).map((b) => b.head);
-    expect(own).toHaveLength(4);
+    expect(own).toHaveLength(3);
     expect(own[0]).toMatch(/ours: cttc placed a head's controls by panel id/);
     // REQ-000134-sJpO9KMY: the floating dialog's window and its owner's shade.
     expect(own[1]).toMatch(/ours: in VS Code a dialog floats in a window of its own/);
     // BUG-000123-sJpO9KMY: a dialog in a window narrower than cttc's.
     expect(own[2]).toMatch(/ours: a dialog is never wider than its window/);
-    // REQ-000143-sJpO9KMY: the log-sump form's two fetch buttons, apart.
-    expect(own[3]).toMatch(/ours: the log-sump form's Fetch Hosts is a step of its own/);
   });
 });

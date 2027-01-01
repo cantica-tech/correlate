@@ -67,7 +67,11 @@ const NOT_LABELS = new Set([
   "↓",
   "☰",
   "A host stops answering",
-  "Fetch Sources fails",
+  "Test Connection or Fetch Sources fails",
+  "Where the containers are",
+  "Connecting to it",
+  "What to collect",
+  "A host with no containers that you did not add",
 ]);
 
 describe("TEST-000438-sJpO9KMY: the guides of a project's tab, events and Preferences", () => {

@@ -23,4 +23,4 @@ const bridge = {
 } as unknown as ShellBridge;
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<StreamsDialog bridge={bridge} mode="edit" onClose={() => {}} />);
+if (root) createRoot(root).render(<StreamsDialog bridge={bridge} open onClose={() => {}} />);

@@ -24,6 +24,7 @@ import { ReconnectDialog } from "../../../renderer/src/shell/projects/ReconnectD
 import { SetupWizard } from "../../../renderer/src/shell/SetupWizard.js";
 import { UpdateDialog } from "../../../renderer/src/shell/UpdateDialog.js";
 import { VaultDialog } from "../../../renderer/src/shell/VaultDialog.js";
+import { AddSourceDialog } from "../../../renderer/src/streams/AddSourceDialog.js";
 import { RemoveDialog } from "../../../renderer/src/streams/RemoveDialog.js";
 import { StreamsDialog } from "../../../renderer/src/streams/StreamsDialog.js";
 import { OWN_KEY } from "../cttcNewSump.js";
@@ -97,8 +98,8 @@ const FLOATING: Record<string, () => ReactElement> = {
     />
   ),
   "remove-stream": () => <RemoveDialog bridge={full} open onClose={none} />,
-  "new-stream": () => <StreamsDialog bridge={full} mode="new" onClose={none} />,
-  "edit-stream": () => <StreamsDialog bridge={full} mode="edit" onClose={none} />,
+  "new-stream": () => <AddSourceDialog bridge={full} open onClose={none} />,
+  "edit-stream": () => <StreamsDialog bridge={full} open onClose={none} />,
   "export-metrics": () => <ExportMetricsDialog open onExport={async () => true} onClose={none} />,
   events: () => (
     <EventListDialog

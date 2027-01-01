@@ -32,6 +32,7 @@ import { bandsAt, type Recorded, recordedOf } from "../recording/bands.js";
 import { RecoveryDialog } from "../recording/RecoveryDialog.js";
 import { Transport } from "../recording/Transport.js";
 import { StatusBar } from "../statusbar/StatusBar.js";
+import { AddSourceDialog } from "../streams/AddSourceDialog.js";
 import { listStreams, pauseStream, setFollowed } from "../streams/api.js";
 import { PromoteDialog } from "../streams/PromoteDialog.js";
 import { RemoveDialog } from "../streams/RemoveDialog.js";
@@ -1141,11 +1142,19 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
       </div>
       <StreamsDialog
         bridge={bridge}
-        mode={streams}
+        open={streams === "edit"}
         stream={streamsOn}
         onClose={() => {
           setStreams(null);
           setStreamsOn(null);
+          streamsChanged();
+        }}
+      />
+      <AddSourceDialog
+        bridge={bridge}
+        open={streams === "new"}
+        onClose={() => {
+          setStreams(null);
           streamsChanged();
         }}
       />

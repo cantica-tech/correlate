@@ -38,7 +38,7 @@ const ROOM: Record<string, number> = {
   promote: 45,
   templates: 60,
   "new-sump": 45,
-  "new-stream": 110,
+  "new-stream": 130,
   "edit-stream": 110,
   events: 130,
   setup: 290,

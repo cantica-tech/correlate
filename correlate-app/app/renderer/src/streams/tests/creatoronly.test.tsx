@@ -11,9 +11,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AbandonProvider } from "../../recording/Abandon.js";
 import type { ShellBridge, SumpRequester } from "../../shell/bridge.js";
+import { AddSourceDialog } from "../AddSourceDialog.js";
 import { streamRows } from "../active.js";
 import { addStream, type Stream } from "../api.js";
-import { LOG_SUMP_USE, NEW_LOGSUMP, StreamsDialog } from "../StreamsDialog.js";
+import { StreamsDialog } from "../StreamsDialog.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
@@ -58,31 +59,6 @@ function setup(streams: Stream[], last: string | null) {
   return { bridge, sent };
 }
 
-describe("TEST-000441-sJpO9KMY: the log-sump form says what it connects to and its steps", () => {
-  it("only once New, from a log-sump… is chosen", async () => {
-    const host = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(host);
-    const { bridge } = setup([MINE], null);
-    await act(async () =>
-      root.render(
-        <AbandonProvider bridge={bridge}>
-          <StreamsDialog bridge={bridge} mode="new" onClose={() => {}} />
-        </AbandonProvider>,
-      ),
-    );
-    expect(host.querySelector("#logsump-use")).toBeNull();
-    const select = host.querySelector("#stream-select") as HTMLSelectElement;
-    await act(async () => {
-      select.value = NEW_LOGSUMP;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(host.querySelector("#logsump-use")?.textContent).toBe(LOG_SUMP_USE);
-    expect(host.querySelectorAll("#logsump-steps li")).toHaveLength(3);
-    act(() => root.unmount());
-    host.remove();
-  });
-});
-
 describe("TEST-000372-sJpO9KMY: no Private switch, a stream being its creator's", () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -101,7 +77,11 @@ describe("TEST-000372-sJpO9KMY: no Private switch, a stream being its creator's"
     await act(async () =>
       root.render(
         <AbandonProvider bridge={bridge}>
-          <StreamsDialog bridge={bridge} mode={mode} stream={stream} onClose={() => {}} />
+          {mode === "edit" ? (
+            <StreamsDialog bridge={bridge} open stream={stream} onClose={() => {}} />
+          ) : (
+            <AddSourceDialog bridge={bridge} open onClose={() => {}} />
+          )}
         </AbandonProvider>,
       ),
     );

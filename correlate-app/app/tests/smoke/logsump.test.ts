@@ -11,7 +11,7 @@
  * network. Then:
  *
  * - the real app adds log-sump's Docker host as a stream through the Streams
- *   dialog ("New, from a log-sump…": URL, key, host, Fetch Sources) and follows
+ *   dialog (On a log-sump server: URL, key, host) and follows
  *   the container (br-STREAM-000012); it is added Private, and the dialog
  *   then says who added it, as the Sump does (br-STREAM-000009,
  *   TEST-000361-sJpO9KMY);
@@ -356,31 +356,29 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
           const menu = await main.locator("#ctxmenu").textContent();
           throw new Error(`${error.message}\n${JSON.stringify(rows)}\n${menu}`);
         });
-      const dialog = main.locator("#dlg-set");
+      const dialog = main.locator("#dlg-add-source");
       await dialog.waitFor();
       // br-STREAM-000012: URL and key, the hosts the key may read, one chosen.
-      await main.locator("#stream-select").selectOption("new:logsump");
-      await main.locator("#logsump-url").fill(LOGSUMP_URL);
-      await main.locator("#logsump-key").fill(API_KEY);
-      await main.locator("#btn-logsump-hosts").click();
-      const hostChoice = main.locator(`#logsump-host option[value="${DOCKER_HOST}"]`);
+      await dialog.locator('input[name="as-kind"][value="logsump"]').check();
+      await main.locator("#as-url").fill(LOGSUMP_URL);
+      await main.locator("#as-next").click();
+      await main.locator("#as-api-key").fill(API_KEY);
+      await main.locator("#as-hosts").click();
+      const hostChoice = main.locator(`#as-docker-host option[value="${DOCKER_HOST}"]`);
       await hostChoice.waitFor({ state: "attached", timeout: 60_000 }).catch(async (error) => {
-        const said = await main.locator("#docker-error").textContent();
+        const said = await main.locator("#as-error").textContent();
         throw new Error(`${(error as Error).message}\n${said}\n${await sumpLog()}`);
       });
-      await main.locator("#logsump-host").selectOption(DOCKER_HOST);
+      await main.locator("#as-docker-host").selectOption(DOCKER_HOST);
       // REQ-000120: a stream is its creator's alone, so no Private switch.
       expect(await main.locator("#stream-private").count()).toBe(0);
-      await main.locator("#btn-ps-refresh").click();
-      // Added: the stream is chosen and its container listed, to follow.
+      await main.locator("#as-next").click();
+      // Reached: its container is listed, to collect.
       const box = main.locator(`#docker-targets input[type="checkbox"][value="${TARGET}"]`);
       await box.waitFor({ timeout: 60_000 }).catch(async (error) => {
-        const said = await main.locator("#docker-error").textContent();
+        const said = await main.locator("#as-error").textContent();
         throw new Error(`${(error as Error).message}\n${said}\n${await sumpLog()}`);
       });
-      expect(await main.locator("#stream-select").inputValue()).toBe(stream);
-      // The key is kept by the Sump; the dialog forgets it.
-      expect(await main.locator("#logsump-key").count()).toBe(0);
       // The added stream as the Sump tells it: added by this user, who may
       // change it (REQ-000120).
       const listed = await handleSumpRequest(
@@ -392,7 +390,7 @@ describe.runIf(process.env.SUMP_SMOKE === "1")("a log-sump stream against a real
         (listed as { value: { streams: Stream[] } }).value.streams.find((x) => x.id === stream),
       ).toMatchObject({ created_by: "smoke", may_change: true });
       await box.check();
-      await main.locator("#dlg-ok").click();
+      await main.locator("#as-next").click();
       await dialog.waitFor({ state: "hidden", timeout: 30_000 });
     } finally {
       await app.close();

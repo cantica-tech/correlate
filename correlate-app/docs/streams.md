@@ -36,44 +36,49 @@ Right-click a container for its own menu:
 
 A Swarm service has **Copy Name** and **Stop Collecting** only.
 
-## Add a host over SSH
+## Add a data source
 
-1. Choose **Add Data Source…** on the menu of the Sump, or of its **Data
-   Sources**, in the sidebar.
-1. Type the **SSH target**, as `user@host`, and the port if it is not 22. The
-   user must be able to use Docker there.
-1. **Copy** the Sump's key and add it as a line to that user's
-   `~/.ssh/authorized_keys` on the host. The Sump connects with this key, not
-   with yours.
-1. Press **Fetch Sources**. The containers and services running there are
-   listed.
-1. Tick the ones to collect, then press **Collect Selected**.
+Choose **Add Data Source…** on the menu of the Sump, or of its **Data
+Sources**, in the sidebar. It asks three things, and checks each before the
+next. **Cancel** leaves nothing behind, until you press the last button.
 
-## Add a host from a log-sump
+1. **Where the containers are**: on another Docker host, given as `user@host`
+   and its SSH port, or on a log-sump server (see below).
+1. **Connecting to it**: copy the command shown and run it once on the host, as
+   that user. It adds the Sump's public key to `~/.ssh/authorized_keys`; the
+   Sump connects with its own key, not with yours. **Test Connection** says
+   which part fails, if one does: the address, the key or Docker. That user
+   must be able to use Docker there.
+1. **What to collect**: tick the containers and services. **Find a container**
+   shortens a long list; what you ticked stays ticked. Then choose how.
+   **Directly over SSH** installs nothing on the host. **With a sub-Sump**
+   installs a second Sump there, which keeps collecting while the two are
+   disconnected; the form lists what it installs first.
+
+The new host opens in the sidebar. Your tab keeps showing what it showed:
+choose **Show in Tab** on the host's menu to see it.
+
+### From a log-sump server
 
 log-sump is a separate server program that collects logs and telemetry from
 Docker hosts. Despite the name, it is not one of correlate's Log Sumps, and
 this form does not connect to those. To see what another Log Sump collects,
 add that Sump to your project with **Add Log Sump…**. If you do not run a
-log-sump server, you do not need this form.
+log-sump server, choose the other answer.
 
-1. In **Add Data Source…**, choose **New, from a log-sump…** as the data
-   source.
-1. Type the log-sump's URL: the machine its server runs on and its port, 8080
-   unless its configuration changes it, such as `http://logs-1:8080`. The
-   Sump opens this address from its own container, so `localhost` does not
-   work, even for a log-sump on the Sump's host. Add an API key given by
-   whoever runs that server, then press **Fetch Hosts**. The Sump
-   keeps the key and never shows it again.
-1. Choose the Docker host, press **Fetch Sources**, tick what to collect,
-   then press **Collect Selected**.
+1. Choose **On a log-sump server** and type its URL: the machine its server
+   runs on and its port, 8080 unless its configuration changes it, such as
+   `http://logs-1:8080`. The Sump opens this address from its own container, so
+   `localhost` does not work, even for a log-sump on the Sump's host.
+1. Type an API key given by whoever runs that server, press **List Its Hosts**
+   and choose the Docker host. The Sump keeps the key and never shows it again.
+1. Tick what to collect, as above.
 
 ## Change what is collected
 
 **Choose Containers…**, on the host's menu in the sidebar, opens the same
 list. **Collect Selected** collects exactly what is ticked; what you untick
-stops being collected. Click a group's title to tick all of it
-or none.
+stops being collected. Click a group's title to tick all of it or none.
 
 A collected container that is gone shows 🚫 and "no longer available". Pressing
 **Collect Selected** drops it from the list.
@@ -119,10 +124,12 @@ has any, and its menu gains the sub-Sump's items:
 
 ## If something goes wrong
 
-- **Fetch Sources fails**: the message says why. Check that the Sump's key is
-  in `~/.ssh/authorized_keys`, that the user and port are right, and that this
-  user can run `docker ps` on the host.
+- **Test Connection or Fetch Sources fails**: the message says why. Check that
+  the Sump's key is in `~/.ssh/authorized_keys`, that the user and port are
+  right, and that this user can run `docker ps` on the host.
 - **A host stops answering**: the Sump tries again by itself, waiting longer
   each time, up to 5 minutes. There is nothing to press.
 - **"This Sump has no log-sump plugin"**: the Sump cannot read a log-sump.
-  Use SSH for that host.
+  Add that host over SSH instead.
+- **A host with no containers that you did not add**: correlate stopped while
+  Add Data Source… was open. Remove it with **Remove Data Source…**.

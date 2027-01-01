@@ -1632,11 +1632,6 @@ body.sample-armed .strip {
   height: 14px;
 }
 
-/* components/components.css: ours: the log-sump form's Fetch Hosts is a step of its own, set apart from */
-#logsump-hosts-row {
-  margin-right: 24px;
-}
-
 /* charts/charts.css: cttc style.css:1177-1178 */
 #charts {
   position: relative;

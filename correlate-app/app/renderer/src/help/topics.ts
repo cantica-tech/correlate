@@ -27,9 +27,14 @@ export type ConfirmTopic = "project" | "upgrade" | "event" | "access-key" | "sub
 /** Every dialog's help, by the dialog's `id`. */
 export const TOPICS: Readonly<Record<string, HelpTopic>> = {
   "dlg-set": t(
-    "Adds a host for this Sump to collect from, or changes what it collects there. Choose the host, list what runs on it, then tick the containers to collect.",
+    "Changes what this Sump collects on a host. Tick the containers and services to collect; what you untick stops, and its records stay.",
     "streams.md",
-    "add-a-host-over-ssh",
+    "change-what-is-collected",
+  ),
+  "dlg-add-source": t(
+    "Adds a host for this Sump to collect from, in three steps: where its containers are, connecting to it, then what to collect there. Cancel leaves nothing behind.",
+    "streams.md",
+    "add-a-data-source",
   ),
   "dlg-remove-daemon": t(
     "Stops collecting from a host and forgets how to reach it. The records already collected stay. To stop for a while only, pause it instead.",

@@ -86,7 +86,7 @@ no record arrives afterwards.
 | N03 | No Docker here: an SSH stream to the Sump's host; follow, remove it |
 | N04 | Docker here, refused at the first start: install from `.tar.gz`, follow |
 | N05 | Docker here, refused: an image the host cannot pull is not copied |
-| N06 | Refused at the first start: a project named, then New Log Sump… |
+| N06 | Refused at the first start: a project named, then Add Log Sump… |
 | L01 | The Sump's own log over SSH: every line once, on after a restart |
 | L02 | No Docker here: a `.tar.gz` Sump, its own log followed over SSH |
 | U01 | Upgrade… an older Sump: the app's image, records and following kept |
@@ -105,7 +105,7 @@ no record arrives afterwards.
 | E09 | Match all: a ZeroDivisionError fires only while the CPU is busy |
 | E10 | An event fires on its own containers only; its snapshot holds them |
 | E11 | A Sump restart while an around recording runs: it still completes |
-| K01 | A kept Sump: Delete only detaches it; Remove from Host… removes it |
+| K01 | A kept Sump: Remove takes it out first, then uninstalls it |
 
 ### Events (group E)
 
@@ -142,7 +142,7 @@ scenario fails if the app ran `docker` even once, uninstall included. Every
 other scenario answers the question "Use Docker When Installed".
 
 After that answer, with no Sump known, the app asks a new project's name and
-then opens New Log Sump… in it (REQ-000125). N06 names the project and fills
+then opens Add Log Sump… in it (REQ-000125). N06 names the project and fills
 the dialog in; N04 and N05 cancel the name and go on as before.
 
 The image file is `--image-gz FILE`. When left out, the suite makes it

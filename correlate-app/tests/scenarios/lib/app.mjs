@@ -206,14 +206,14 @@ export async function launch(
     throw new Error("the first start did not ask whether Docker may be used");
   }
   // Refused with no Sump known, the first start names a project, then opens
-  // New Log Sump… in it (FR-000384): kept (`keepFirstStartSump`, the
+  // Add Log Sump… in it (FR-000384): kept (`keepFirstStartSump`, the
   // project's name) for the scenario that fills it in, cancelled otherwise.
   let firstStartSump = false;
   let firstPanel = null;
   if (refuseDocker) {
     const name = main.getByRole("textbox", { name: "New project name" });
     firstStartSump = await name.waitFor({ timeout: 10_000 }).then(() => true, () => false);
-    say(`first start: a project name ${firstStartSump ? "asked" : "NOT asked"} for New Log Sump…`);
+    say(`first start: a project name ${firstStartSump ? "asked" : "NOT asked"} for Add Log Sump…`);
     if (firstStartSump && keepFirstStartSump) {
       await name.fill(keepFirstStartSump);
       await main.keyboard.press("Enter");
@@ -221,7 +221,7 @@ export async function launch(
       firstPanel = main.locator(`section[aria-label^="Project ${keepFirstStartSump}"]`).first();
       const gateway = main.locator("#dlg-gateway-setup");
       firstStartSump = await gateway.waitFor({ state: "visible", timeout: 10_000 }).then(() => true, () => false);
-      say(`first start: project ${keepFirstStartSump} created; New Log Sump… ${firstStartSump ? "opened" : "NOT opened"}`);
+      say(`first start: project ${keepFirstStartSump} created; Add Log Sump… ${firstStartSump ? "opened" : "NOT opened"}`);
     } else if (firstStartSump) {
       await main.keyboard.press("Escape");
       await name.waitFor({ state: "detached" });
@@ -275,7 +275,7 @@ async function expand(ctx, item) {
 }
 
 /**
- * New Log Sump… on `user@host:port` with the key file; waits until it is
+ * Add Log Sump… on `user@host:port` with the key file; waits until it is
  * provisioned (or the dialog says why not). Returns its tree item. `image`,
  * if given, is the Server image's registry reference: an image the host
  * cannot pull is copied from this computer's Docker (a Sump built here).
@@ -286,7 +286,7 @@ export async function newLogSump(ctx, { host, user, port = 22, label = host, ima
   if (!opened) {
     const group = panel.locator('[role="treeitem"][aria-label^="Log Sumps"] > .pn-row').first();
     await group.waitFor({ timeout: 30_000 });
-    await menu(ctx, group, "New Log Sump…");
+    await menu(ctx, group, "Add Log Sump…");
   }
   await main.locator("#dlg-gateway-setup").waitFor({ state: "visible", timeout: 30_000 });
   await main.locator("#gw-ssh-host").fill(host);
@@ -362,9 +362,14 @@ export async function openStreams(ctx) {
   }
 }
 
-/** Status and error lines of the open streams dialog. */
+/** The error line of the open data source dialog, either of them. */
 async function dialogError(ctx) {
-  return ((await ctx.main.locator("#docker-error").textContent().catch(() => "")) ?? "").trim();
+  const said = await ctx.main
+    .locator("dialog[open] #docker-error, dialog[open] #as-error")
+    .first()
+    .textContent({ timeout: 2_000 })
+    .catch(() => "");
+  return (said ?? "").trim();
 }
 
 /** Wait until the open dialog lists targets, or says why not. */
@@ -372,7 +377,7 @@ async function waitTargets(ctx, timeoutMs = 90_000) {
   const { main } = ctx;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if ((await main.locator("#docker-targets input[type=checkbox]").count()) > 0) return;
+    if ((await main.locator("dialog[open] #docker-targets input[type=checkbox]").count()) > 0) return;
     const err = await dialogError(ctx);
     if (err) throw new Error(`the dialog says: ${err}`);
     await pause(1_000);
@@ -380,78 +385,117 @@ async function waitTargets(ctx, timeoutMs = 90_000) {
   throw new Error("no targets listed");
 }
 
+/** The ids of the Sump's data sources, as it lists them. */
+async function sourceIds(ctx) {
+  const reply = await ctx.main.evaluate(() =>
+    window.correlate?.sump.request({ method: "GET", path: "/streams" }),
+  );
+  if (!reply?.ok) throw new Error(`the Sump's data sources: ${JSON.stringify(reply).slice(0, 300)}`);
+  return reply.value.streams.map((s) => s.id);
+}
+
+/** Close Choose Containers…, when `openStreams` left it open, and open Add Data Source…. */
+async function openAddSource(ctx) {
+  const { main } = ctx;
+  if (await main.locator("#dlg-set").isVisible()) {
+    await main.locator("#dlg-cancel").click();
+    await main.locator("#dlg-set").waitFor({ state: "hidden" });
+  }
+  const group = ctx.panel.locator('[role="treeitem"][aria-label^="Data Sources"] > .pn-row').first();
+  await menu(ctx, group, "Add Data Source…");
+  await main.locator("#dlg-add-source").waitFor({ state: "visible" });
+}
+
+/** Go to the last step, which lists the containers; the new data source's id. */
+async function reachSource(ctx, before) {
+  await ctx.main.locator("#as-next").click();
+  await waitTargets(ctx);
+  const id = (await sourceIds(ctx)).find((s) => !before.includes(s));
+  if (!id) throw new Error("the Sump lists no new data source");
+  return id;
+}
+
 /**
- * In the open streams dialog, add a new SSH stream to `target` (user@host):
- * `authorize(keyline)` is given the Sump's public key to put in the host's
- * authorized_keys first. Returns the new stream's id; the dialog stays open.
+ * Add Data Source… on `target` (user@host) over SSH: `authorize(keyline)` is
+ * given the Sump's public key, from the command the dialog shows, to put in
+ * the host's authorized_keys. Returns its id; the dialog stays open at its
+ * last step, which `setFollowed` ends.
  */
 export async function addSshStream(ctx, { target, port = 22, authorize }) {
   const { main, say } = ctx;
-  await main.locator("#stream-select").selectOption("");
-  await main.locator("#stream-target").fill(target);
-  await main.locator("#stream-port").fill(String(port));
-  await main.waitForFunction(() => document.querySelector("#sump-public-key")?.value);
-  const keyline = await main.locator("#sump-public-key").inputValue();
+  const before = await sourceIds(ctx);
+  await openAddSource(ctx);
+  await main.locator("#as-target").fill(target);
+  await main.locator("#as-port").fill(String(port));
+  await main.locator("#as-next").click();
+  await main.waitForFunction(() => /ssh-\S+ \S+/.test(document.querySelector("#as-command")?.textContent ?? ""));
+  const command = (await main.locator("#as-command").textContent()) ?? "";
+  const keyline = /'(ssh-[^']+)'/.exec(command)?.[1];
+  if (!keyline) throw new Error(`no key in the command: ${command}`);
   say(`the Sump's key: ${keyline.slice(0, 40)}…`);
   await authorize(keyline);
-  await main.locator("#btn-ps-refresh").click();
-  await waitTargets(ctx);
-  const id = await main.locator("#stream-select").inputValue();
-  say(`SSH stream ${id} added`);
+  const id = await reachSource(ctx, before);
+  say(`SSH data source ${id} reached`);
   return id;
 }
 
 /**
- * In the open streams dialog, add the Docker host `hostId` of the log-sump
- * at `url` with `apiKey`. Returns the new stream's id; the dialog stays open.
+ * Add Data Source… on the Docker host `hostId` of the log-sump at `url` with
+ * `apiKey`. Returns its id; the dialog stays open at its last step, which
+ * `setFollowed` ends.
  */
 export async function addLogSumpStream(ctx, { url, apiKey, hostId }) {
   const { main, say } = ctx;
-  await main.locator("#stream-select").selectOption("new:logsump");
-  await main.locator("#logsump-url").fill(url);
-  await main.locator("#logsump-key").fill(apiKey);
-  await main.locator("#btn-logsump-hosts").click();
+  const before = await sourceIds(ctx);
+  await openAddSource(ctx);
+  await main.locator('input[name="as-kind"][value="logsump"]').check();
+  await main.locator("#as-url").fill(url);
+  await main.locator("#as-next").click();
+  await main.locator("#as-api-key").fill(apiKey);
+  await main.locator("#as-hosts").click();
   const deadline = Date.now() + 120_000;
-  while ((await main.locator("#logsump-host option").count()) === 0) {
+  while ((await main.locator("#as-docker-host option").count()) === 0) {
     const err = await dialogError(ctx);
-    if (err) throw new Error(`Fetch Hosts: ${err}`);
+    if (err) throw new Error(`List Its Hosts: ${err}`);
     if (Date.now() > deadline) throw new Error("the log-sump listed no Docker host");
     await pause(1_000);
   }
-  await main.locator("#logsump-host").selectOption(hostId);
-  await main.locator("#btn-ps-refresh").click();
-  await waitTargets(ctx);
-  const id = await main.locator("#stream-select").inputValue();
-  say(`log-sump stream ${id} added`);
+  await main.locator("#as-docker-host").selectOption(hostId);
+  const id = await reachSource(ctx, before);
+  say(`log-sump data source ${id} reached`);
   return id;
 }
 
 /**
- * In the open streams dialog, on stream `stream`, tick `follow` and untick
- * `unfollow` (container names), then OK. Retries the target list until every
- * name to follow is there.
+ * In the open data source dialog, on `stream`, tick `follow` and untick
+ * `unfollow` (container names), then end it: Add, when it is Add Data
+ * Source…, Collect Selected otherwise. Lists again until every name to
+ * collect is there.
  */
 export async function setFollowed(ctx, { stream, follow = [], unfollow = [] }) {
   const { main, say } = ctx;
-  if ((await main.locator("#stream-select").inputValue()) !== stream) {
+  const adding = await main.locator("#dlg-add-source").isVisible();
+  const dialog = main.locator(adding ? "#dlg-add-source" : "#dlg-set");
+  if (!adding && (await main.locator("#stream-select").inputValue()) !== stream) {
     await main.locator("#stream-select").selectOption(stream);
   }
   const deadline = Date.now() + 120_000;
   for (;;) {
-    await main.locator("#btn-ps-refresh").click();
+    if (!adding) await main.locator("#btn-ps-refresh").click();
     await pause(2_000);
-    const names = await main
+    const names = await dialog
       .locator("#docker-targets input[type=checkbox]")
       .evaluateAll((bs) => bs.map((b) => b.value));
     if (follow.every((n) => names.includes(n))) break;
-    if (Date.now() > deadline) throw new Error(`${follow.filter((n) => !names.includes(n))} never listed on ${stream} (${names})`);
+    if (adding || Date.now() > deadline)
+      throw new Error(`${follow.filter((n) => !names.includes(n))} never listed on ${stream} (${names})`);
     await pause(3_000);
   }
-  for (const n of follow) await main.locator(`#docker-targets input[type="checkbox"][value="${n}"]`).check();
-  for (const n of unfollow) await main.locator(`#docker-targets input[type="checkbox"][value="${n}"]`).uncheck();
-  await main.locator("#dlg-ok").click();
-  await main.locator("#dlg-set").waitFor({ state: "hidden", timeout: 60_000 }).catch(async () => {
-    throw new Error(`OK did not close the dialog: ${await dialogError(ctx)}`);
+  for (const n of follow) await dialog.locator(`#docker-targets input[type="checkbox"][value="${n}"]`).check();
+  for (const n of unfollow) await dialog.locator(`#docker-targets input[type="checkbox"][value="${n}"]`).uncheck();
+  await main.locator(adding ? "#as-next" : "#dlg-ok").click();
+  await dialog.waitFor({ state: "hidden", timeout: 60_000 }).catch(async () => {
+    throw new Error(`the dialog did not close: ${await dialogError(ctx)}`);
   });
   say(`on ${stream}: following ${follow.join(", ") || "-"}${unfollow.length ? `; unfollowed ${unfollow.join(", ")}` : ""}`);
 }
@@ -509,7 +553,7 @@ async function streamItem(ctx, label) {
 
 /**
  * Pause Collecting on the data source labeled `label` (the tree's name for it
- * since REQ-000127-sJpO9KMY; Close Data Streams in the status bar): collection stops.
+ * since REQ-000127-sJpO9KMY; Pause Collecting in the status bar too): collection stops.
  */
 export async function closeStream(ctx, label) {
   await menu(ctx, await streamItem(ctx, label), "Pause Collecting");
@@ -651,13 +695,15 @@ export async function upgradeFrom(ctx, sumpRow, file) {
   }
 }
 
-/** Delete Log Sump… on `sumpRow` and confirm; waits until it is gone. */
+/** Remove Log Sump… on `sumpRow`, uninstalling it (the last way offered); waits until it is gone. */
 export async function uninstall(ctx, sumpRow) {
   const { main } = ctx;
   await dismissDialogs(ctx);
-  await menu(ctx, sumpRow.locator("> .pn-row").first(), "Delete Log Sump…");
+  await menu(ctx, sumpRow.locator("> .pn-row").first(), "Remove Log Sump…");
   const confirm = main.locator("#dlg-confirm-delete");
   await confirm.waitFor({ state: "visible" });
+  const ways = confirm.locator('input[name="remove-way"]');
+  if ((await ways.count()) > 0) await ways.last().check();
   await confirm.locator("button").last().click();
   await sumpRow.waitFor({ state: "detached", timeout: 10 * 60_000 });
   ctx.say("Sump uninstalled");

@@ -89,7 +89,7 @@ describe("TEST-000350-sJpO9KMY: the data-stream picker asks to abandon only for 
     await act(async () =>
       root.render(
         <AbandonProvider bridge={bridge}>
-          <StreamsDialog bridge={bridge} mode="edit" onClose={() => {}} />
+          <StreamsDialog bridge={bridge} open onClose={() => {}} />
         </AbandonProvider>,
       ),
     );
@@ -108,7 +108,8 @@ describe("TEST-000350-sJpO9KMY: the data-stream picker asks to abandon only for 
     expect(asking()).toBeNull();
     expect(discard).not.toHaveBeenCalled();
     expect(puts).toEqual([`/streams/${encodeURIComponent(B.id)}/followed`]);
-    expect(setActive).toHaveBeenCalledWith(B.id);
+    // What the tab shows does not change (FR-000446-sJpO9KMY).
+    expect(setActive).not.toHaveBeenCalled();
   });
 
   it("TEST-000350-sJpO9KMY: applying the recording's own stream asks; Cancel applies nothing and keeps it", async () => {

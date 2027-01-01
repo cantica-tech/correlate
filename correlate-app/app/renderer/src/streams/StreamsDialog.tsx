@@ -1,79 +1,43 @@
 /**
- * The data-stream picker (REQ-000025-sJpO9KMY Requirement 4): cttc's Set
+ * Choose Containers… (REQ-000025-sJpO9KMY Requirement 4): cttc's Set
  * Sources dialog (`index.html:312-375`, `set-dialog.ts` at d8a444b), for
- * correlate-app's data sources. Pick a stream, or add one over SSH (the
- * Sump's public key shown, to add to the host's `authorized_keys`); Fetch
+ * the data sources the Sump has; Add Data Source… adds one
+ * (`AddSourceDialog.tsx`, REQ-000147-sJpO9KMY). Pick a source; Fetch
  * Sources lists what runs there; OK makes the Sump's followed set exactly
  * the checklist (br-STREAM-000002-sJpO9KMY), and the Sump collects it; a
  * stream with a sub-Sump through its parent's `PUT /children/{id}/followed`
  * (FR-000336-sJpO9KMY).
  */
 import { useEffect, useState } from "react";
-import { Button, CopyButton, Dialog } from "../components/index.js";
+import { Button, Dialog } from "../components/index.js";
 import { floating } from "../floating/floating.js";
 import { Icon } from "../icons/Icon.js";
 import { useConfirmAbandon } from "../recording/Abandon.js";
 import type { ShellBridge } from "../shell/bridge.js";
-import {
-  addLogSumpStream,
-  addStream,
-  type LogSumpHost,
-  listStreams,
-  logSumpHosts,
-  type Stream,
-  setFollowed,
-  streamTargets,
-  sumpPublicKey,
-  type Targets,
-} from "./api.js";
+import { listStreams, type Stream, setFollowed, streamTargets, type Targets } from "./api.js";
 import { followedFrom, initialChecked, TargetList } from "./TargetList.js";
-
-/** The choice that means "a new stream over SSH". */
-export const NEW_STREAM = "";
-/** The choice that means "a new stream from a log-sump" (REQ-000057-sJpO9KMY): no stream's id
- * starts `new:`. */
-export const NEW_LOGSUMP = "new:logsump";
-
-/** A refusal's words, a Sump without the log-sump plugin said plainly. */
-export function logSumpMessage(message: string): string {
-  return message === "Not Found" ? "This Sump has no log-sump plugin" : message;
-}
-
-/** What the log-sump form is for and how to fill it in, above it (REQ-000143-sJpO9KMY). */
-export const LOG_SUMP_USE =
-  "For a log-sump server: a separate program that already collects Docker hosts, not one of correlate's Log Sumps. Without one, choose New, over SSH… instead.";
 
 /** The dialog's props. */
 export interface StreamsDialogProps {
   bridge: ShellBridge;
-  /** Open, as Add Data Source… (a new stream first) or Choose Containers…. */
-  mode: "new" | "edit" | null;
-  /** Edit opens on this stream, as a stream node's menu asks (FR-000374-sJpO9KMY). */
+  open: boolean;
+  /** It opens on this data source, as a stream node's menu asks (FR-000374-sJpO9KMY). */
   stream?: string | null;
   onClose: () => void;
 }
 
 /** The picker. */
-function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProps) {
+function StreamsDialogShown({ bridge, open, stream, onClose }: StreamsDialogProps) {
   const confirmAbandon = useConfirmAbandon();
   const request = bridge.sump.request;
   const [streams, setStreams] = useState<Stream[]>([]);
-  const [chosen, setChosen] = useState(NEW_STREAM);
-  const [target, setTarget] = useState("");
-  const [port, setPort] = useState(22);
-  const [publicKey, setPublicKey] = useState("");
+  const [chosen, setChosen] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [targets, setTargets] = useState<Targets | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [sumpId, setSumpId] = useState<string | null>(null);
-  // A new log-sump stream (br-STREAM-000012-sJpO9KMY): its server, its key
-  // (sent to the Sump, never shown again), and the Docker host chosen.
-  const [lsUrl, setLsUrl] = useState("");
-  const [lsKey, setLsKey] = useState("");
-  const [lsHosts, setLsHosts] = useState<LogSumpHost[]>([]);
-  const [lsHost, setLsHost] = useState("");
 
   const fetchTargets = async (id: string) => {
     setBusy(true);
@@ -92,92 +56,34 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
     setStatus(`${n} running`);
   };
 
-  // On opening: the streams and the Sump's key; Edit lists the first stream.
+  // On opening: the data sources, and what runs on the first one.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per opening.
   useEffect(() => {
     // Cleared on closing too, so a reopened dialog never shows the last one's list.
     setTargets(null);
     setStatus("");
     setError("");
-    setLsKey("");
-    setLsHosts([]);
-    setLsHost("");
-    if (!mode) return;
+    if (!open) return;
     void (async () => {
-      const [list, key] = await Promise.all([listStreams(request), sumpPublicKey(request)]);
+      const list = await listStreams(request);
       if (!list.ok) return setError(list.message);
       setStreams(list.value);
-      if (key.ok) setPublicKey(key.value);
-      // Edit opens on the stream last submitted on this Sump (REQ-000026-sJpO9KMY).
+      // It opens on the stream last submitted on this Sump (REQ-000026-sJpO9KMY).
       const sump = (await bridge.sump.active?.())?.id;
       setSumpId(sump ?? null);
       const last = sump ? await bridge.picker?.lastStream(sump) : null;
       const first =
-        mode !== "edit"
-          ? NEW_STREAM
-          : (list.value.find((s) => s.id === stream)?.id ??
-            list.value.find((s) => s.id === last)?.id ??
-            list.value[0]?.id ??
-            NEW_STREAM);
+        list.value.find((s) => s.id === stream)?.id ??
+        list.value.find((s) => s.id === last)?.id ??
+        list.value[0]?.id ??
+        "";
       setChosen(first);
-      if (first !== NEW_STREAM) await fetchTargets(first);
+      if (first) await fetchTargets(first);
     })();
-  }, [mode, stream]);
-
-  /** The log-sump's Docker hosts this key may read. */
-  const fetchHosts = async () => {
-    setBusy(true);
-    setError("");
-    setStatus(`Asking the log-sump at ${lsUrl} for its hosts…`);
-    const r = await logSumpHosts(request, lsUrl.trim(), lsKey);
-    setBusy(false);
-    setStatus("");
-    if (!r.ok) return setError(logSumpMessage(r.message));
-    setLsHosts(r.value);
-    setLsHost(r.value[0]?.id ?? "");
-    if (r.value.length === 0) setError("This key may read no Docker host on that log-sump");
-  };
-
-  /** Add the chosen log-sump host as a stream, then list what runs there. */
-  const addLogSump = async () => {
-    setBusy(true);
-    setError("");
-    setStatus(`Adding ${lsHost} from the log-sump…`);
-    const added = await addLogSumpStream(request, lsUrl.trim(), lsKey, lsHost);
-    setBusy(false);
-    if (!added.ok) {
-      setStatus("");
-      return setError(logSumpMessage(added.message));
-    }
-    // The Sump keeps the key; the dialog forgets it.
-    setLsKey("");
-    setLsHosts([]);
-    const list = await listStreams(request);
-    if (list.ok) setStreams(list.value);
-    setChosen(added.value.id);
-    await fetchTargets(added.value.id);
-  };
-
-  const fetchSources = async () => {
-    if (chosen === NEW_LOGSUMP) return addLogSump();
-    if (chosen !== NEW_STREAM) return fetchTargets(chosen);
-    setBusy(true);
-    setError("");
-    setStatus(`Reaching Docker on ${target} over SSH…`);
-    const added = await addStream(request, target.trim(), port);
-    setBusy(false);
-    if (!added.ok) {
-      setStatus("");
-      return setError(added.message);
-    }
-    const list = await listStreams(request);
-    if (list.ok) setStreams(list.value);
-    setChosen(added.value.id);
-    await fetchTargets(added.value.id);
-  };
+  }, [open, stream]);
 
   const submit = async () => {
-    if (!targets || chosen === NEW_STREAM || chosen === NEW_LOGSUMP) return;
+    if (!targets || !chosen) return;
     // Only editing the recording's own stream, on its own Sump, abandons it;
     // applying another stream is a switch, which never touches the recording
     // (br-REC-000001-sJpO9KMY as narrowed 2026-12-15; FR-000350-sJpO9KMY).
@@ -196,21 +102,18 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
     setBusy(false);
     if (!r.ok) return setError(r.message);
     if (sumpId) void bridge.picker?.setLastStream({ sump: sumpId, stream: chosen });
-    // The picker's stream becomes this window's active one (REQ-000027-sJpO9KMY).
-    await bridge.stream?.setActive(chosen);
+    // What the tab shows does not change (FR-000446-sJpO9KMY): Show in Tab does that.
     const n = r.value.containers.length + r.value.services.length;
     void bridge.status.add(`Collecting ${n} on ${label}`);
     onClose();
   };
 
-  const isNew = chosen === NEW_STREAM;
-  const isNewLogSump = chosen === NEW_LOGSUMP;
   return (
     <Dialog
       id="dlg-set"
-      open={mode !== null}
+      open={open}
       onClose={onClose}
-      title={mode === "new" ? "Add Data Source" : "Choose Containers"}
+      title="Choose Containers"
       actions={
         <>
           <Button
@@ -224,7 +127,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
             id="dlg-ok"
             kind="primary"
             title="Collect exactly the ticked containers and services"
-            disabled={busy || !targets || isNew || isNewLogSump}
+            disabled={busy || !targets}
             onClick={() => void submit()}
           >
             Collect Selected
@@ -245,8 +148,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
             onChange={(e) => {
               setChosen(e.currentTarget.value);
               setTargets(null);
-              setStatus("");
-              setError("");
+              void fetchTargets(e.currentTarget.value);
             }}
           >
             {streams.map((s) => (
@@ -254,120 +156,15 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
                 {s.label}
               </option>
             ))}
-            <option value={NEW_STREAM}>New, over SSH…</option>
-            <option value={NEW_LOGSUMP}>New, from a log-sump…</option>
           </select>
         </label>
-        {isNew ? (
-          <>
-            <label className="ctl block">
-              SSH target
-              <input
-                id="stream-target"
-                type="text"
-                placeholder="user@host"
-                value={target}
-                onChange={(e) => setTarget(e.currentTarget.value)}
-              />
-            </label>
-            <label className="ctl block">
-              SSH port
-              <input
-                id="stream-port"
-                type="number"
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(e) => setPort(Number(e.currentTarget.value))}
-              />
-            </label>
-            <label className="ctl block ssh-key-row">
-              The Sump's key
-              <span className="ctl">
-                <input id="sump-public-key" type="text" readOnly value={publicKey} />
-                <CopyButton text={publicKey} disabled={!publicKey} />
-              </span>
-              <span className="tdoc ssh-key-hint">
-                (add this line to the host's ~/.ssh/authorized_keys; the Sump's private key never
-                leaves it)
-              </span>
-            </label>
-          </>
-        ) : null}
-        {isNewLogSump ? (
-          <>
-            <p id="logsump-use" className="dlg-intro">
-              {LOG_SUMP_USE}
-            </p>
-            <ol id="logsump-steps" className="dlg-section-help muted">
-              <li>
-                Type the server's URL: http:// and the name or address of the machine it runs on,
-                then its port, 8080 unless changed. Not localhost, which is the Sump's own
-                container. Add an API key from whoever runs it.
-              </li>
-              <li>Press Fetch Hosts, then choose one of the Docker hosts the key may read.</li>
-              <li>Press Fetch Sources, tick the containers, then press Collect Selected.</li>
-            </ol>
-            <label className="ctl block">
-              log-sump URL
-              <input
-                id="logsump-url"
-                type="url"
-                placeholder="https://host:8080"
-                value={lsUrl}
-                onChange={(e) => setLsUrl(e.currentTarget.value)}
-              />
-            </label>
-            <label className="ctl block">
-              API key
-              <input
-                id="logsump-key"
-                type="password"
-                autoComplete="off"
-                value={lsKey}
-                onChange={(e) => setLsKey(e.currentTarget.value)}
-              />
-              <span className="tdoc">
-                (kept by the Sump, which reads the log-sump with it; never shown again)
-              </span>
-            </label>
-            <div id="logsump-hosts-row" className="ctl fetch-row">
-              <Button
-                id="btn-logsump-hosts"
-                kind="fetch"
-                title="Lists the Docker hosts this key may read on that log-sump"
-                disabled={busy || !/^https?:\/\/\S+/.test(lsUrl.trim()) || !lsKey.trim()}
-                onClick={() => void fetchHosts()}
-              >
-                Fetch Hosts
-              </Button>
-            </div>
-            {lsHosts.length > 0 ? (
-              <label className="ctl block">
-                Docker host
-                <select
-                  id="logsump-host"
-                  value={lsHost}
-                  onChange={(e) => setLsHost(e.currentTarget.value)}
-                >
-                  {lsHosts.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.id}
-                      {h.enabled ? "" : " (not collecting)"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-          </>
-        ) : null}
         <div className="ctl fetch-row">
           <Button
             id="btn-ps-refresh"
             kind="fetch"
             title="Lists the containers and services running there now"
-            disabled={busy || (isNew && !target.includes("@")) || (isNewLogSump && !lsHost)}
-            onClick={() => void fetchSources()}
+            disabled={busy || !chosen}
+            onClick={() => void fetchTargets(chosen)}
           >
             Fetch Sources
           </Button>
@@ -389,7 +186,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
           Logs
         </legend>
         <p className="dlg-section-help muted">
-          Followed per container — tick the ones you want; what you untick stops.
+          Collected per container — tick the ones you want; what you untick stops.
         </p>
         {targets ? <TargetList targets={targets} checked={checked} onChange={setChecked} /> : null}
       </fieldset>
@@ -399,7 +196,7 @@ function StreamsDialogShown({ bridge, mode, stream, onClose }: StreamsDialogProp
 
 /** StreamsDialog, in a window of its own in VS Code (REQ-000134-sJpO9KMY). */
 export const StreamsDialog = floating("StreamsDialog", StreamsDialogShown, {
-  open: (p) => p.mode !== null,
+  open: (p) => p.open,
   dismiss: (p) => p.onClose(),
   size: { width: 640, height: 560 },
 });
