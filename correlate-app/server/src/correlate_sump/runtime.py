@@ -15,7 +15,6 @@ in milliseconds.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import inspect
 import logging
 import time
@@ -73,6 +72,22 @@ def describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+async def cancel_and_wait(task: asyncio.Task[None]) -> None:
+    """Cancel `task` and wait until it has ended; raises what it ended with, if
+    not its cancellation.
+
+    Cancelling the caller meanwhile raises `CancelledError` here as usual.
+    Awaiting the task and suppressing `CancelledError` would take the caller's
+    own cancellation for the task's, and the caller would run on. A task
+    already being cancelled is only waited for, so its cleanup is not cut short.
+    """
+    if not task.cancelling():
+        task.cancel()
+    await asyncio.wait({task})
+    if not task.cancelled():
+        task.result()
+
+
 @dataclass
 class TaskStatus:
     """What a supervised task is doing, for `GET /plugins`."""
@@ -120,9 +135,7 @@ class TaskSupervisor:
         """Cancel the task, or its pending restart, and wait until it has stopped."""
         if self._task is None:
             return
-        self._task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await self._task
+        await cancel_and_wait(self._task)
         self._task = None
 
     async def _run(self) -> None:
@@ -196,9 +209,7 @@ class PluginRuntime:
     async def stop(self) -> None:
         """Stop the health loop and every task."""
         if self._health_task is not None:
-            self._health_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._health_task
+            await cancel_and_wait(self._health_task)
             self._health_task = None
         for supervisor in list(self.supervisors.values()):
             await supervisor.stop()
@@ -243,9 +254,11 @@ class PluginRuntime:
         """Stop `plugin`'s tasks and mark its data sources unavailable; nothing else changes."""
         self.sleeping.add(plugin)
         for name in self._tasks_of(plugin):
-            supervisor = self.supervisors.pop(name, None)
+            supervisor = self.supervisors.get(name)
             if supervisor is not None:
+                # Kept until it has stopped: `stop()`, called meanwhile, waits for it too.
                 await supervisor.stop()
+                self.supervisors.pop(name, None)
         logger.warning("plugin %r is unhealthy: sleeping", plugin)
 
     def wake(self, plugin: str) -> None:

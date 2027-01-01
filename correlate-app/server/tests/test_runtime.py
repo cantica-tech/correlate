@@ -273,6 +273,73 @@ async def test_plugin_without_tasks_is_idle() -> None:
     assert runtime.plugin_state("plain") == {"runtime": "idle", "tasks": []}
 
 
+class SlowToStop(Health):
+    """An unhealthy plugin whose task, cancelled, ends only once `release` is set."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.stopping = asyncio.Event()
+        self.release = asyncio.Event()
+        self.ended = False
+
+    @hookimpl
+    def register_background_task(self, manager) -> None:
+        async def work() -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.stopping.set()
+                await self.release.wait()
+                self.ended = True
+
+        manager.add_background_task(f"{self.name}-task", work)
+
+    @hookimpl
+    def on_health_check(self) -> bool:
+        return False
+
+
+async def test_stop_while_a_plugin_is_put_to_sleep_ends_and_waits_for_its_task() -> None:
+    """The health loop, cancelled while it waited for the plugin's task, took
+    the cancellation for that task's and ran on, so `stop()` never ended."""
+    sick = SlowToStop("sick")
+    manager = PluginManager()
+    manager.register(sick, name="sick")
+    await manager.discover()
+    fake = FakeTime()
+    runtime = PluginRuntime(manager, interval=7, sleep=fake.sleep, clock=fake.clock)
+    runtime.start()
+    await asyncio.wait_for(sick.stopping.wait(), timeout=2)
+    stop = asyncio.create_task(runtime.stop())
+    await asyncio.sleep(0.02)
+    assert not stop.done() and not sick.ended  # its cleanup is not cut short
+    sick.release.set()
+    done, _ = await asyncio.wait({stop}, timeout=2)
+    assert done == {stop}
+    assert sick.ended
+
+
+async def test_cancelling_a_supervisor_stop_reaches_its_caller() -> None:
+    release = asyncio.Event()
+
+    async def slow_to_stop() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await release.wait()
+
+    supervisor = TaskSupervisor("t", "p", slow_to_stop)
+    supervisor.start()
+    await asyncio.sleep(0)
+    stop = asyncio.create_task(supervisor.stop())
+    await asyncio.sleep(0)
+    stop.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stop
+    release.set()
+    await asyncio.wait_for(supervisor.stop(), timeout=1)
+
+
 async def test_health_loop_runs_checks_on_its_interval() -> None:
     sick = with_check(Health("sick", answer=False))
     manager = PluginManager()

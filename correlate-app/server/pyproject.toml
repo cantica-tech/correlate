@@ -39,6 +39,7 @@ dev = [
     "pyyaml>=6.0",
     "ruff>=0.7",
     "ty>=0.0.71",
+    "pytest-timeout>=2.3",
 ]
 
 [project.scripts]
@@ -83,6 +84,9 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests", "plugins/ssh/tests", "plugins/events/tests", "plugins/logsump/tests"]
 addopts = ["--import-mode=importlib"]
+# Seconds a test may take, its fixtures included (pytest-timeout): one that hangs
+# fails by name, with every thread's stack, instead of holding CI until the job's limit.
+timeout = 60
 
 [tool.ty.environment]
 python-version = "3.13"
