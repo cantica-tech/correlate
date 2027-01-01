@@ -680,5 +680,5 @@ function NewSumpDialogShown({ bridge, open, onClose, onAdded, joining }: NewSump
 export const NewSumpDialog = floating("NewSumpDialog", NewSumpDialogShown, {
   open: (p) => p.open,
   dismiss: (p) => p.onClose(),
-  size: { width: 640, height: 870 },
+  size: { width: 640, height: 880 },
 });

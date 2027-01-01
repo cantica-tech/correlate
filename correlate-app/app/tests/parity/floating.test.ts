@@ -29,17 +29,17 @@ interface Opened {
 /**
  * The dialogs whose windows do not fit what they hold here, and by how much at
  * most: they have steps or panes, or load what can be long, and open with room
- * for it.
+ * for it. Fonts differ between systems, so what is measured does too.
  */
 const ROOM: Record<string, number> = {
-  "export-metrics": 15,
-  promote: 15,
-  templates: 15,
-  "new-sump": 15,
-  "new-stream": 70,
-  "edit-stream": 70,
-  events: 110,
-  setup: 270,
+  "export-metrics": 45,
+  promote: 45,
+  templates: 45,
+  "new-sump": 45,
+  "new-stream": 110,
+  "edit-stream": 110,
+  events: 130,
+  setup: 290,
   snapshot: 350,
   preferences: 640,
 };
@@ -72,7 +72,13 @@ async function opened(name: string): Promise<Opened> {
     })()`),
   );
   await page.setViewportSize({ width: size.width, height: 100 });
-  const needs = await page.evaluate("document.querySelector('dialog[open]').scrollHeight");
+  // So short it scrolls: without the scroll bar, which takes width where it is
+  // always shown and can wrap a line that the dialog's own window does not.
+  const needs = await page.evaluate(`(() => {
+    const dialog = document.querySelector("dialog[open]");
+    dialog.style.scrollbarWidth = "none";
+    return dialog.scrollHeight;
+  })()`);
   return { ...size, needs: TITLE_BAR + Number(needs), below };
 }
 
