@@ -1079,8 +1079,9 @@
 }
 /* A stream a sub-Sump collects: "via web1 (sub-Sump)" after its name (FR-000324-sJpO9KMY). */
 #action-bar .pn-detail {
-  flex: 0 1 auto;
-  min-width: 0;
+  /* Shortened before the name is (REQ-000144-sJpO9KMY). */
+  flex: 0 1000 auto;
+  min-width: 2em;
   margin-left: 0.5em;
   overflow: hidden;
   text-overflow: ellipsis;

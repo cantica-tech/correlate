@@ -69,6 +69,8 @@ export const SIDEBAR_ACTIONS = [
   // From a container's row (REQ-000144): its logs shown; its collection stopped.
   "show-logs",
   "stop-collecting",
+  // A dialog of the detached sidebar: its guide, in the main window (REQ-000145).
+  "show-help",
 ] as const;
 export type SidebarAction = (typeof SIDEBAR_ACTIONS)[number];
 
@@ -110,10 +112,12 @@ export interface SidebarTarget {
   event?: string;
   container?: string;
   service?: string;
+  /** A dialog, for its help (REQ-000145). */
+  topic?: string;
 }
 
 /** The keys a target may have. */
-const TARGET_KEYS = ["sump", "stream", "event", "container", "service"] as const;
+const TARGET_KEYS = ["sump", "stream", "event", "container", "service", "topic"] as const;
 const isTargetKey = (key: string): key is (typeof TARGET_KEYS)[number] =>
   (TARGET_KEYS as readonly string[]).includes(key);
 

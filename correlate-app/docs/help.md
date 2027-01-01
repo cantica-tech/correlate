@@ -19,7 +19,7 @@ an extension of VS Code. This guide is for both.
 
 - [Projects, Sumps and metrics](projects.md): projects, Log Sumps, metric
   files, tabs, recording, the setup wizard, import and export, and updates.
-- [Data streams](streams.md): the hosts a Log Sump collects from, and the
+- [Data sources](streams.md): the hosts a Log Sump collects from, and the
   containers it follows there.
 - [Charts and the timeline](charts.md): reading the charts, moving through
   time, snapshots, captures and opened metric files.
@@ -32,6 +32,23 @@ an extension of VS Code. This guide is for both.
 - [The project store](store-recovery.md): where your data is, how to back it
   up, what each message about it means, and how to go back to an earlier
   release.
+
+## Help on a form
+
+Every form has a **?** beside its title. Point at it for what the form is for;
+click it for the part of these guides about it. The guide opens where the
+charts and logs show. Search all the guides from there, or read the others.
+
+The form waits meanwhile, with what you typed in it. **Back to** and the
+form's name returns to it. In VS Code the form stays open in its own window.
+
+## The key vault
+
+correlate keeps its SSH keys in a vault on this computer. Your system's
+keychain protects it, and you are asked nothing. Where there is no keychain,
+correlate asks for a passphrase of yours instead: once to create the vault,
+then each time it starts and needs a key. A lost passphrase cannot be
+recovered.
 
 ## Which version you have
 

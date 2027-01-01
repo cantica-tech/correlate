@@ -9,10 +9,13 @@
  */
 import { Button, Dialog } from "../../components/index.js";
 import { floating } from "../../floating/floating.js";
+import type { ConfirmTopic } from "../../help/topics.js";
 import type { ChildChoice, StoreAnswer } from "../bridge.js";
 
 /** A delete's confirmation: its steps, its button, and the sub-Sumps it may take along. */
 export interface DeleteAsked {
+  /** What its question mark explains; removing a Log Sump when left out. */
+  help?: ConfirmTopic;
   title: string;
   steps: string[];
   button: string;
@@ -57,6 +60,7 @@ function ConfirmDeleteDialogShown({
   return (
     <Dialog
       id="dlg-confirm-delete"
+      topic={asked?.help ? `dlg-confirm-delete:${asked.help}` : undefined}
       open={asked !== null}
       onClose={onCancel}
       title={asked?.title ?? ""}

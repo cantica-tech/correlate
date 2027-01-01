@@ -45,6 +45,7 @@
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ContextMenu, copyText, type MenuEntry } from "../../components/index.js";
 import { deleteEvent, type SumpEvent, updateEvent } from "../../events/api.js";
+import type { ConfirmTopic } from "../../help/topics.js";
 import { Icon, type IconName } from "../../icons/Icon.js";
 import { clock } from "../../logs/api.js";
 import { listStreams, pauseStream } from "../../streams/api.js";
@@ -190,6 +191,8 @@ interface Confirming {
    * (REQ-000130-sJpO9KMY).
    */
   run: (choices: Record<string, ChildChoice>, imageFile?: string) => Promise<void>;
+  /** What its question mark explains (`help/topics.ts`); removing a Log Sump when left out. */
+  help?: ConfirmTopic;
   /** The row the focus goes back to on Cancel. */
   back: string;
   /**
@@ -1126,6 +1129,7 @@ export function ProjectsArea({
     const outChildren = removed.flatMap((s) => splitChildren(panel, s).out);
     confirm({
       title: `Delete ${panel.name}?`,
+      help: "project",
       steps: [
         ...panel.sumps.filter((s) => s.recording).map((s) => abandonLine(s.label)),
         ...tops.flatMap((s) => {
@@ -1225,6 +1229,7 @@ export function ProjectsArea({
     const back = `s:${panel.id}:${sump.id}`;
     confirm({
       title: `Replace ${sump.label}'s access key?`,
+      help: "access-key",
       steps: [
         `${sump.label} makes a new access key, shown to you once.`,
         "The current key joins no one from then on; the users already in stay.",
@@ -1443,6 +1448,7 @@ export function ProjectsArea({
   const askUpgradeSump = (panel: PanelView, sump: PanelSumpView) =>
     confirm({
       title: `Upgrade ${sump.label}?`,
+      help: "upgrade",
       steps: [
         `${sump.label} is recreated on its host with this app's version${sump.version ? `, from ${sump.version}` : ""}; it stops for a moment.`,
         `Its records, data streams, events and settings are kept.`,
@@ -1473,6 +1479,7 @@ export function ProjectsArea({
     const host = child.host ?? "its host";
     confirm({
       title: `Upgrade ${child.label}?`,
+      help: "upgrade",
       steps: [
         `${parent} pulls its own image on ${host} and recreates ${child.label} with it, at ${parent}'s version.`,
         `${child.label}'s data is kept; ${parent} copies its records again once it is healthy.`,
@@ -1503,6 +1510,7 @@ export function ProjectsArea({
     const host = child.host ?? "its host";
     confirm({
       title: `Keep ${child.label} running on its own?`,
+      help: "sub-sump",
       steps: [
         `${child.label} keeps running on ${host}, owned by you.`,
         `It is no longer fed into ${parent}: ${parent} collects the stream itself again.`,
@@ -1569,6 +1577,7 @@ export function ProjectsArea({
     const name = row.split(":").slice(2).join(":").split("/").pop() || "The file";
     confirm({
       title: `Remove ${name} from ${project?.name ?? "the project"}?`,
+      help: "file",
       steps: [
         `${name} is no longer on disk.`,
         `It leaves ${project?.name ?? "the project"}; nothing else changes.`,
@@ -1594,6 +1603,7 @@ export function ProjectsArea({
     const imported = child.state === "needs-reconnect";
     setConfirming({
       title: `Delete ${child.label}?`,
+      help: "sub-sump",
       steps: imported
         ? [
             `${child.label} came in with an imported project and was never connected here, so nothing is uninstalled from its host.`,
@@ -1620,6 +1630,7 @@ export function ProjectsArea({
   const askDeleteEvent = (panel: PanelView, sump: PanelSumpView, event: PanelNamedView) =>
     setConfirming({
       title: `Delete ${event.name}?`,
+      help: "event",
       steps: [
         `${sump.label} stops evaluating ${event.name}; what it fired and kept stays.`,
         `${event.name} leaves ${panel.name}.`,
@@ -1849,6 +1860,7 @@ export function ProjectsArea({
     if (!panel || !writable) return;
     confirm({
       title: `Revert ${panel.name} to Saved?`,
+      help: "project",
       steps: [
         `Every change to ${panel.name} since it was last saved is dropped.`,
         `${panel.name} is shown as it was last saved; nothing is uninstalled and no file is deleted.`,

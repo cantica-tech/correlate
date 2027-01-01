@@ -646,6 +646,8 @@ export interface SidebarTarget {
   container?: string;
   /** A Swarm service's name, of the stream (FR-000439-sJpO9KMY). */
   service?: string;
+  /** A dialog, for its help (`help/topics.ts`, REQ-000145-sJpO9KMY). */
+  topic?: string;
 }
 
 /** A loaded project's panel. */

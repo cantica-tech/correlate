@@ -1675,7 +1675,9 @@ describe("Phase 4: the metric file explorer (REQ-000073 and REQ-000075-sJpO9KMY)
     expect(dialog("dlg-delete-entry")?.textContent).toContain(
       "Its view closes: a.recording is open.",
     );
-    const buttons = [...(dialog("dlg-delete-entry")?.querySelectorAll("button") ?? [])];
+    const buttons = [
+      ...(dialog("dlg-delete-entry")?.querySelectorAll("button:not(.dlg-help)") ?? []),
+    ];
     expect(buttons.map((b) => b.textContent)).toEqual(["Cancel", "Delete a.recording"]);
     await act(async () => button("dlg-delete-entry", "Delete a.recording")?.click());
     expect(store.trash).toHaveBeenCalledWith(`m:${id}:a.recording`);
@@ -1736,9 +1738,9 @@ describe("Phase 4: project archives and imported Sumps (REQ-000074-sJpO9KMY)", (
     await flush();
     expect(store.exportProject).toHaveBeenLastCalledWith(id, false);
     expect(dialog("dlg-export-missing")?.textContent).toContain("gone.recording");
-    const labels = [...(dialog("dlg-export-missing")?.querySelectorAll("button") ?? [])].map(
-      (b) => b.textContent,
-    );
+    const labels = [
+      ...(dialog("dlg-export-missing")?.querySelectorAll("button:not(.dlg-help)") ?? []),
+    ].map((b) => b.textContent);
     expect(labels).toEqual(["Cancel", "Export without them"]);
     await act(async () => button("dlg-export-missing", "Export without them")?.click());
     await flush();

@@ -273,7 +273,7 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     expect(await sidebar.locator("#ab-redock").isVisible()).toBe(false);
   }, 90_000);
 
-  it("TEST-000423, TEST-000429: a dialog's window is compact and on top; closing it is its Escape, and the dialog opens again when asked", async () => {
+  it("TEST-000423, TEST-000429, TEST-000447: a dialog's window is compact and on top; closing it is its Escape, and the dialog opens again when asked", async () => {
     await sidebar.getByRole("button", { name: "Preferences" }).click();
     const again = await floatWith(app, page, "#dlg-preferences[open]");
     // TEST-000429 (REQ-000136): a window of its own, compact and on top: no
@@ -307,6 +307,15 @@ describe.skipIf(!CODE || headless)("REQ-000133-sJpO9KMY: correlate in VS Code", 
     // Dismissed: asked again, it opens again.
     await sidebar.getByRole("button", { name: "Preferences" }).click();
     const third = await floatWith(app, page, "#dlg-preferences[open]");
+    // TEST-000447 (REQ-000145): its question mark opens its guide in the editor
+    // tab, above the shade; the dialog stays in its window.
+    await third.frame.locator("#dlg-preferences .dlg-help").click();
+    await main.locator("#help-view h1", { hasText: "Preferences" }).waitFor();
+    if (process.env.CORRELATE_HELP_SHOTS)
+      await page.screenshot({ path: path.join(process.env.CORRELATE_HELP_SHOTS, "vscode.png") });
+    expect(await third.frame.locator("#dlg-preferences[open]").count()).toBe(1);
+    await main.locator("#help-close").click();
+    await main.locator("#help-view").waitFor({ state: "detached" });
     // The window can be gone before the key is let go, which `press` then
     // rejects for: that it closes is checked next.
     await third.frame

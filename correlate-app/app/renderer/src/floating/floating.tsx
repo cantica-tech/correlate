@@ -16,6 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { HelpContext } from "../help/helpContext.js";
 import { AbandonContext, type ConfirmAbandon, needsAsking } from "../recording/abandonContext.js";
 import type { ShellBridge } from "../shell/bridge.js";
 import type { FloatSize, HostMessage } from "../shell/host.js";
@@ -118,8 +119,11 @@ function FloatOut<P extends object>({
   const open = ways.open(props);
   const confirmAbandon = useContext(AbandonContext);
   const vault = useContext(VaultGateContext);
+  const help = useContext(HelpContext);
+  // The dialog has its own window: it stays while its guide shows here (REQ-000145-sJpO9KMY).
+  const showHelp = (topic: string) => help.show(topic);
   const latest = useRef<P & { [CONTEXTS]?: unknown }>(props);
-  latest.current = { ...props, [CONTEXTS]: { confirmAbandon, ensure: vault.ensure } };
+  latest.current = { ...props, [CONTEXTS]: { confirmAbandon, ensure: vault.ensure, showHelp } };
   const session = useRef<{ id: string; relay: Relay; sent: string } | null>(null);
   const [inPage, setInPage] = useState(false);
 
@@ -254,6 +258,7 @@ export function FloatingHost({ bridge }: { bridge: ShellBridge | undefined }) {
   const owner = (contexts ?? {}) as {
     confirmAbandon?: ConfirmAbandon;
     ensure?: VaultGateApi["ensure"];
+    showHelp?: (topic: string) => void;
   };
   return (
     <OwnerContexts bridge={bridge} owner={owner}>
@@ -266,7 +271,8 @@ export function FloatingHost({ bridge }: { bridge: ShellBridge | undefined }) {
 
 /**
  * The owner's questions, asked by the owner: whether to abandon a recording
- * (its condition decided here, where it was given) and to unlock the vault.
+ * (its condition decided here, where it was given) and to unlock the vault;
+ * and a dialog's guide, which shows in the owner's main area.
  */
 function OwnerContexts({
   bridge,
@@ -274,7 +280,11 @@ function OwnerContexts({
   children,
 }: {
   bridge: ShellBridge | undefined;
-  owner: { confirmAbandon?: ConfirmAbandon; ensure?: VaultGateApi["ensure"] };
+  owner: {
+    confirmAbandon?: ConfirmAbandon;
+    ensure?: VaultGateApi["ensure"];
+    showHelp?: (topic: string) => void;
+  };
   children: ReactNode;
 }) {
   const confirmAbandon: ConfirmAbandon = async (action, when) => {
@@ -283,9 +293,14 @@ function OwnerContexts({
     return (await owner.confirmAbandon?.(action)) ?? true;
   };
   const ensure = async () => (await owner.ensure?.()) ?? true;
+  const noHelp = useContext(HelpContext);
   return (
     <AbandonContext.Provider value={confirmAbandon}>
-      <VaultGateContext.Provider value={{ ensure }}>{children}</VaultGateContext.Provider>
+      <VaultGateContext.Provider value={{ ensure }}>
+        <HelpContext.Provider value={{ ...noHelp, show: (topic) => owner.showHelp?.(topic) }}>
+          {children}
+        </HelpContext.Provider>
+      </VaultGateContext.Provider>
     </AbandonContext.Provider>
   );
 }

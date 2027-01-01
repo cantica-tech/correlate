@@ -71,7 +71,7 @@ describe("TEST-000387-sJpO9KMY, TEST-000393-sJpO9KMY: Edit… on a Sump or a sub
     );
     expect($("#dlg-edit-sump h2")?.textContent).toBe("Edit deploy@host");
     expect($("#us-key")).not.toBeNull();
-    const buttons = [...($("#dlg-edit-sump")?.querySelectorAll("button") ?? [])].map(
+    const buttons = [...($("#dlg-edit-sump")?.querySelectorAll("button:not(.dlg-help)") ?? [])].map(
       (b) => b.textContent,
     );
     expect(buttons).toEqual(["Cancel", "Save"]);

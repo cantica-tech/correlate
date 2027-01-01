@@ -7,6 +7,7 @@
 import {
   type MouseEvent as ReactMouseEvent,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -19,6 +20,9 @@ import type { Artifact, SumpEvent } from "../events/api.js";
 import { EventFormDialog } from "../events/EventFormDialog.js";
 import { EventListDialog } from "../events/EventListDialog.js";
 import { ExportMetricsDialog, type MetricsChoice } from "../exports/ExportMetricsDialog.js";
+import { HelpProvider } from "../help/HelpProvider.js";
+import { HelpView } from "../help/HelpView.js";
+import { HelpContext } from "../help/helpContext.js";
 import { Lanes } from "../logs/Lanes.js";
 import { Panels, useLogPrefs } from "../logs/Panels.js";
 import { IS_MAC, MenuBar } from "../menubar/MenuBar.js";
@@ -86,9 +90,11 @@ export interface ShellProps {
 /** The shell, asking before a recording is abandoned (REQ-000039-sJpO9KMY). */
 export function Shell(props: ShellProps) {
   return (
-    <AbandonProvider bridge={props.bridge}>
-      <ShellBody {...props} />
-    </AbandonProvider>
+    <HelpProvider bridge={props.bridge} detached={props.detached === true}>
+      <AbandonProvider bridge={props.bridge}>
+        <ShellBody {...props} />
+      </AbandonProvider>
+    </HelpProvider>
   );
 }
 
@@ -178,6 +184,9 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   /** Show Logs' container, until its panel is in view (FR-000439-sJpO9KMY). */
   const [reveal, setReveal] = useState<{ stream: string; container: string } | null>(null);
   const confirmAbandon = useConfirmAbandon();
+  /** The dialogs' help, over what the main area shows (REQ-000145-sJpO9KMY). */
+  const help = useContext(HelpContext);
+  const showHelp = help.show;
   const logs = useLogPrefs(bridge);
   // A live view's pause countdown, held in the status bar (REQ-000031-sJpO9KMY).
   const [liveStatus, setLiveStatus] = useState("");
@@ -680,6 +689,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
   const runNode = useCallback(
     async (name: string, target: SidebarTarget) => {
       // Nothing to show: the window stays on what it shows.
+      if (name === "show-help" && target.topic) return showHelp(target.topic);
       if (name === "stop-collecting") return void (await stopCollecting(target));
       if (target.sump) {
         // The node's project's tab, on that Sump (REQ-000077-sJpO9KMY).
@@ -744,7 +754,7 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         else void bridge.status.add(`Could not read the event: ${r.error.message}`);
       }
     },
-    [bridge, goToSump, streamsChanged, backToLive, workspace, stopCollecting],
+    [bridge, goToSump, streamsChanged, backToLive, workspace, stopCollecting, showHelp],
   );
 
   /**
@@ -1059,7 +1069,8 @@ function ShellBody({ bridge, detached = false }: ShellProps) {
         {layout.dock === "detached" ? null : sidebar}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: cttc's splitter; the sidebar keeps its size without it. */}
         <div id="action-bar-splitter" title="Drag to resize the sidebar" onMouseDown={drag} />
-        <div id="main-content">
+        <div id="main-content" data-help={help.at ? "true" : undefined}>
+          <HelpView />
           {tabbed ? (
             <TabStrip
               tabs={tabs}

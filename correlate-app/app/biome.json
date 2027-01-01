@@ -16,6 +16,7 @@
       "!**/*.md",
       "!**/*.reference.css",
       "!**/icons.generated.ts",
+      "!**/guides.generated.ts",
       "!tests/parity/page/cttc.html",
       "!**/*.generated.css",
       "!**/cttc-manifest.json"

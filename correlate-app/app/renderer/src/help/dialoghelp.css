@@ -1,0 +1,55 @@
+/* ours: what a dialog is for, beside its title (REQ-000145-sJpO9KMY). */
+.dlg-title {
+  /* As wide as the title and the mark after it. Not a flex box: the title's
+     margin still joins what follows, so the dialog is as tall as without. */
+  position: relative;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  padding-right: 26px;
+}
+.dlg-title.dlg-untitled {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+}
+button.dlg-help {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+  font-size: 11px;
+  line-height: 1;
+}
+button.dlg-help:hover,
+button.dlg-help:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.dlg-help-tip {
+  position: fixed;
+  z-index: 20;
+  box-sizing: border-box;
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  font-weight: normal;
+  line-height: 1.45;
+  pointer-events: none;
+}

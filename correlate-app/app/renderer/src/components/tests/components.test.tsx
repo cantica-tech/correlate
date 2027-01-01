@@ -61,7 +61,7 @@ describe("br-STYLE-000001-sJpO9KMY: Dialog", () => {
       </Dialog>,
     );
     expect(out).toMatch(
-      /^<dialog id="dlg-remove" aria-labelledby="(dlg-title-\d+)"><h2 id="\1">Remove Sump<\/h2>/,
+      /^<dialog id="dlg-remove" aria-labelledby="(dlg-title-\d+)"><div class="dlg-title"><h2 id="\1">Remove Sump<\/h2><\/div>/,
     );
     expect(out).toContain(
       '<p class="dlg-intro muted">Permanently forgets it.</p><div class="dlg-actions"><button type="button">Close</button></div></dialog>',

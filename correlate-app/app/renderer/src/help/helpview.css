@@ -1,0 +1,132 @@
+/* ours: the guides over the data, which stays as it is under them
+   (REQ-000145-sJpO9KMY); above the shade a floating dialog leaves on its page. */
+#main-content[data-help] {
+  position: relative;
+}
+#help-view {
+  position: absolute;
+  inset: 0;
+  z-index: 1001;
+  display: flex;
+  flex-direction: column;
+  color: var(--text-primary);
+  background: var(--page);
+}
+#help-view > header {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+#help-search {
+  flex: 0 1 280px;
+  box-sizing: border-box;
+  margin-left: auto;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-primary);
+  background: var(--surface-1);
+  font: inherit;
+}
+#help-view .help-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+#help-view nav {
+  flex: 0 0 180px;
+  padding: 10px 8px;
+  overflow-y: auto;
+  background: var(--surface-2);
+  border-right: 1px solid var(--border);
+}
+#help-view ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#help-view nav button,
+#help-view .help-found button {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+#help-view nav button:hover,
+#help-view .help-found button:hover {
+  background: var(--surface-3);
+}
+#help-view nav button[aria-current="page"] {
+  font-weight: 600;
+  background: var(--surface-3);
+}
+#help-view article,
+#help-view .help-found {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 28px 48px;
+  overflow-y: auto;
+  font-size: 14px;
+  line-height: 1.55;
+}
+#help-view article > * {
+  max-width: 700px;
+}
+#help-view article ul,
+#help-view article ol {
+  padding-left: 24px;
+}
+#help-view article ul {
+  list-style: disc;
+}
+#help-view article li {
+  margin: 4px 0;
+}
+#help-view article h1 {
+  font-size: 24px;
+}
+#help-view article h2 {
+  margin-top: 32px;
+  font-size: 18px;
+}
+#help-view article h3 {
+  margin-top: 24px;
+  font-size: 15px;
+}
+#help-view article :is(h1, h2, h3):focus {
+  outline: none;
+}
+#help-view article :is(h2, h3):focus {
+  padding-left: 10px;
+  border-left: 3px solid var(--accent);
+}
+#help-view article a {
+  color: var(--accent);
+}
+#help-view article code {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+#help-view article pre {
+  padding: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+#help-view article pre code {
+  padding: 0;
+  background: none;
+}
+#help-view .help-excerpt {
+  display: block;
+  color: var(--muted);
+}

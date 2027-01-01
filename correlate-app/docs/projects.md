@@ -33,6 +33,12 @@ shows a panel for each project you have loaded.
   passed and which failed. Files outside the store that the project
   referenced are never touched; the confirmation says how many there are.
 
+### A project changed on disk
+
+When a project's file changes while you have unsaved changes to it, correlate
+asks which to keep. **Keep mine** saves yours over it. **Take the disk's**
+drops your unsaved changes. Cancel leaves both as they are.
+
 ## Log Sumps
 
 A Log Sump collects your containers' logs and telemetry. Each Sump belongs to
@@ -49,11 +55,38 @@ exactly one project.
   that project, as its selected Sump.
 - A Sump's row shows its state: ⚠ when it cannot be reached or needs
   reconnecting, ⏺ while it records.
-- Its data streams and events appear under it. A stream the Sump no longer
+- Its data sources and events appear under it. A data source the Sump no longer
   has is shown disabled, with the reason, and offers Revalidate and Delete…
   (from the project only). Nothing is ever deleted on its own.
 - **Delete Log Sump…** uninstalls the Sump from its host, then takes it out of
   the project. A Sump kept on its host only leaves the project; see below.
+
+### Add a Log Sump
+
+1. Choose **New Log Sump…** on the project's menu.
+1. Choose the host's shared Sump, a private one (see below), or to join a
+   private one that runs already. When the host has a shared Sump, correlate
+   offers to join it instead of installing a second one.
+1. Give the host and the user to reach it with over SSH. That user must be
+   able to use Docker there.
+1. Choose the SSH key. With correlate's own, **Copy** it and add it as a line
+   to that user's `~/.ssh/authorized_keys` on the host.
+1. Press the button at the end. If a step fails, the form says which one, and
+   nothing is left on the host.
+
+### Private Log Sumps
+
+A private Log Sump runs beside the host's shared one, on ports of its own.
+People join it with **Join Log Sump…**, its address and its access key. The
+key is shown once, to its owner, who alone can replace it: after that the old
+key lets no one else in, and those who joined stay.
+
+### Sump templates
+
+**Save as Template…** on a Sump's menu keeps its ports, data sources and
+events, to start the next Sump from in **New Log Sump…** or the setup wizard.
+No host, user or key is kept. **File > Sump Templates…** lists the templates,
+to change or delete them.
 
 ### Sumps kept on their host
 
@@ -174,7 +207,12 @@ Pause and Stop Recording, and the chart's ⏺ ⏸ ⏹) act on the active tab:
   recording text to go to its tab.
 - Switching tabs, Sumps or data streams never stops a recording. Closing its
   tab doesn't either. Removing or editing the recording's own data stream
-  asks first.
+  asks first, since it drops what is not saved. Cancel and stop the recording
+  to keep it.
+- If correlate closes while it records, it asks at the next start how to go
+  on. **Resume from the interruption point** continues the same part, with
+  what the Sump collected meanwhile. **Resume from now** starts a new part and
+  leaves a gap.
 
 ## Setup wizard and setup scripts
 

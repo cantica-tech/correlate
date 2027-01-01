@@ -145,8 +145,19 @@ async function show(side: "cttc" | "ours", theme: (typeof THEMES)[number]): Prom
   expect(dark).toBe(theme === "dark");
 }
 
+/**
+ * How a picture is taken. The question mark beside a dialog's title
+ * (REQ-000145-sJpO9KMY) is ours alone: left out of the pictures, in its
+ * place, so the dialog is otherwise held to cttc strictly, its size too.
+ */
+const STILL = {
+  animations: "disabled",
+  caret: "hide",
+  style: ".dlg-help { visibility: hidden !important; }",
+} as const;
+
 async function shoot(selector: string): Promise<Buffer> {
-  return page.locator(selector).screenshot({ animations: "disabled", caret: "hide" });
+  return page.locator(selector).screenshot({ ...STILL });
 }
 
 async function openDialog(side: "cttc" | "ours"): Promise<void> {
@@ -168,10 +179,7 @@ async function capture(side: "cttc" | "ours"): Promise<Map<string, Buffer>> {
     }
     await openDialog(side);
     pictures.set(`dialog-${theme}`, await shoot("#dlg-fixture"));
-    pictures.set(
-      `dialog-page-${theme}`,
-      await page.screenshot({ animations: "disabled", caret: "hide" }),
-    );
+    pictures.set(`dialog-page-${theme}`, await page.screenshot({ ...STILL }));
   }
   return pictures;
 }
