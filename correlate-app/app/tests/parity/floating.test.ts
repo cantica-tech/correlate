@@ -12,6 +12,7 @@ import { build } from "esbuild";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TITLE_BAR } from "../../renderer/src/floating/fit.js";
+import { headless } from "../e2e/harness.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shots = process.env.CORRELATE_FLOATING_SHOTS;
@@ -82,7 +83,8 @@ async function opened(name: string): Promise<Opened> {
   return { ...size, needs: TITLE_BAR + Number(needs), below };
 }
 
-describe("REQ-000138-sJpO9KMY: a dialog's window is as tall as the dialog", () => {
+// The Release workflow checks without a screen; CI, which every release passes first, has one.
+describe.skipIf(headless)("REQ-000138-sJpO9KMY: a dialog's window is as tall as the dialog", () => {
   let names: string[];
   beforeAll(async () => {
     if (shots) mkdirSync(shots, { recursive: true });
